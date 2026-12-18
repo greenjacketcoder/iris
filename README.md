@@ -111,8 +111,9 @@ iris-engine.exe --clear-firewall
   DNS lookup and raise an alert on a listed host or its subdomains; they warn
   but do not block, since those hosts often share addresses with other sites.
   Exceptions (an address, network or domain) override every list, from
-  Settings or straight from an alert. Settings can look up an address or
-  domain, export the blocked ranges as CIDR lines, and marks a list Stale
+  the Threats tab or straight from an alert. The Threats tab holds the feeds,
+  the lookup of an address or domain against every list, the exceptions and
+  the export of the blocked ranges as CIDR lines, and marks a list Stale
   when it is more than 3 days old (7 for lists you import by hand).
 - **Suspicious behaviour**: alerts, labelled Suspicious, when an app connects
   out to a port malware is known for (1337, 4444, 5555, 6667, 12345, 31337),
@@ -120,7 +121,7 @@ iris-engine.exe --clear-firewall
   an hour apart, within 10%), or looks up DNS names with a part over 50
   characters, names that look randomly made up, or 60 different names under
   one domain in a minute. They are guesses and say so; each check has its own
-  switch in Settings, on by default.
+  switch in the Threats tab, on by default.
 - **Triage**: mark alerts new, resolved or ignored, and filter by state.
   Reading an alert resolves it.
 - **DNS log**: which app looked up which host name, when, and how often, kept

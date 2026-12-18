@@ -32,6 +32,7 @@ Windows-only, privacy-first fork of [zeo/iris](https://github.com/zeo/iris); eve
 - The connection sampler locks the DNS map once per tick instead of once per socket.
 - The data-cap poll pauses while the window is hidden.
 - Dependencies updated to their latest releases: windows 0.62 to 0.101, rusqlite 0.41 to 0.44, maxminddb 0.32 to 0.34, TypeScript 5 to 7, ceri to its latest main. Held back: solid-js 2 and @solid-primitives/keyed 3 (Solid 2 rewrite), ureq 3.6 (ceri pins 3.4.0), serde 1.0.230 (ceri pins the yanked 1.0.229).
+- Threat feeds, lookup, exceptions and suspicious-behaviour checks moved from Settings to their own Threats tab.
 
 ## [0.3.0] - 2026-12-17
 
