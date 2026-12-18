@@ -102,7 +102,7 @@ export function BandwidthGraph(props: {
       ctx.stroke();
 
       // sent: a dashed line in the emphasis text color, so it never reads as received
-      ctx.strokeStyle = style.getPropertyValue("--text-2").trim() || "#f8f8f8";
+      ctx.strokeStyle = style.getPropertyValue("--text-strong").trim() || "#f8f8f8";
       ctx.lineWidth = 1.5;
       ctx.setLineDash([4, 3]);
       ctx.beginPath();
