@@ -55,7 +55,7 @@ it("checks a pasted list in one engine call and adds and removes lists by URL", 
     field.value = value;
     field.dispatchEvent(new Event("input", { bubbles: true }));
   };
-  const click = (label: string) => Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.includes(label))!.click();
+  const click = (label: string) => Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.trim() === label)!.click();
   try {
     await vi.waitFor(() => expect(host.textContent).toContain("lists.example.com/bad.txt"));
     // a hash list blocks nothing, so it has no block switch
@@ -68,7 +68,7 @@ it("checks a pasted list in one engine call and adds and removes lists by URL", 
     const cells = Array.from(host.querySelectorAll(".lookup-results td"), (td) => td.textContent);
     expect(cells).toEqual(["198.51.100.7", "listed", "lists.example.com/bad.txt", "bad", "invalid", "bad is not an IP address"]);
 
-    click("domains");
+    click("Domains");
     type('[aria-label="List address"]', "https://lists.example.com/hosts.txt");
     click("Add");
     await vi.waitFor(() =>

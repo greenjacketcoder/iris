@@ -7,7 +7,7 @@ export const QUIET_WARNING =
   "Programs that only talk to other programs on this PC won't raise a first-seen alert. You'll still be alerted the " +
   "first time they reach anything outside this PC. Be aware: some malware runs a local proxy or relay and talks to " +
   "it over localhost, and debugging or remote-control tools often listen locally. With this on, you won't see those " +
-  "local connections announced — check Activity if something looks off.";
+  "local connections announced. Check Activity if something looks off.";
 
 // Settings > Notifications: skip first-seen alerts for localhost-only apps.
 // it travels with the suspicious-behaviour switches, so the engine asks for
@@ -62,7 +62,7 @@ export function QuietLocalhost() {
         </button>
       </div>
       <Show when={confirming()}>
-        <div class="set-row sub" role="alert">
+        <div class="set-row sub set-warning" role="alert">
           <div class="set-meta">
             <span class="set-desc">{QUIET_WARNING}</span>
           </div>

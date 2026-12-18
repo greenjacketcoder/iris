@@ -35,6 +35,7 @@ Windows-only, privacy-first fork of [zeo/iris](https://github.com/zeo/iris); eve
 
 ### Changed
 - Flatter, quieter interface: no gradients, glows or grain; larger, more readable text; plain labels.
+- Alerts and Usage show app names instead of file names; alert rows use plain line icons; threat feeds read "1,342 addresses · updated today 11:52"; the Plugins tab no longer claims plugins run today.
 - A fresh install starts in Notify mode instead of Ask. Ask held every connection on the machine, DNS included, until each app was answered, which cut off the network on first start.
 - The connection sampler locks the DNS map once per tick instead of once per socket.
 - The data-cap poll pauses while the window is hidden.

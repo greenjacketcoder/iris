@@ -13,6 +13,7 @@ import {
 import type { RuleOptions } from "../lib/rules";
 import { AppIcon } from "./AppIcon";
 import { Icon } from "./Icon";
+import { sentence } from "../lib/format";
 
 // keep in sync with MAX_CARDS in prompt.rs
 const MAX_CARDS = 3;
@@ -104,7 +105,7 @@ export function ConnectionPrompt() {
   };
 
   let stack: HTMLElement | undefined;
-  // offset geometry forces layout and ignores the rise animation's transform,
+  // offset geometry forces layout and ignores any animation transform,
   // so the clip matches where each card settles, even before the host shows
   const reportHitRegion = () => {
     const rects = Array.from(stack?.querySelectorAll<HTMLElement>(".connection-prompt") ?? []).map((element) => ({
@@ -237,7 +238,7 @@ export function ConnectionPrompt() {
   return (
     <main class="connection-prompt-stack" ref={stack}>
       {/* index by slot: a refresh brings new objects, and keying on identity
-          would remount every card and replay its rise animation */}
+          would remount every card and replay its entry animation */}
       <Index each={visibleInfo()}>
         {(card) => (
           <section
@@ -248,7 +249,7 @@ export function ConnectionPrompt() {
             onPointerLeave={() => !leaving().has(`i${card().id}`) && armTimeout(card().id)}
           >
             <header>
-              <span class="prompt-mark"><Icon name={card().rank === "urgent" ? "eye" : "shield"} /></span>
+              <span class="prompt-mark"><Icon name={card().rank === "urgent" ? "flag" : "shield"} /></span>
               <span><b>{card().title}</b></span>
               <button class="prompt-open" onClick={() => openAlerts(card().id)}>
                 Open
@@ -299,7 +300,7 @@ export function ConnectionPrompt() {
               <div class="prompt-target">
                 <span><small>Destination</small><b>{destination(application().remote)}</b></span>
                 <span><small>Protocol</small><b>{application().remote?.protocol.toUpperCase() ?? "Unknown"}</b></span>
-                <span><small>Direction</small><b>{application().direction ?? "outbound"}</b></span>
+                <span><small>Direction</small><b>{sentence(application().direction ?? "outbound")}</b></span>
               </div>
               <div class="prompt-options">
                 <Show when={promptHost(alert())}>
