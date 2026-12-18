@@ -4,7 +4,7 @@
 //! address. each one is rate limited, since an alert nobody reads is noise.
 
 use iris_core::{AlertKind, AppId, Granularity, HostUsage, NetworkIdentity, StatsTick, WatchReason};
-use iris_store::Store;
+use iris_store::{Fingerprint, Store};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -173,8 +173,14 @@ impl Watcher {
                 .ok()
                 .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
                 .map_or(0, |since| since.as_millis() as u64);
-            let previous = store.replace_fingerprint(app.app.as_str(), meta.len(), modified);
-            if previous.is_some_and(|previous| previous != (meta.len(), modified)) {
+            let previous = store.fingerprint(app.app.as_str());
+            let (current, changed) = judge_binary(previous.as_ref(), meta.len(), modified, || {
+                sha256_file(app.app.as_str(), meta.len())
+            });
+            if previous.as_ref() != Some(&current) {
+                store.set_fingerprint(app.app.as_str(), &current);
+            }
+            if changed {
                 alerts.push(AlertKind::Watch {
                     reason: WatchReason::BinaryChanged,
                     app: Some(app.app.clone()),
@@ -186,6 +192,50 @@ impl Watcher {
             }
         }
     }
+}
+
+/// files above this are not hashed, so the pass under the store lock stays
+/// short; they fall back to the size and timestamp alone
+const HASH_MAX_BYTES: u64 = 64 * 1024 * 1024;
+
+/// decide whether an app file changed and what to remember of it. the hash is
+/// only taken when there is no fingerprint yet or the size or timestamp moved,
+/// and a moved timestamp over identical bytes (a touch) is not a change. with
+/// no hash on one side the old size-and-timestamp verdict stands
+fn judge_binary(
+    previous: Option<&Fingerprint>,
+    size: u64,
+    modified_ms: u64,
+    hash: impl FnOnce() -> Option<String>,
+) -> (Fingerprint, bool) {
+    if let Some(previous) = previous.filter(|p| (p.size, p.modified_ms) == (size, modified_ms)) {
+        return (previous.clone(), false);
+    }
+    let sha256 = hash();
+    let same_bytes = previous.is_some_and(|p| p.sha256.is_some() && p.sha256 == sha256);
+    let changed = previous.is_some() && !same_bytes;
+    (Fingerprint { size, modified_ms, sha256 }, changed)
+}
+
+fn sha256_file(path: &str, size: u64) -> Option<String> {
+    if size > HASH_MAX_BYTES {
+        return None;
+    }
+    sha256_hex(std::fs::File::open(path).ok()?)
+}
+
+fn sha256_hex(mut input: impl std::io::Read) -> Option<String> {
+    let mut context = ring::digest::Context::new(&ring::digest::SHA256);
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        match input.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(n) => context.update(&buffer[..n]),
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => return None,
+        }
+    }
+    Some(context.finish().as_ref().iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
 /// at a minute boundary, decide whether the minute that just ended was a spike
@@ -396,5 +446,52 @@ mod tests {
         assert_eq!(registrable("example.com").as_deref(), Some("example.com"));
         assert_eq!(registrable("192.168.1.1"), None);
         assert_eq!(registrable("localhost"), None);
+    }
+
+    fn print(size: u64, modified_ms: u64, sha: Option<&str>) -> Fingerprint {
+        Fingerprint { size, modified_ms, sha256: sha.map(String::from) }
+    }
+
+    #[test]
+    fn a_touched_file_with_the_same_bytes_is_not_a_changed_binary() {
+        let old = print(10, 100, Some("aa"));
+        let (now, changed) = judge_binary(Some(&old), 10, 200, || Some("aa".into()));
+        assert!(!changed);
+        assert_eq!(now, print(10, 200, Some("aa")));
+    }
+
+    #[test]
+    fn different_bytes_alert_and_unchanged_stamps_never_hash() {
+        let old = print(10, 100, Some("aa"));
+        let (now, changed) = judge_binary(Some(&old), 11, 200, || Some("bb".into()));
+        assert!(changed);
+        assert_eq!(now.sha256.as_deref(), Some("bb"));
+        let (same, changed) = judge_binary(Some(&old), 10, 100, || panic!("hashed an unchanged file"));
+        assert!(!changed);
+        assert_eq!(same, old);
+    }
+
+    #[test]
+    fn a_missing_hash_keeps_the_size_and_timestamp_verdict() {
+        // first sight: baseline only, hashed once
+        let (first, changed) = judge_binary(None, 10, 100, || Some("aa".into()));
+        assert!(!changed);
+        assert_eq!(first, print(10, 100, Some("aa")));
+        // an old row without a hash cannot confirm a touch, so it alerts and learns the hash
+        let (learned, changed) = judge_binary(Some(&print(10, 100, None)), 10, 200, || Some("aa".into()));
+        assert!(changed);
+        assert_eq!(learned.sha256.as_deref(), Some("aa"));
+        // a file that cannot be hashed now alerts too
+        assert!(judge_binary(Some(&print(10, 100, Some("aa"))), 10, 200, || None).1);
+    }
+
+    #[test]
+    fn sha256_matches_the_known_digest() {
+        assert_eq!(
+            sha256_hex(std::io::Cursor::new(b"abc")).as_deref(),
+            Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        );
+        assert_eq!(sha256_file("c:/definitely/not/here.exe", 1), None);
+        assert_eq!(sha256_file("c:/any.exe", HASH_MAX_BYTES + 1), None);
     }
 }

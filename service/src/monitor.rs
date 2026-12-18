@@ -730,6 +730,12 @@ fn sample_forever(
                 }
             }
         }
+        // fold the lookups seen this minute into the DNS log: one write a minute
+        #[cfg(has_platform)]
+        if ticks.is_multiple_of(60) {
+            let rows = agg.lock().unwrap_or_else(|e| e.into_inner()).take_lookups();
+            store.lock().unwrap_or_else(|e| e.into_inner()).record_dns(&rows, now);
+        }
         if ticks.is_multiple_of(10) {
             check_quotas(&engine, &rules, &store, now);
         }
@@ -741,6 +747,7 @@ fn sample_forever(
             let store = store.lock().unwrap_or_else(|e| e.into_inner());
             store.prune_usage(now.saturating_sub(45 * 86_400_000));
             store.prune_blocked(now.saturating_sub(30 * 86_400_000));
+            store.prune_dns(now.saturating_sub(30 * 86_400_000));
         }
     }
 }

@@ -5,20 +5,26 @@ import { AppIcon } from "../components/AppIcon";
 import {
   ackAlert,
   ackAll,
+  alertText,
   alerts,
   blockedSummary,
+  dayRange,
   decideAlert,
   fileName,
   initAlerts,
+  inRange,
   listBlocked,
+  listDns,
+  matchesText,
   needsDecision,
   refreshAlerts,
   type Alert,
   type BlockedConnection,
+  type DnsLookup,
 } from "../lib/alerts";
 import { persisted } from "../lib/persist";
 
-const FILTERS = ["all", "new apps", "blocks", "flags"] as const;
+const FILTERS = ["all", "new apps", "blocks", "dns", "flags"] as const;
 
 // A refresh returns fresh objects even for notices already on screen.
 // Keep the original For key only for an exact match, never a pending prompt.
@@ -67,13 +73,24 @@ export function Alerts() {
   // the store can hold hundreds of alerts; render a bounded window so we don't
   // mount that many rows (each with its own icon lookup) at once
   const RENDER_CAP = 200;
+  // search and date range filter the rows already fetched; while one is set the
+  // logs are fetched deeper so it can reach past the newest RENDER_CAP rows
+  const [query, setQuery] = createSignal("");
+  const [from, setFrom] = createSignal("");
+  const [to, setTo] = createSignal("");
+  const searching = () => query().trim() !== "" || from() !== "" || to() !== "";
+  const fits = (text: string, ms: number) => {
+    const [start, end] = dayRange(from(), to());
+    return matchesText(text, query()) && inRange(ms, start, end);
+  };
+  const SEARCH_FETCH = 5000;
   const list = createMemo(() => {
     const f = filter();
-    if (f === "blocks") return []; // separate log; release hidden notice rows
+    if (f === "blocks" || f === "dns") return []; // separate logs; release hidden notice rows
     let a = alerts();
     if (f === "new apps") a = a.filter((x) => x.kind.kind === "new_app");
     else if (f === "flags") a = a.filter((x) => x.kind.kind === "plugin" || x.kind.kind === "watch");
-    return a;
+    return searching() ? a.filter((x) => fits(alertText(x), x.at_ms)) : a;
   });
   const shown = createMemo<Alert[]>((previous) => {
     const rows = list().slice(0, RENDER_CAP);
@@ -97,8 +114,18 @@ export function Alerts() {
   // the blocks filter reads the blocked log rather than alerts, refetched on
   // the coarse clock while it is open
   const [blocked] = createResource(
-    () => filter() === "blocks" && now(),
-    () => listBlocked(RENDER_CAP),
+    () => filter() === "blocks" && { at: now(), deep: searching() },
+    ({ deep }) => listBlocked(deep ? SEARCH_FETCH : RENDER_CAP),
+  );
+  const [dns] = createResource(
+    () => filter() === "dns" && { at: now(), deep: searching() },
+    ({ deep }) => listDns(deep ? SEARCH_FETCH : RENDER_CAP),
+  );
+  const blockedShown = createMemo(() =>
+    (blocked() ?? []).filter((b) => !searching() || fits(`${b.app} ${b.remote.addr}`, b.last_ms)).slice(0, RENDER_CAP),
+  );
+  const dnsShown = createMemo(() =>
+    (dns() ?? []).filter((d) => !searching() || fits(`${d.app} ${d.host}`, d.last_ms)).slice(0, RENDER_CAP),
   );
 
   const title = (a: Alert) =>
@@ -181,9 +208,46 @@ export function Alerts() {
     </div>
   );
 
+  const dnsRow = (d: () => DnsLookup) => (
+    <div class="row alert">
+      <span class="unread-dot" />
+      <span class="alert-badge">DNS</span>
+      <AppIcon path={d().app} />
+      <div class="alert-body">
+        <b>{fileName(d().app)}</b> looked up {d().host}
+        {d().count > 1 ? `, ${d().count} times` : ""}.
+      </div>
+      <div class="alert-when">
+        <span class="alert-cat">DNS lookup</span>
+        <span class="alert-time">{ago(d().last_ms, now())}</span>
+      </div>
+    </div>
+  );
+
+  const dnsView = () => (
+    <Show
+      when={dnsShown().length > 0}
+      fallback={
+        <div class="empty">
+          <Icon name="bell" class="glyph" size={44} />
+          <h3>{searching() ? "No matching lookups" : "No lookups yet"}</h3>
+          <p>
+            {blockedLogSupported
+              ? "Iris lists the hostnames each app looks up here, with how often, for 30 days."
+              : "DNS lookups are only logged on Windows."}
+          </p>
+        </div>
+      }
+    >
+      <div class="rows">
+        <Index each={dnsShown()}>{dnsRow}</Index>
+      </div>
+    </Show>
+  );
+
   const blocksView = () => (
     <Show
-      when={(blocked() ?? []).length > 0}
+      when={blockedShown().length > 0}
       fallback={
         <div class="empty">
           <Icon name="block" class="glyph" size={44} />
@@ -195,7 +259,7 @@ export function Alerts() {
       }
     >
       <div class="rows">
-        <Index each={blocked()}>{blockedRow}</Index>
+        <Index each={blockedShown()}>{blockedRow}</Index>
       </div>
     </Show>
   );
@@ -220,13 +284,24 @@ export function Alerts() {
           </button>
         </div>
       </div>
+      <div class="actions">
+        <input
+          type="search"
+          placeholder="Search apps, hosts, messages"
+          aria-label="search"
+          value={query()}
+          onInput={(e) => setQuery(e.currentTarget.value)}
+        />
+        <input type="date" aria-label="from date" value={from()} onInput={(e) => setFrom(e.currentTarget.value)} />
+        <input type="date" aria-label="to date" value={to()} onInput={(e) => setTo(e.currentTarget.value)} />
+      </div>
 
       <Show
-        when={filter() !== "blocks" && list().length > 0}
+        when={filter() !== "blocks" && filter() !== "dns" && list().length > 0}
         fallback={
-          filter() === "blocks" ? blocksView() : <div class="empty">
+          filter() === "blocks" ? blocksView() : filter() === "dns" ? dnsView() : <div class="empty">
             <Icon name="bell" class="glyph" size={44} />
-            <h3>Nothing to report</h3>
+            <h3>{searching() ? "Nothing matches" : "Nothing to report"}</h3>
             <p>
               The first time a new program reaches the network, Iris flags it here and raises a tray
               notification, so nothing connects without you knowing.

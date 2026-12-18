@@ -53,6 +53,8 @@ pub fn record_results(map: &DnsMap, host: &str, results: &str) {
     }
 }
 
+// conn.rs reads the map under one lock per tick; tests still use this helper
+#[cfg(test)]
 pub fn lookup(map: &DnsMap, ip: &IpAddr) -> Option<String> {
     map.lock().ok()?.get(ip).cloned()
 }

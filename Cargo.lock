@@ -877,6 +877,7 @@ dependencies = [
  "iris-platform-win",
  "iris-store",
  "maxminddb",
+ "ring",
  "serde",
  "serde_json",
  "tokio",

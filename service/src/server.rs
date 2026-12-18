@@ -399,6 +399,18 @@ async fn handle(
                         .unwrap_or_default();
                         reply(&mut send, req, Reply::Blocked(list)).await?;
                     }
+                    ClientMessage::ListDns { req, limit } => {
+                        let store = store.clone();
+                        let list = tokio::task::spawn_blocking(move || {
+                            store
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .list_dns(limit)
+                        })
+                        .await
+                        .unwrap_or_default();
+                        reply(&mut send, req, Reply::Dns(list)).await?;
+                    }
                     ClientMessage::GetHealth { req } => {
                         let store = store.clone();
                         let health = tokio::task::spawn_blocking(move || {
@@ -1044,6 +1056,7 @@ fn req_of(m: &ClientMessage) -> Option<u64> {
         | ClientMessage::GetUsage { req, .. }
         | ClientMessage::ListAlerts { req, .. }
         | ClientMessage::ListBlocked { req, .. }
+        | ClientMessage::ListDns { req, .. }
         | ClientMessage::ListPromptAlerts { req }
         | ClientMessage::AckAlert { req, .. }
         | ClientMessage::DecideAlert { req, .. }
