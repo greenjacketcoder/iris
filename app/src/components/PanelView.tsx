@@ -138,7 +138,6 @@ export function PanelView(props: { id: string; name: string }) {
       <div class="head">
         <div class="titles">
           <h2>{panel()?.title ?? props.name}</h2>
-          <span class="sub">plugin panel</span>
         </div>
       </div>
 
