@@ -5,8 +5,7 @@
 //! accepts once the user has elevated a single time to authorize this account
 //! (see the engine's `grant` module); that is the common case and costs no
 //! prompt. when no grant is on file the engine refuses, and the change is
-//! relayed through the bundled engine run elevated (a UAC prompt on Windows, a
-//! polkit prompt on Linux) over the admin-only endpoint. arguments are passed as
+//! relayed through the bundled engine run elevated (a UAC prompt) over the admin-only endpoint. arguments are passed as
 //! argv, so a path never needs shell quoting.
 
 use crate::ipc::{try_unelevated, EngineCmd};
@@ -177,6 +176,45 @@ pub async fn set_rule_grant(granted: bool) -> Result<(), String> {
 pub async fn proposal_accept(id: i64) -> Result<(), String> {
     let args = vec!["--proposal-accept".into(), id.to_string()];
     mutate(EngineCmd::ResolveProposal(id, true), args).await
+}
+
+/// pick a downloaded threat-feed file and load it into feed `id`. the text is
+/// checked here first so a wrong file fails before any elevation prompt.
+/// returns the entry count, or None if the picker was cancelled
+pub async fn feed_import(id: String) -> Result<Option<usize>, String> {
+    let picked = crate::runtime()
+        .spawn_blocking(|| {
+            ceri::FileDialog {
+                filters: vec![ceri::FileFilter { name: "threat feed".into(), extensions: vec!["txt".into()] }],
+                default_path: ceri::dirs::downloads(),
+                ..ceri::FileDialog::default()
+            }
+            .open_files()
+        })
+        .await
+        .map_err(|e| format!("file picker failed: {e}"))??;
+
+    let Some(path) = picked.and_then(|files| files.into_iter().next()) else { return Ok(None) };
+    let meta = std::fs::metadata(&path).map_err(|e| format!("cannot read the file: {e}"))?;
+    if meta.len() > iris_core::feed::FEED_MAX_BYTES as u64 {
+        return Err("that file is too large to be a threat feed".into());
+    }
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("cannot read the file: {e}"))?;
+    let count = iris_core::parse_feed(&text)?.len();
+
+    let args = vec!["--feed-import".into(), id.clone(), path.to_string_lossy().into_owned()];
+    mutate(EngineCmd::ImportFeed(id, text), args).await?;
+    Ok(Some(count))
+}
+
+pub async fn feed_set_enabled(id: String, enabled: bool) -> Result<(), String> {
+    let args = vec!["--feed-enable".into(), id.clone(), enabled.to_string()];
+    mutate(EngineCmd::SetFeedEnabled(id, enabled), args).await
+}
+
+pub async fn feed_set_refresh(enabled: bool) -> Result<(), String> {
+    let args = vec!["--feed-refresh".into(), enabled.to_string()];
+    mutate(EngineCmd::SetFeedRefresh(enabled), args).await
 }
 
 /// pick a rules backup file and restore it in one elevated run (a single prompt

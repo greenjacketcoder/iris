@@ -5,7 +5,7 @@ import { Icon } from "../components/Icon";
 import { AppIcon } from "../components/AppIcon";
 import { ConnDetails } from "../components/ConnDetails";
 import { engine, setActivityExpanded, type AppSample, type Conn } from "../lib/engine";
-import { blockApp, capFor, downloadLimitsSupported, isBlocked, setCap, unblockApp } from "../lib/rules";
+import { blockApp, capFor, isBlocked, setCap, unblockApp } from "../lib/rules";
 import { formatGb, GB, quota, setQuota, throttleRate, type QuotaPeriod } from "../lib/quota";
 import { persisted } from "../lib/persist";
 import { bytes, rate } from "../lib/format";
@@ -422,9 +422,6 @@ function useInlineEdit() {
 }
 
 function LimitCell(props: { app: string; name: string; dir: "down" | "up"; onError: (message: string) => void }) {
-  if (props.dir === "down" && !downloadLimitsSupported) {
-    return <td class="num" title="Download limits are only available on Windows">n/a</td>;
-  }
   const edit = useInlineEdit();
   let input!: HTMLInputElement;
   const cap = () => capFor(props.app);
@@ -593,7 +590,6 @@ function QuotaCell(props: { app: string; name: string; onError: (message: string
           <button
             class="period-btn"
             aria-label={`once the quota is spent, ${slow() ? "slow" : "block"} ${props.name}`}
-            title={slow() && !downloadLimitsSupported ? "Linux slows only uploads" : undefined}
             onClick={() => setSlow(!slow())}
             onKeyDown={edit.keys(() => void save())}
           >

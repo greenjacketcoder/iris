@@ -69,57 +69,12 @@ pub fn set_launch_at_login(enabled: bool) -> Result<(), String> {
     Ok(())
 }
 
-// on Linux launch-at-login is an XDG autostart desktop entry under
-// ~/.config/autostart; enabling it writes an entry that runs the app with
-// --tray, disabling removes the file.
-#[cfg(target_os = "linux")]
-fn autostart_file() -> Option<std::path::PathBuf> {
-    let base = std::env::var_os("XDG_CONFIG_HOME")
-        .map(std::path::PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config"))
-        })?;
-    Some(base.join("autostart").join("iris.desktop"))
-}
-
-#[cfg(target_os = "linux")]
-pub fn get_launch_at_login() -> bool {
-    autostart_file().map(|p| p.exists()).unwrap_or(false)
-}
-
-#[cfg(target_os = "linux")]
-pub fn set_launch_at_login(enabled: bool) -> Result<(), String> {
-    let path = autostart_file().ok_or("no config directory")?;
-    if enabled {
-        let exe = std::env::var_os("APPIMAGE")
-            .map(std::path::PathBuf::from)
-            .map(Ok)
-            .unwrap_or_else(std::env::current_exe)
-            .map_err(|e| e.to_string())?;
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        }
-        let entry = format!(
-            "[Desktop Entry]\nType=Application\nName=Iris\nExec=\"{}\" --tray\nX-GNOME-Autostart-enabled=true\nTerminal=false\n",
-            exe.display().to_string().replace('\\', "\\\\").replace('"', "\\\"")
-        );
-        std::fs::write(&path, entry).map_err(|e| e.to_string())?;
-    } else {
-        match std::fs::remove_file(&path) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e.to_string()),
-        }
-    }
-    Ok(())
-}
-
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(windows))]
 pub fn get_launch_at_login() -> bool {
     false
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(windows))]
 pub fn set_launch_at_login(_enabled: bool) -> Result<(), String> {
     Err("launch at login is not supported on this platform".into())
 }

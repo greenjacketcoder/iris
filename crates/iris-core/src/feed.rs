@@ -1,0 +1,336 @@
+//! threat-intel ip blocklists. a feed is a plain text list of addresses and
+//! CIDR prefixes, one per line with `#` comments, the format abuse.ch and
+//! Emerging Threats publish. the user imports a downloaded copy, or opts into
+//! a daily refresh from the fixed URLs below; either way the text is parsed
+//! strictly here before anything is enforced, so a changed format or an error
+//! page is refused instead of half-read.
+
+use crate::rule::Cidr;
+use serde::{Deserialize, Serialize};
+use std::net::IpAddr;
+
+/// a feed iris knows how to load
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FeedSource {
+    pub id: &'static str,
+    pub name: &'static str,
+    /// the only address the optional refresh ever contacts for this feed
+    pub url: &'static str,
+}
+
+pub const FEEDS: &[FeedSource] = &[
+    FeedSource {
+        id: "feodo",
+        name: "abuse.ch Feodo Tracker",
+        url: "https://feodotracker.abuse.ch/downloads/ipblocklist.txt",
+    },
+    FeedSource {
+        id: "sslbl",
+        name: "abuse.ch SSLBL",
+        url: "https://sslbl.abuse.ch/blacklist/sslipblacklist.txt",
+    },
+    FeedSource {
+        id: "et-compromised",
+        name: "Emerging Threats compromised IPs",
+        url: "https://rules.emergingthreats.net/blockrules/compromised-ips.txt",
+    },
+];
+
+pub fn feed_source(id: &str) -> Option<&'static FeedSource> {
+    FEEDS.iter().find(|feed| feed.id == id)
+}
+
+/// the largest feed accepted. the real ones are tens of kilobytes
+pub const FEED_MAX_BYTES: usize = 2 * 1024 * 1024;
+/// the most entries one feed may carry. Emerging Threats is about 2k
+pub const FEED_MAX_ENTRIES: usize = 50_000;
+/// the widest prefix a feed may block. anything wider is a broken or hostile
+/// list that would cut off a large part of the internet
+const MIN_PREFIX_V4: u8 = 8;
+const MIN_PREFIX_V6: u8 = 32;
+
+/// what the Settings page shows for one feed
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FeedInfo {
+    pub id: String,
+    pub name: String,
+    pub url: String,
+    pub enabled: bool,
+    pub entries: u32,
+    /// when the list in force was imported or downloaded
+    pub updated_ms: Option<u64>,
+    /// why the last import or refresh was refused; the previous list stays
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FeedState {
+    pub feeds: Vec<FeedInfo>,
+    /// the daily download from the fixed URLs. off unless the user turns it on
+    pub auto_refresh: bool,
+}
+
+/// parse a feed strictly: every non-comment line must be a public address or
+/// prefix no wider than /8 (v4) or /32 (v6). any other line refuses the whole
+/// text, since a partial read of a changed format would silently block less
+pub fn parse_feed(text: &str) -> Result<Vec<Cidr>, String> {
+    if text.len() > FEED_MAX_BYTES {
+        return Err(format!("the list is larger than {} MB", FEED_MAX_BYTES / (1024 * 1024)));
+    }
+    let mut entries = Vec::new();
+    for (index, line) in text.lines().enumerate() {
+        let entry = line.split('#').next().unwrap_or("").trim();
+        if entry.is_empty() {
+            continue;
+        }
+        let refuse = |why: &str| {
+            let shown: String = entry.chars().take(40).collect();
+            format!("line {}: {why}: {shown}", index + 1)
+        };
+        let cidr = Cidr::parse(entry).ok_or_else(|| refuse("not an IP address or network"))?;
+        let min = if cidr.addr.is_ipv4() { MIN_PREFIX_V4 } else { MIN_PREFIX_V6 };
+        if cidr.prefix < min {
+            return Err(refuse("network too wide to block"));
+        }
+        if touches_reserved(&cidr) {
+            return Err(refuse("not a public address"));
+        }
+        if entries.len() == FEED_MAX_ENTRIES {
+            return Err(format!("the list has more than {FEED_MAX_ENTRIES} entries"));
+        }
+        entries.push(cidr);
+    }
+    Ok(entries)
+}
+
+/// non-public v4 blocks a feed entry must not overlap: this host, private,
+/// carrier-grade NAT (Tailscale), loopback, link-local, multicast, reserved
+const RESERVED_V4: [(u32, u8); 9] = [
+    (0x0000_0000, 8),
+    (0x0a00_0000, 8),
+    (0x6440_0000, 10),
+    (0x7f00_0000, 8),
+    (0xa9fe_0000, 16),
+    (0xac10_0000, 12),
+    (0xc0a8_0000, 16),
+    (0xe000_0000, 4),
+    (0xf000_0000, 4),
+];
+/// v6 equivalents: unspecified/loopback, v4-mapped, NAT64, unique local,
+/// link-local, multicast
+const RESERVED_V6: [(u128, u8); 6] = [
+    (0, 127),
+    (0xffff_0000_0000, 96),
+    (0x0064_ff9b_0000_0000_0000_0000_0000_0000, 96),
+    (0xfc00_0000_0000_0000_0000_0000_0000_0000, 7),
+    (0xfe80_0000_0000_0000_0000_0000_0000_0000, 10),
+    (0xff00_0000_0000_0000_0000_0000_0000_0000, 8),
+];
+
+/// whether any address in the entry is non-public. checks the whole range, not
+/// just its first address, so 192.0.0.0/8 cannot take 192.168/16 with it
+fn touches_reserved(cidr: &Cidr) -> bool {
+    fn span<T: Copy + std::ops::BitAnd<Output = T> + std::ops::BitOr<Output = T> + std::ops::Not<Output = T>>(
+        addr: T,
+        host: T,
+    ) -> (T, T) {
+        (addr & !host, addr | host)
+    }
+    match cidr.addr {
+        IpAddr::V4(addr) => {
+            let (low, high) = span(u32::from(addr), u32::MAX.checked_shr(u32::from(cidr.prefix)).unwrap_or(0));
+            RESERVED_V4.iter().any(|&(base, prefix)| {
+                let (r_low, r_high) = span(base, u32::MAX.checked_shr(u32::from(prefix)).unwrap_or(0));
+                low <= r_high && r_low <= high
+            })
+        }
+        IpAddr::V6(addr) => {
+            let (low, high) = span(u128::from(addr), u128::MAX.checked_shr(u32::from(cidr.prefix)).unwrap_or(0));
+            RESERVED_V6.iter().any(|&(base, prefix)| {
+                let (r_low, r_high) = span(base, u128::MAX.checked_shr(u32::from(prefix)).unwrap_or(0));
+                low <= r_high && r_low <= high
+            })
+        }
+    }
+}
+
+/// every blocked address as sorted, merged, inclusive ranges: overlapping and
+/// adjacent entries from any feed collapse into one, which is what keeps the
+/// firewall filters few. about 16 bytes per v4 range
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ThreatRanges {
+    v4: Vec<(u32, u32)>,
+    v6: Vec<(u128, u128)>,
+}
+
+impl ThreatRanges {
+    pub fn from_cidrs<'a>(cidrs: impl IntoIterator<Item = &'a Cidr>) -> ThreatRanges {
+        let mut v4 = Vec::new();
+        let mut v6 = Vec::new();
+        for cidr in cidrs {
+            match cidr.addr {
+                IpAddr::V4(addr) => {
+                    let low = u32::from(addr);
+                    let host = u32::MAX.checked_shr(u32::from(cidr.prefix)).unwrap_or(0);
+                    v4.push((low, low | host));
+                }
+                IpAddr::V6(addr) => {
+                    let low = u128::from(addr);
+                    let host = u128::MAX.checked_shr(u32::from(cidr.prefix)).unwrap_or(0);
+                    v6.push((low, low | host));
+                }
+            }
+        }
+        ThreatRanges { v4: merge(v4), v6: merge(v6) }
+    }
+
+    pub fn v4(&self) -> &[(u32, u32)] {
+        &self.v4
+    }
+
+    pub fn v6(&self) -> &[(u128, u128)] {
+        &self.v6
+    }
+
+    pub fn len(&self) -> usize {
+        self.v4.len() + self.v6.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.v4.is_empty() && self.v6.is_empty()
+    }
+
+    pub fn contains(&self, ip: &IpAddr) -> bool {
+        fn hit<T: Ord + Copy>(ranges: &[(T, T)], x: T) -> bool {
+            let after = ranges.partition_point(|(low, _)| *low <= x);
+            after > 0 && x <= ranges[after - 1].1
+        }
+        match ip {
+            IpAddr::V4(v4) => hit(&self.v4, u32::from(*v4)),
+            IpAddr::V6(v6) => hit(&self.v6, u128::from(*v6)),
+        }
+    }
+}
+
+trait Next: Copy + Ord {
+    fn next(self) -> Option<Self>;
+}
+
+impl Next for u32 {
+    fn next(self) -> Option<Self> {
+        self.checked_add(1)
+    }
+}
+
+impl Next for u128 {
+    fn next(self) -> Option<Self> {
+        self.checked_add(1)
+    }
+}
+
+fn merge<T: Next>(mut ranges: Vec<(T, T)>) -> Vec<(T, T)> {
+    ranges.sort_unstable();
+    let mut merged: Vec<(T, T)> = Vec::with_capacity(ranges.len());
+    for (low, high) in ranges {
+        match merged.last_mut() {
+            // overlapping, or starting right after the previous range ends
+            Some(last) if last.1.next().is_none_or(|after| low <= after) => {
+                last.1 = last.1.max(high);
+            }
+            _ => merged.push((low, high)),
+        }
+    }
+    merged.shrink_to_fit();
+    merged
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ip(s: &str) -> IpAddr {
+        s.parse().unwrap()
+    }
+
+    #[test]
+    fn parses_the_abuse_ch_layout_with_comments_and_blank_lines() {
+        let text = "################\n# abuse.ch Feodo Tracker\r\n#\n# DstIP\n162.243.103.246\r\n\n  178.62.3.223  \n203.0.113.0/24 # range\n# END 3 entries\n";
+        let entries = parse_feed(text).unwrap();
+        assert_eq!(
+            entries.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            ["162.243.103.246/32", "178.62.3.223/32", "203.0.113.0/24"]
+        );
+        assert!(parse_feed("# deprecated, nothing listed\n").unwrap().is_empty());
+        assert!(parse_feed("").unwrap().is_empty());
+    }
+
+    #[test]
+    fn one_malformed_line_refuses_the_whole_list() {
+        let error = parse_feed("1.2.3.4\n<html><body>rate limited</body></html>\n").unwrap_err();
+        assert!(error.starts_with("line 2:"), "{error}");
+        assert!(parse_feed("1.2.3.4,443\n").is_err());
+        assert!(parse_feed("1.2.3.4/33\n").is_err());
+        assert!(parse_feed("999.1.1.1\n").is_err());
+    }
+
+    #[test]
+    fn refuses_entries_that_would_cut_off_the_lan_or_the_internet() {
+        for entry in ["0.0.0.0/0", "8.0.0.0/7", "2000::/16", "10.1.2.3", "192.168.0.0/16", "127.0.0.1", "fe80::1", "0.0.0.0", "192.0.0.0/8", "172.0.0.0/8", "100.0.0.0/8", "100.64.0.0/10", "fc00::/6", "::ffff:8.8.8.8"] {
+            assert!(parse_feed(entry).is_err(), "{entry} should be refused");
+        }
+        assert!(parse_feed("8.0.0.0/8\n2001:db8::/32\n172.15.255.255\n192.169.0.0/16\n").is_ok());
+    }
+
+    #[test]
+    fn refuses_oversize_input_and_too_many_entries() {
+        let huge = "#".repeat(FEED_MAX_BYTES + 1);
+        assert!(parse_feed(&huge).unwrap_err().contains("larger than"));
+        let many: String = (0..=FEED_MAX_ENTRIES as u32)
+            .map(|n| format!("{}\n", std::net::Ipv4Addr::from(0x0B00_0000 + n)))
+            .collect();
+        assert!(many.len() <= FEED_MAX_BYTES);
+        assert!(parse_feed(&many).unwrap_err().contains("more than"));
+    }
+
+    #[test]
+    fn merges_duplicates_overlaps_and_neighbours_into_ranges() {
+        let lists = [
+            parse_feed("198.51.100.1\n198.51.100.2\n198.51.100.3\n198.51.100.9\n").unwrap(),
+            parse_feed("198.51.100.2\n198.51.100.0/30\n203.0.113.7\n2001:db8::1\n2001:db8::2\n").unwrap(),
+        ];
+        let ranges = ThreatRanges::from_cidrs(lists.iter().flatten());
+        assert_eq!(
+            ranges.v4(),
+            [
+                (u32::from(std::net::Ipv4Addr::new(198, 51, 100, 0)), u32::from(std::net::Ipv4Addr::new(198, 51, 100, 3))),
+                (u32::from(std::net::Ipv4Addr::new(198, 51, 100, 9)), u32::from(std::net::Ipv4Addr::new(198, 51, 100, 9))),
+                (u32::from(std::net::Ipv4Addr::new(203, 0, 113, 7)), u32::from(std::net::Ipv4Addr::new(203, 0, 113, 7))),
+            ]
+        );
+        assert_eq!(ranges.v6().len(), 1);
+        assert_eq!(ranges.len(), 4);
+        assert!(ranges.contains(&ip("198.51.100.2")));
+        assert!(!ranges.contains(&ip("198.51.100.4")));
+        assert!(ranges.contains(&ip("203.0.113.7")));
+        assert!(!ranges.contains(&ip("203.0.113.8")));
+        assert!(ranges.contains(&ip("2001:db8::2")));
+        assert!(!ranges.contains(&ip("2001:db8::3")));
+        assert!(!ranges.contains(&ip("1.1.1.1")));
+        assert!(ThreatRanges::from_cidrs(&[]).is_empty());
+    }
+
+    #[test]
+    fn a_range_ending_at_the_top_of_the_space_does_not_overflow() {
+        let merged = merge(vec![(u32::MAX - 1, u32::MAX), (u32::MAX, u32::MAX), (5, 6)]);
+        assert_eq!(merged, [(5, 6), (u32::MAX - 1, u32::MAX)]);
+    }
+
+    #[test]
+    fn every_feed_has_a_fixed_https_url_and_a_unique_id() {
+        for feed in FEEDS {
+            assert!(feed.url.starts_with("https://"), "{}", feed.url);
+            assert_eq!(feed_source(feed.id), Some(feed));
+        }
+        assert!(feed_source("nope").is_none());
+    }
+}

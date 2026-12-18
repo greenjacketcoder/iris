@@ -112,7 +112,7 @@ export function blocksHosts(path: string, addresses: string[]): boolean {
       rules().some(
         (r) =>
           r.enabled &&
-          r.rule.app === p &&
+          pathKey(r.rule.app) === p &&
           r.rule.direction === "outbound" &&
           r.rule.action === "block" &&
           !r.rule.profile &&
@@ -173,9 +173,6 @@ export async function refreshCaps(): Promise<void> {
   }
 }
 
-/// the engine paces downloads only through the Windows driver; the UI and engine share a machine
-export const downloadLimitsSupported = navigator.userAgent.includes("Windows");
-
 /// cap an app's upload and download in bytes per second, lifting each with null
 export async function setCap(path: string, upBytesPerSec: number | null, downBytesPerSec: number | null): Promise<void> {
   try {
@@ -192,7 +189,7 @@ export async function blockApp(path: string): Promise<void> {
 
 export async function unblockApp(path: string): Promise<void> {
   const p = pathKey(path);
-  const hits = rules().filter((r) => r.rule.action === "block" && r.rule.app === p && coversWholeApp(r.rule));
+  const hits = rules().filter((r) => r.rule.action === "block" && pathKey(r.rule.app) === p && coversWholeApp(r.rule));
   // one round trip per rule, but never leave a half-finished unblock behind:
   // a failure on the second rule (engine restart, declined prompt) must still
   // report, and the caller's catch shows it

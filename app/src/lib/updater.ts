@@ -1,18 +1,8 @@
-import { invoke, openUrl } from "./host";
+import { openUrl } from "./host";
 
-interface Update {
-  version: string;
-}
-
-// a manual check from Settings; returns a short status to show the user
+// iris has no update feed, so a manual check just opens the releases page in
+// the browser
 export async function checkNow(): Promise<string> {
-  try {
-    const update = await invoke<Update | null>("check_installer_update");
-    if (!update) return "You are on the latest version.";
-    await invoke("install_installer_update");
-    return "Installing update…";
-  } catch {
-    await openUrl("https://github.com/zeo/iris/releases/latest");
-    return "Could not reach the update feed.";
-  }
+  await openUrl("https://github.com/greenjacketcoder/iris/releases/latest");
+  return "Opened the releases page in your browser.";
 }

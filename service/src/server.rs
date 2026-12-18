@@ -25,8 +25,6 @@ pub async fn serve(
     panels: Arc<PanelHub>,
 ) -> anyhow::Result<()> {
     let listener = transport::listen()?;
-    #[cfg(target_os = "linux")]
-    crate::paths::grant_telemetry_socket(iris_ipc::PIPE_NAME)?;
     tracing::info!(pipe = iris_ipc::PIPE_NAME, "engine listening");
     // cap concurrent clients so a local process cannot exhaust the engine by
     // opening connections in a loop; a real deployment has one UI plus headroom
@@ -76,28 +74,6 @@ pub async fn serve(
     }
 }
 
-#[cfg(all(test, target_os = "linux"))]
-mod linux_auth_tests {
-    use super::authorized_linux_uid;
-
-    #[test]
-    fn admits_root_and_the_installed_desktop_account() {
-        assert!(authorized_linux_uid(0, 1000));
-        assert!(authorized_linux_uid(1000, 1000));
-    }
-
-    #[test]
-    fn rejects_plugins_and_unrelated_accounts() {
-        assert!(!authorized_linux_uid(997, 1000));
-        assert!(!authorized_linux_uid(1001, 1000));
-    }
-}
-
-#[cfg(target_os = "linux")]
-fn authorized_linux_uid(peer: u32, desktop: u32) -> bool {
-    peer == 0 || peer == desktop
-}
-
 /// who is on the other end of a telemetry connection: the desktop scope the
 /// session-liveness check uses, plus the account identity the delegated
 /// rule-management grant is compared against
@@ -112,23 +88,6 @@ impl Peer {
     /// a recorded grant naming exactly this account and a still-active session
     fn may_manage_rules(&self) -> bool {
         peer_scope_is_active(self.scope) && crate::grant::allows(&self.account)
-    }
-}
-
-#[cfg(target_os = "linux")]
-fn authorize_peer(stream: &transport::Stream) -> io::Result<Peer> {
-    let desktop = crate::paths::desktop_uid()?;
-    let peer = transport::peer_euid(stream)?;
-    if authorized_linux_uid(peer, desktop) {
-        Ok(Peer {
-            scope: desktop,
-            account: peer,
-        })
-    } else {
-        Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            format!("uid {peer} is not the desktop account"),
-        ))
     }
 }
 
@@ -151,14 +110,6 @@ fn authorize_peer(stream: &transport::Stream) -> io::Result<Peer> {
     Ok(Peer {
         scope: session,
         account: crate::grant::sid_of_process(pid)?,
-    })
-}
-
-#[cfg(not(any(windows, target_os = "linux")))]
-fn authorize_peer(_stream: &transport::Stream) -> io::Result<Peer> {
-    Ok(Peer {
-        scope: 0,
-        account: 0,
     })
 }
 
@@ -228,21 +179,11 @@ async fn handle(
                     }
                     ClientMessage::ForgetApp { req, path } => {
                         let store = store.clone();
-                        #[cfg(target_os = "linux")]
-                        let rules = rules.clone();
                         let removed = tokio::task::spawn_blocking(move || {
-                            let removed = store
+                            store
                                 .lock()
                                 .unwrap_or_else(|e| e.into_inner())
-                                .forget_app(&path);
-                            #[cfg(target_os = "linux")]
-                            if removed {
-                                rules
-                                    .lock()
-                                    .unwrap_or_else(|e| e.into_inner())
-                                    .forget_trusted_app(&path);
-                            }
-                            removed
+                                .forget_app(&path)
                         })
                         .await
                         .unwrap_or(false);
@@ -336,6 +277,31 @@ async fn handle(
                         };
                         reply(&mut send, req, result).await?;
                     }
+                    ClientMessage::ListFeeds { req } => {
+                        let result = read_rules(&rules, RuleStore::feeds)
+                            .await
+                            .map_or_else(rules_unavailable, Reply::Feeds);
+                        reply(&mut send, req, result).await?;
+                    }
+                    ClientMessage::ImportFeed { req, .. }
+                    | ClientMessage::SetFeedEnabled { req, .. }
+                    | ClientMessage::SetFeedRefresh { req, .. }
+                        if !peer.may_manage_rules() =>
+                    {
+                        reply(&mut send, req, Reply::Error(NEEDS_ELEVATION.into())).await?;
+                    }
+                    ClientMessage::ImportFeed { req, id, text } => {
+                        let result = change_feeds(&rules, move |rules| rules.import_feed(&id, &text, now_ms())).await;
+                        reply(&mut send, req, result).await?;
+                    }
+                    ClientMessage::SetFeedEnabled { req, id, enabled } => {
+                        let result = change_feeds(&rules, move |rules| rules.set_feed_enabled(&id, enabled)).await;
+                        reply(&mut send, req, result).await?;
+                    }
+                    ClientMessage::SetFeedRefresh { req, enabled } => {
+                        let result = change_feeds(&rules, move |rules| rules.set_feed_refresh(enabled)).await;
+                        reply(&mut send, req, result).await?;
+                    }
                     ClientMessage::ListCaps { req } => {
                         let result = read_rules(&rules, RuleStore::caps)
                             .await
@@ -385,21 +351,11 @@ async fn handle(
                     }
                     ClientMessage::ForgetApps { req, paths } => {
                         let store = store.clone();
-                        #[cfg(target_os = "linux")]
-                        let rules = rules.clone();
                         let removed = tokio::task::spawn_blocking(move || {
-                            let removed = store
+                            store
                                 .lock()
                                 .unwrap_or_else(|e| e.into_inner())
-                                .forget_apps(&paths);
-                            #[cfg(target_os = "linux")]
-                            {
-                                let rules = rules.lock().unwrap_or_else(|e| e.into_inner());
-                                for path in &paths {
-                                    rules.forget_trusted_app(path);
-                                }
-                            }
-                            removed
+                                .forget_apps(&paths)
                         })
                         .await
                         .unwrap_or(0);
@@ -467,6 +423,18 @@ async fn handle(
                         .await
                         .unwrap_or_default();
                         reply(&mut send, req, Reply::Blocked(list)).await?;
+                    }
+                    ClientMessage::ListDns { req, limit } => {
+                        let store = store.clone();
+                        let list = tokio::task::spawn_blocking(move || {
+                            store
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .list_dns(limit)
+                        })
+                        .await
+                        .unwrap_or_default();
+                        reply(&mut send, req, Reply::Dns(list)).await?;
                     }
                     ClientMessage::GetHealth { req } => {
                         let store = store.clone();
@@ -912,6 +880,18 @@ async fn handle_admin(
                 let result = set_mode(&rules, mode).await;
                 reply(&mut send, req, result).await?;
             }
+            ClientMessage::ImportFeed { req, id, text } => {
+                let result = change_feeds(&rules, move |rules| rules.import_feed(&id, &text, now_ms())).await;
+                reply(&mut send, req, result).await?;
+            }
+            ClientMessage::SetFeedEnabled { req, id, enabled } => {
+                let result = change_feeds(&rules, move |rules| rules.set_feed_enabled(&id, enabled)).await;
+                reply(&mut send, req, result).await?;
+            }
+            ClientMessage::SetFeedRefresh { req, enabled } => {
+                let result = change_feeds(&rules, move |rules| rules.set_feed_refresh(enabled)).await;
+                reply(&mut send, req, result).await?;
+            }
             ClientMessage::SetCap { req, app, up_bytes_per_sec, down_bytes_per_sec } => {
                 let result = set_cap(&rules, app, up_bytes_per_sec, down_bytes_per_sec).await;
                 reply(&mut send, req, result).await?;
@@ -1073,6 +1053,22 @@ async fn set_profiles(
     .unwrap_or_else(|_| Reply::Error("the profile change failed".into()))
 }
 
+/// change the threat feeds off the reactor: an import rebuilds the feed filters
+async fn change_feeds(
+    rules: &Arc<Mutex<RuleStore>>,
+    change: impl FnOnce(&mut RuleStore) -> anyhow::Result<()> + Send + 'static,
+) -> Reply {
+    let rules = rules.clone();
+    tokio::task::spawn_blocking(move || {
+        match change(&mut rules.lock().unwrap_or_else(|error| error.into_inner())) {
+            Ok(()) => Reply::Ok,
+            Err(error) => Reply::Error(error.to_string()),
+        }
+    })
+    .await
+    .unwrap_or_else(|_| Reply::Error("the threat feed change failed".into()))
+}
+
 /// read the rule store off the reactor: a cap or mode change can hold its
 /// lock for a powershell round-trip, which must not stall an async worker
 async fn read_rules<T: Send + 'static>(rules: &Arc<Mutex<RuleStore>>, read: fn(&RuleStore) -> T) -> Option<T> {
@@ -1113,6 +1109,7 @@ fn req_of(m: &ClientMessage) -> Option<u64> {
         | ClientMessage::GetUsage { req, .. }
         | ClientMessage::ListAlerts { req, .. }
         | ClientMessage::ListBlocked { req, .. }
+        | ClientMessage::ListDns { req, .. }
         | ClientMessage::ListPromptAlerts { req }
         | ClientMessage::AckAlert { req, .. }
         | ClientMessage::DecideAlert { req, .. }
@@ -1127,6 +1124,10 @@ fn req_of(m: &ClientMessage) -> Option<u64> {
         | ClientMessage::ListProposals { req }
         | ClientMessage::ResolveProposal { req, .. }
         | ClientMessage::GetPluginPanel { req, .. }
+        | ClientMessage::ListFeeds { req }
+        | ClientMessage::ImportFeed { req, .. }
+        | ClientMessage::SetFeedEnabled { req, .. }
+        | ClientMessage::SetFeedRefresh { req, .. }
         | ClientMessage::Ping { req } => Some(*req),
         ClientMessage::Hello { .. }
         | ClientMessage::Subscribe

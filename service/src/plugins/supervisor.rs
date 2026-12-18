@@ -171,8 +171,7 @@ impl PluginRuntime {
 
     #[cfg(has_platform)]
     fn is_alive(&self) -> bool {
-        // as_mut: the Linux child checks liveness via try_wait, which reaps and
-        // needs a mutable borrow; the Windows handle is fine through it too
+        // as_mut: the child's liveness check takes a mutable borrow
         self.child
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -381,7 +380,7 @@ impl Supervisor {
 
         // fail closed: a child that cannot be pinned to its granted egress
         // never runs at all. the pinner owns the network filters (a dynamic WFP
-        // session on Windows, the plugin nftables table on Linux), so it must
+        // session), so it must
         // outlive the launch tasks: bind it here so it lives for the whole serve
         // loop rather than being dropped after launch, which would tear the pins
         // down (and reopen the plugin's network) the moment spawning finished.
@@ -401,11 +400,6 @@ impl Supervisor {
         };
 
         let listener = transport::listen_plugins()?;
-        // on Linux the sandboxed plugin child connects as the iris-plugin user;
-        // group-own the socket so only that account can reach it (the Windows
-        // side enforces the same via the pipe SDDL)
-        #[cfg(target_os = "linux")]
-        crate::paths::grant_plugin_socket(iris_ipc::PLUGIN_PIPE_NAME)?;
         tracing::info!(pipe = iris_ipc::PLUGIN_PIPE_NAME, "plugin host listening");
         let slots = Arc::new(tokio::sync::Semaphore::new(64));
         loop {

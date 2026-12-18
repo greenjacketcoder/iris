@@ -1,5 +1,5 @@
 use iris_core::{
-    AdapterKind, Alert, Annotation, AppId, BlockedConnection, ByteCounts, EnrichTarget, FirewallMode, HostUsage, KnownApp, Profile, ProfileState, RateCap,
+    AdapterKind, Alert, Annotation, AppId, BlockedConnection, ByteCounts, DnsLookup, EnrichTarget, FeedState, FirewallMode, HostUsage, KnownApp, Profile, ProfileState, RateCap,
     Panel, Quota, QuotaLimit, Rule, RuleAction, RuleLifetime, RuleProposal, RuleScope, StatsTick, StoredRule, UsageBucket,
     UsageQuery,
 };
@@ -31,7 +31,8 @@ use std::net::IpAddr;
 /// the addresses a host name resolved to, adds the blocked-connection log,
 /// lets an app's data quota slow it instead of blocking it, and reports which
 /// outbound-blocking firewall profiles group policy sets.
-pub const PROTOCOL_VERSION: u32 = 18;
+/// v19 adds the threat-feed blocklists.
+pub const PROTOCOL_VERSION: u32 = 19;
 
 /// conditions that quietly undermine the engine, for the UI to surface
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -258,6 +259,33 @@ pub enum ClientMessage {
         req: u64,
         id: String,
     },
+    /// hostnames apps looked up, most recent first
+    ListDns {
+        req: u64,
+        limit: u32,
+    },
+    /// the threat feeds, their entry counts, and the refresh switch
+    ListFeeds {
+        req: u64,
+    },
+    /// replace a feed's list with text the user downloaded. privileged, since
+    /// it changes what the firewall blocks
+    ImportFeed {
+        req: u64,
+        id: String,
+        text: String,
+    },
+    /// switch one feed's blocks on or off. privileged
+    SetFeedEnabled {
+        req: u64,
+        id: String,
+        enabled: bool,
+    },
+    /// switch the daily download from the feeds' fixed URLs. privileged
+    SetFeedRefresh {
+        req: u64,
+        enabled: bool,
+    },
 }
 
 /// a service -> UI message: either an unsolicited push (`Tick`, `Alert`,
@@ -330,4 +358,6 @@ pub enum Reply {
     /// per-host totals, biggest first
     HostUsage(Vec<HostUsage>),
     HostAddresses(Vec<IpAddr>),
+    Dns(Vec<DnsLookup>),
+    Feeds(FeedState),
 }

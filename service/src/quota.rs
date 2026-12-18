@@ -317,22 +317,6 @@ pub fn utc_offset_ms(at_ms: i64) -> i64 {
     local_ms - at_ms
 }
 
-#[cfg(target_os = "linux")]
-pub fn utc_offset_ms(at_ms: i64) -> i64 {
-    let seconds = at_ms.div_euclid(1000) as libc::time_t;
-    // safety: localtime_r fills the zeroed tm and keeps no reference to either
-    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-    if unsafe { libc::localtime_r(&seconds, &mut tm) }.is_null() {
-        return 0;
-    }
-    tm.tm_gmtoff as i64 * 1000
-}
-
-#[cfg(not(any(windows, target_os = "linux")))]
-pub fn utc_offset_ms(_at_ms: i64) -> i64 {
-    0
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

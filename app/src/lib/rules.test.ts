@@ -27,19 +27,6 @@ const blockedRule = {
   enabled: true,
 };
 
-describe("Linux rule identity", () => {
-  beforeEach(async () => {
-    vi.stubGlobal("navigator", { userAgent: "X11; Linux x86_64" });
-    invoke.mockResolvedValue([blockedRule]);
-    await refreshRules();
-  });
-
-  it("preserves case-sensitive executable paths", () => {
-    expect(isBlocked("/opt/Foo/app")).toBe(true);
-    expect(isBlocked("/opt/foo/app")).toBe(false);
-  });
-});
-
 describe("scoped rules", () => {
   const scoped = {
     ...blockedRule.rule,
@@ -69,7 +56,6 @@ describe("host blocks", () => {
   });
 
   beforeEach(async () => {
-    vi.stubGlobal("navigator", { userAgent: "X11; Linux x86_64" });
     invoke.mockReset();
     invoke.mockResolvedValue([hostRule("203.0.113.7", 32), hostRule("198.51.100.0", 24)]);
     await refreshRules();
@@ -96,8 +82,7 @@ describe("host blocks", () => {
 });
 
 describe("rate cap index", () => {
-  it("resolves caps in constant time respecting platform path casing", async () => {
-    vi.stubGlobal("navigator", { userAgent: "Windows NT 10.0" });
+  it("resolves caps in constant time ignoring path casing", async () => {
     invoke.mockResolvedValueOnce([
       { app: "C:\\Program Files\\App\\app.exe", up_bytes_per_sec: 1024, down_bytes_per_sec: 2048 },
     ]);

@@ -845,17 +845,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "iris-platform-linux"
-version = "0.3.0"
-dependencies = [
- "anyhow",
- "iris-core",
- "libc",
- "nfq",
- "tracing",
-]
-
-[[package]]
 name = "iris-platform-win"
 version = "0.3.0"
 dependencies = [
@@ -885,16 +874,16 @@ dependencies = [
  "hashlink",
  "iris-core",
  "iris-ipc",
- "iris-platform-linux",
  "iris-platform-win",
  "iris-store",
- "libc",
  "maxminddb",
+ "ring",
  "serde",
  "serde_json",
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "ureq",
  "windows 0.62.2",
  "windows-service",
 ]
@@ -1186,18 +1175,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ee6cda3051665f1fb8d9e08fc35c96d5a244fb1be711a03b71118828afc9a873"
 dependencies = [
  "jni-sys 0.3.1",
-]
-
-[[package]]
-name = "nfq"
-version = "0.2.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b36d0d229b49eb06057d61a09d7bcba023e31920530ddd00031d6ce6d256ccfe"
-dependencies = [
- "bytes",
- "libc",
- "rustix 1.1.6",
- "zerocopy 0.8.63",
 ]
 
 [[package]]
