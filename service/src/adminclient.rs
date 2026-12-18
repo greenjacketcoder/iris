@@ -37,6 +37,9 @@ pub const FLAGS: &[&str] = &[
     "--proposal-accept",
     "--plugin-grant",
     "--plugin-enable",
+    "--feed-import",
+    "--feed-enable",
+    "--feed-refresh",
 ];
 
 fn build_op(args: &[String]) -> anyhow::Result<Op> {
@@ -154,6 +157,22 @@ fn build_op(args: &[String]) -> anyhow::Result<Op> {
             let enabled = matches!(args.get(2).map(String::as_str), Some("true") | Some("1"));
             Ok(Op::Single(ClientMessage::SetPluginEnabled { req: 1, id: id.clone(), enabled }))
         }
+        // the file is read here, by the elevated user, never by the engine
+        Some("--feed-import") => {
+            let id = args.get(1).context("feed-import: missing feed id")?;
+            let path = Path::new(args.get(2).context("feed-import: missing file path")?);
+            let text = read_feed(path)?;
+            Ok(Op::Single(ClientMessage::ImportFeed { req: 1, id: id.clone(), text }))
+        }
+        Some("--feed-enable") => {
+            let id = args.get(1).context("feed-enable: missing feed id")?;
+            let enabled = matches!(args.get(2).map(String::as_str), Some("true") | Some("1"));
+            Ok(Op::Single(ClientMessage::SetFeedEnabled { req: 1, id: id.clone(), enabled }))
+        }
+        Some("--feed-refresh") => {
+            let enabled = matches!(args.get(1).map(String::as_str), Some("true") | Some("1"));
+            Ok(Op::Single(ClientMessage::SetFeedRefresh { req: 1, enabled }))
+        }
         _ => bail!("unknown rule command"),
     }
 }
@@ -167,6 +186,16 @@ fn read_backup(path: &Path) -> anyhow::Result<Vec<BackupRule>> {
     let json =
         std::fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))?;
     iris_core::parse_backup(&json).map_err(anyhow::Error::msg)
+}
+
+/// a downloaded feed file, refused before it crosses the pipe if oversized
+fn read_feed(path: &Path) -> anyhow::Result<String> {
+    let meta =
+        std::fs::metadata(path).with_context(|| format!("cannot read {}", path.display()))?;
+    if meta.len() > iris_core::feed::FEED_MAX_BYTES as u64 {
+        bail!("{} is too large to be a threat feed", path.display());
+    }
+    std::fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))
 }
 
 fn parse_id(s: Option<&String>) -> anyhow::Result<i64> {

@@ -5,6 +5,7 @@
 mod adminclient;
 mod caps;
 mod engine;
+mod feeds;
 mod grant;
 #[cfg(windows)]
 mod install;
@@ -259,6 +260,17 @@ pub(crate) async fn watch_rules(rules: Arc<Mutex<RuleStore>>) -> anyhow::Result<
         let rules = rules.clone();
         let _ = tokio::task::spawn_blocking(move || {
             rules.lock().unwrap_or_else(|error| error.into_inner()).tend(network, now);
+            // the opt-in daily feed refresh. downloads run outside the lock; a
+            // slow one only delays the next tend, at most once a day
+            let due = rules.lock().unwrap_or_else(|error| error.into_inner()).feeds_due(now);
+            for feed in due {
+                let downloaded = feeds::download(feed);
+                let mut rules = rules.lock().unwrap_or_else(|error| error.into_inner());
+                match rules.feed_refreshed(feed.id, downloaded, now) {
+                    Ok(()) => tracing::info!(feed = feed.id, "threat feed refreshed"),
+                    Err(error) => tracing::warn!(feed = feed.id, "threat feed refresh failed, keeping the last list: {error}"),
+                }
+            }
         })
         .await;
     }
