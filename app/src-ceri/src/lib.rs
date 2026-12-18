@@ -14,7 +14,6 @@ mod rulectl;
 mod startup;
 mod svcctl;
 mod traygraph;
-mod updater;
 
 use ceri::{MenuItem, Monitor, TrayConfig, TrayEvent, WindowAction, WindowConfig};
 use iris_core::FirewallMode;
@@ -232,7 +231,6 @@ pub fn run() {
             if !std::env::args().any(|a| a == "--tray") {
                 reveal(app);
             }
-            updater::schedule(app);
         });
     // a debug build loads the pages from `pnpm dev` so edits show up live
     #[cfg(debug_assertions)]
@@ -443,14 +441,6 @@ fn commands(app: ceri::App) -> ceri::App {
             ceri::command!(|name: String, contents: String| report::save_download(name, contents)),
         )
         .blocking_json_command("app_icon", ceri::command!(|path: String| icon::app_icon(path)))
-        .blocking_json_command(
-            "check_installer_update",
-            ceri::command!(|| wait(updater::check_installer_update())),
-        )
-        .blocking_json_command(
-            "install_installer_update",
-            ceri::command!(|| updater::install_installer_update(handle())),
-        )
 }
 
 /// the page reports its real device-pixel-ratio once it loads; re-fit the
