@@ -92,7 +92,7 @@ pub fn parse_feed(text: &str) -> Result<Vec<Cidr>, String> {
         if cidr.prefix < min {
             return Err(refuse("network too wide to block"));
         }
-        if crate::enrich::ip_scope(&cidr.addr) != "Public internet" {
+        if touches_reserved(&cidr) {
             return Err(refuse("not a public address"));
         }
         if entries.len() == FEED_MAX_ENTRIES {
@@ -101,6 +101,57 @@ pub fn parse_feed(text: &str) -> Result<Vec<Cidr>, String> {
         entries.push(cidr);
     }
     Ok(entries)
+}
+
+/// non-public v4 blocks a feed entry must not overlap: this host, private,
+/// carrier-grade NAT (Tailscale), loopback, link-local, multicast, reserved
+const RESERVED_V4: [(u32, u8); 9] = [
+    (0x0000_0000, 8),
+    (0x0a00_0000, 8),
+    (0x6440_0000, 10),
+    (0x7f00_0000, 8),
+    (0xa9fe_0000, 16),
+    (0xac10_0000, 12),
+    (0xc0a8_0000, 16),
+    (0xe000_0000, 4),
+    (0xf000_0000, 4),
+];
+/// v6 equivalents: unspecified/loopback, v4-mapped, NAT64, unique local,
+/// link-local, multicast
+const RESERVED_V6: [(u128, u8); 6] = [
+    (0, 127),
+    (0xffff_0000_0000, 96),
+    (0x0064_ff9b_0000_0000_0000_0000_0000_0000, 96),
+    (0xfc00_0000_0000_0000_0000_0000_0000_0000, 7),
+    (0xfe80_0000_0000_0000_0000_0000_0000_0000, 10),
+    (0xff00_0000_0000_0000_0000_0000_0000_0000, 8),
+];
+
+/// whether any address in the entry is non-public. checks the whole range, not
+/// just its first address, so 192.0.0.0/8 cannot take 192.168/16 with it
+fn touches_reserved(cidr: &Cidr) -> bool {
+    fn span<T: Copy + std::ops::BitAnd<Output = T> + std::ops::BitOr<Output = T> + std::ops::Not<Output = T>>(
+        addr: T,
+        host: T,
+    ) -> (T, T) {
+        (addr & !host, addr | host)
+    }
+    match cidr.addr {
+        IpAddr::V4(addr) => {
+            let (low, high) = span(u32::from(addr), u32::MAX.checked_shr(u32::from(cidr.prefix)).unwrap_or(0));
+            RESERVED_V4.iter().any(|&(base, prefix)| {
+                let (r_low, r_high) = span(base, u32::MAX.checked_shr(u32::from(prefix)).unwrap_or(0));
+                low <= r_high && r_low <= high
+            })
+        }
+        IpAddr::V6(addr) => {
+            let (low, high) = span(u128::from(addr), u128::MAX.checked_shr(u32::from(cidr.prefix)).unwrap_or(0));
+            RESERVED_V6.iter().any(|&(base, prefix)| {
+                let (r_low, r_high) = span(base, u128::MAX.checked_shr(u32::from(prefix)).unwrap_or(0));
+                low <= r_high && r_low <= high
+            })
+        }
+    }
 }
 
 /// every blocked address as sorted, merged, inclusive ranges: overlapping and
@@ -224,10 +275,10 @@ mod tests {
 
     #[test]
     fn refuses_entries_that_would_cut_off_the_lan_or_the_internet() {
-        for entry in ["0.0.0.0/0", "8.0.0.0/7", "2000::/16", "10.1.2.3", "192.168.0.0/16", "127.0.0.1", "fe80::1", "0.0.0.0"] {
+        for entry in ["0.0.0.0/0", "8.0.0.0/7", "2000::/16", "10.1.2.3", "192.168.0.0/16", "127.0.0.1", "fe80::1", "0.0.0.0", "192.0.0.0/8", "172.0.0.0/8", "100.0.0.0/8", "100.64.0.0/10", "fc00::/6", "::ffff:8.8.8.8"] {
             assert!(parse_feed(entry).is_err(), "{entry} should be refused");
         }
-        assert!(parse_feed("8.0.0.0/8\n2001:db8::/32\n").is_ok());
+        assert!(parse_feed("8.0.0.0/8\n2001:db8::/32\n172.15.255.255\n192.169.0.0/16\n").is_ok());
     }
 
     #[test]

@@ -309,14 +309,21 @@ impl RuleStore {
         self.feeds.contains(ip)
     }
 
+    // shortcut: a list saved but refused by the firewall stays saved and is
+    // applied at the next start; the caller shows the error. stage the apply
+    // first if that ever proves confusing
     pub fn import_feed(&mut self, id: &str, text: &str, now_ms: u64) -> anyhow::Result<()> {
         self.feeds.import(id, text, now_ms)?;
         self.apply_feeds()
     }
 
+    /// a switch the firewall could not apply is put back, so Settings never
+    /// shows a feed off while its filters still block
     pub fn set_feed_enabled(&mut self, id: &str, enabled: bool) -> anyhow::Result<()> {
         self.feeds.set_enabled(id, enabled)?;
-        self.apply_feeds()
+        self.apply_feeds().inspect_err(|_| {
+            let _ = self.feeds.set_enabled(id, !enabled);
+        })
     }
 
     pub fn set_feed_refresh(&mut self, enabled: bool) -> anyhow::Result<()> {
@@ -342,7 +349,6 @@ impl RuleStore {
         Ok(())
     }
 
-    // shortcut: feeds are enforced on Windows only; the Linux backend is being removed
     #[cfg(not(windows))]
     fn apply_feeds(&mut self) -> anyhow::Result<()> {
         Ok(())

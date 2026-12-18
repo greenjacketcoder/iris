@@ -232,9 +232,7 @@ export function Alerts() {
           <Icon name="bell" class="glyph" size={44} />
           <h3>{searching() ? "No matching lookups" : "No lookups yet"}</h3>
           <p>
-            {blockedLogSupported
-              ? "Iris lists the hostnames each app looks up here, with how often, for 30 days."
-              : "DNS lookups are only logged on Windows."}
+            Iris lists the hostnames each app looks up here, with how often, for 30 days.
           </p>
         </div>
       }

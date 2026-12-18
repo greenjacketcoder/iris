@@ -403,6 +403,9 @@ impl Store {
         let version: i64 = self
             .conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        // one transaction, so a crash mid-ladder never leaves a step applied
+        // but unstamped (an ALTER TABLE would then fail on every start)
+        let tx = self.conn.unchecked_transaction()?;
         if version < 1 {
             self.conn.execute_batch(SCHEMA)?;
         }
@@ -444,7 +447,7 @@ impl Store {
             self.conn
                 .pragma_update(None, "user_version", SCHEMA_VERSION)?;
         }
-        Ok(())
+        tx.commit()
     }
 
     /// record an app in the first-seen registry; returns true the first time an
