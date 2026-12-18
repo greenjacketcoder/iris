@@ -17,9 +17,6 @@ importers:
       '@fontsource/hanken-grotesk':
         specifier: ^5.3.1
         version: 5.3.1
-      '@fontsource/newsreader':
-        specifier: ^5.3.1
-        version: 5.3.1
       '@solid-primitives/keyed':
         specifier: ^1.5.3
         version: 1.5.3(solid-js@1.9.21)
@@ -196,9 +193,6 @@ packages:
 
   '@fontsource/hanken-grotesk@5.3.1':
     resolution: {integrity: sha512-y52alRCQgLPrl7ugQZd7COvLfp4oSzgKJtKE/7Gry3gGQa2dsK1yrsHPGQvI3n2aFS83AZSg/kLyhfg/TTZyhQ==}
-
-  '@fontsource/newsreader@5.3.1':
-    resolution: {integrity: sha512-J5p6/1kMOBRwz09Jg+7S2TI3nIe/zYrIIW9ZK1LA4Xm2onRR2vd5BYMoisQ3/jeu/i9bzbTuf6i8b6BJCrdRdw==}
 
   '@jridgewell/gen-mapping@0.3.13':
     resolution: {integrity: sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA==}
@@ -1160,8 +1154,6 @@ snapshots:
   '@fontsource/geist-mono@5.3.1': {}
 
   '@fontsource/hanken-grotesk@5.3.1': {}
-
-  '@fontsource/newsreader@5.3.1': {}
 
   '@jridgewell/gen-mapping@0.3.13':
     dependencies:

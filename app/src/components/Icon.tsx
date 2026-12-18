@@ -1,6 +1,6 @@
 import { JSX } from "solid-js";
 
-// hand-authored stroke icons on a 16x16 grid, currentColor, 1.4 stroke. no icon
+// hand-authored stroke icons on a 16x16 grid, currentColor, 1.5 stroke. no icon
 // library. each icon is a FUNCTION so every <Icon> call builds fresh path nodes;
 // a shared JSX node can only live in one place in the DOM, so reusing one icon in
 // two spots would make it vanish from the first.
@@ -117,7 +117,7 @@ export function Icon(props: { name: keyof typeof paths | string; class?: string;
       viewBox="0 0 16 16"
       fill="none"
       stroke="currentColor"
-      stroke-width="1.4"
+      stroke-width="1.5"
       stroke-linecap="round"
       stroke-linejoin="round"
       aria-hidden="true"
