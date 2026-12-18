@@ -110,9 +110,9 @@ describe("search and date range", () => {
     const [from, to] = dayRange("2026-03-01", "2026-03-02");
     expect(from).toBe(new Date(2026, 2, 1).getTime());
     expect(to).toBe(new Date(2026, 2, 3).getTime());
-    expect(inRange(from, from, to)).toBe(true);
-    expect(inRange(to - 1, from, to)).toBe(true);
-    expect(inRange(to, from, to)).toBe(false);
+    expect(inRange(from!, from, to)).toBe(true);
+    expect(inRange(to! - 1, from, to)).toBe(true);
+    expect(inRange(to!, from, to)).toBe(false);
     expect(dayRange("", "")).toEqual([null, null]);
     expect(dayRange("garbage", "2026-13-40")).toEqual([null, null]);
     expect(inRange(5, null, null)).toBe(true);
