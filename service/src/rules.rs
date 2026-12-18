@@ -126,7 +126,7 @@ fn current_network() -> Option<NetworkIdentity> {
     None
 }
 
-/// the saved mode, or the ask-first default when none was saved or it is unreadable
+/// the saved mode, or the notify default when none was saved or it is unreadable
 fn load_mode(rules: &Path) -> FirewallMode {
     std::fs::read_to_string(mode_path(rules))
         .ok()
@@ -1304,6 +1304,7 @@ pub(crate) mod tests {
     fn a_profile_mode_that_failed_to_enforce_is_retried() {
         let dir = scratch("profile-mode-retry");
         let mut store = open(&dir);
+        store.set_mode(FirewallMode::Ask).unwrap();
         store.restore_mode().unwrap();
         assert!(store.ask_mode());
         firewall(&mut store).fail_mode = true;
@@ -1317,10 +1318,19 @@ pub(crate) mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    #[test]
+    fn a_fresh_install_starts_in_notify_so_nothing_is_held() {
+        let dir = scratch("fresh-mode");
+        assert_eq!(open(&dir).mode(), FirewallMode::Notify);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[cfg(windows)]
     #[test]
     fn a_mode_that_failed_at_startup_is_retried() {
         let dir = scratch("startup-mode-retry");
+        // a saved ask mode, then a fresh engine start that has not enforced it yet
+        open(&dir).set_mode(FirewallMode::Ask).unwrap();
         let mut store = open(&dir);
         firewall(&mut store).fail_mode = true;
         assert!(store.restore_mode().is_err());

@@ -186,7 +186,7 @@ pub(crate) fn open_rules(store: &Arc<Mutex<Store>>) -> anyhow::Result<Arc<Mutex<
     #[cfg(not(has_platform))]
     let _ = store;
 
-    // the saved firewall mode, ask-before-connect unless the user chose
+    // the saved firewall mode, notify (allow, then report) unless the user chose
     // otherwise. a failure here must not take the engine down, or a WFP problem
     // would leave the machine with no monitoring at all.
     #[cfg(has_platform)]

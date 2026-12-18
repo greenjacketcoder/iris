@@ -321,7 +321,7 @@ export function Settings() {
           <div class="set-meta">
             <span class="set-name">New applications</span>
             <span class="set-desc">
-              {MODE_DESC[mode() ?? "ask"]} The tray menu switches this too.
+              {MODE_DESC[mode() ?? "notify"]} The tray menu switches this too.
               <Show when={profiles().find((profile) => profile.name === profileState()?.active)?.mode}>
                 {" "}The {profileState()?.active} profile sets this mode while it is active; lockdown still overrides it.
               </Show>

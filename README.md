@@ -64,9 +64,15 @@ No release of this fork has been published yet, so build from source (see
 setup: it installs the app and the background engine together. If the engine
 is not running, the app offers to install it.
 
-**Try it in a VM first.** Iris's firewall filters stay in place after the
-engine stops or crashes, so a bad rule can cut off the network. To remove every
-Iris filter, run from an elevated prompt:
+**It starts in Notify mode.** Every app keeps working and Iris reports each
+new one, so installing it never cuts you off. Answer **Allow** on the cards for
+the apps you use (your browser, your editor, Windows services) over a day or
+two. Only then switch Settings, firewall mode to **Ask**: in Ask mode any app
+without an Allow is held until you answer, so switching on a fresh install
+blocks everything, DNS included.
+
+**If the network does get cut off**, switch the mode back to Notify from the
+tray menu, or remove every Iris filter from an elevated prompt:
 
 ```
 iris-engine.exe --clear-firewall
@@ -77,9 +83,9 @@ iris-engine.exe --clear-firewall
 - **Protect**: per-app allow and block rules, enforced by the Windows Filtering
   Platform, so a blocked app stays blocked whether or not the window is open.
   Rules can be narrowed to an address or network, a port range, or TCP or UDP,
-  and can last an hour, a day, or until restart. New apps are held until you
-  answer (**ask**), let through and reported (**notify**), or everything off the
-  machine is blocked (**lockdown**).
+  and can last an hour, a day, or until restart. New apps are let through and
+  reported (**notify**, the default), held until you answer (**ask**), or
+  everything off the machine is blocked (**lockdown**).
 - **Profiles**: rule sets and a firewall mode that switch with the network,
   recognized by the gateway's hardware address.
 - **Limits**: per-app upload caps through Windows QoS, and download caps through
