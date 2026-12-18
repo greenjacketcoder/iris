@@ -777,10 +777,11 @@ fn sample_forever(
         if let Ok(rules) = rules.try_lock() {
             heuristics = rules.heuristics();
         }
+        // like first-seen apps, connections already open at start are taken in silently
+        let alerting = baseline_done;
         let suspicious = suspects.observe_tick(&tick, heuristics);
         {
             let mut store = store.lock().unwrap_or_else(|e| e.into_inner());
-            let alerting = baseline_done;
             let fresh_apps = store.record_tick(&tick);
             let host_usage = tracker.take_host_usage();
             if baseline_done {
@@ -789,8 +790,10 @@ fn sample_forever(
                     engine.publish(ServerMessage::Alert(alert));
                 }
             }
-            for kind in suspicious {
-                engine.publish(ServerMessage::Alert(store.insert_alert(&kind, tick.at_ms)));
+            if alerting {
+                for kind in suspicious {
+                    engine.publish(ServerMessage::Alert(store.insert_alert(&kind, tick.at_ms)));
+                }
             }
             store.record_host_usage(tick.at_ms, &host_usage);
             baseline_done = true;
@@ -902,7 +905,7 @@ fn sample_forever(
         {
             let fresh = agg.lock().unwrap_or_else(|e| e.into_inner()).take_fresh_lookups();
             let alerts = suspects.observe_lookups(&fresh, now, heuristics);
-            if !alerts.is_empty() {
+            if alerting && !alerts.is_empty() {
                 let store = store.lock().unwrap_or_else(|e| e.into_inner());
                 for kind in alerts {
                     engine.publish(ServerMessage::Alert(store.insert_alert(&kind, now)));
