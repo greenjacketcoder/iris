@@ -32,6 +32,17 @@ tagged release and the advisory is published with credit if you want it.
   than SYSTEM or Administrators, or is a link.
 - The plugin sandbox and egress pinning.
 
+## Who the engine talks to
+
+The engine's telemetry connection accepts the Iris app from any desktop session
+that is connected and in use: the PC's own screen or a Remote Desktop session.
+Background services (session 0), disconnected sessions and sandboxed
+low-integrity processes are refused. A connected app can see network activity
+(apps, connections, DNS, alerts); changing rules still needs the UAC elevation
+channel or a stored rule grant. On a multi-user Windows Server, other signed-in
+users could therefore see this machine's network activity. On Windows 10/11
+only one person is signed in at a time.
+
 ## Supported versions
 
 This is a Windows-only fork of [zeo/iris](https://github.com/zeo/iris). Report

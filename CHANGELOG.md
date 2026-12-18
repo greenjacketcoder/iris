@@ -18,6 +18,9 @@ Windows-only, privacy-first fork of [zeo/iris](https://github.com/zeo/iris); eve
 - Text search and a date range for alerts, blocked connections and DNS lookups.
 - A changed-on-disk alert is confirmed by SHA-256 before it fires, so a file whose timestamp moved but whose bytes did not stays quiet.
 
+### Fixed
+- The app connects to the engine from a Remote Desktop session. The engine used to accept only the PC's own screen, so over Remote Desktop the app always showed the engine as offline.
+
 ### Changed
 - A fresh install starts in Notify mode instead of Ask. Ask held every connection on the machine, DNS included, until each app was answered, which cut off the network on first start.
 - The connection sampler locks the DNS map once per tick instead of once per socket.
