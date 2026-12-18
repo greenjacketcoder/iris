@@ -23,6 +23,9 @@ Windows-only, privacy-first fork of [zeo/iris](https://github.com/zeo/iris); eve
 - Suspicious-behaviour alerts, each with its own Settings switch: outbound connections to known-bad ports, beaconing, very long DNS labels, random-looking DNS names, and DNS floods.
 - A threat-feed lookup for an address or domain, an export of the blocked ranges as CIDR lines, and a Stale mark on old lists.
 - Alert triage: new, resolved or ignored, with a filter in Alerts. Reading an alert resolves it.
+- Bulk lookup in the Threats tab: up to 500 lines of addresses, networks, domains or URLs checked at once, each list read once for the batch, with a verdict per line.
+- File-hash lookup (MD5, SHA-1, SHA-256) against hash lists you import, starting with abuse.ch MalwareBazaar, import-only since its exports need a personal key. A hash with no hash list loaded says so instead of reading as not listed.
+- Custom threat lists: up to 10 address or domain lists added by their https URL, parsed and capped like the built-in feeds, downloaded only by the opt-in daily refresh, and privileged to add or remove.
 
 ### Fixed
 - The app connects to the engine from a Remote Desktop session. The engine used to accept only the PC's own screen, so over Remote Desktop the app always showed the engine as offline.
