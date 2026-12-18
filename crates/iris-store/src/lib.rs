@@ -157,6 +157,12 @@ CREATE TABLE IF NOT EXISTS dns_lookups (
 CREATE INDEX IF NOT EXISTS dns_lookups_last ON dns_lookups(last_ms);
 ";
 
+/// v12: the file hash behind a fingerprint, so a changed timestamp alone is not
+/// reported as a changed binary
+const SCHEMA_V12_FINGERPRINT_HASH: &str = "
+ALTER TABLE app_fingerprint ADD COLUMN sha256 TEXT;
+";
+
 /// most rows a host breakdown returns, biggest first
 const HOST_USAGE_LIMIT: i64 = 500;
 
@@ -164,7 +170,7 @@ const HOST_USAGE_LIMIT: i64 = 500;
 const BLOCKED_KEEP: i64 = 5000;
 
 /// bump when the schema changes; drives the migration ladder in [`Store::migrate`]
-const SCHEMA_VERSION: i64 = 11;
+const SCHEMA_VERSION: i64 = 12;
 
 /// most DNS lookup rows kept, newest first
 const DNS_KEEP: i64 = 5000;
@@ -276,6 +282,15 @@ impl Unwritten {
             self.hosts.clear();
         }
     }
+}
+
+/// what the watcher remembers of an app's file; the hash is absent when the
+/// file was too large or unreadable to hash
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fingerprint {
+    pub size: u64,
+    pub modified_ms: u64,
+    pub sha256: Option<String>,
 }
 
 /// the user's persisted consent for one plugin: the capability and egress sets
@@ -421,6 +436,9 @@ impl Store {
         }
         if version < 11 {
             self.conn.execute_batch(SCHEMA_V11_DNS)?;
+        }
+        if version < 12 {
+            self.conn.execute_batch(SCHEMA_V12_FINGERPRINT_HASH)?;
         }
         if version < SCHEMA_VERSION {
             self.conn
@@ -823,26 +841,34 @@ impl Store {
             .unwrap_or_default()
     }
 
-    /// swap in an app's current file fingerprint, returning the one it replaces
-    pub fn replace_fingerprint(&self, path: &str, size: u64, modified_ms: u64) -> Option<(u64, u64)> {
-        let previous = self
-            .conn
+    /// an app's remembered file fingerprint
+    pub fn fingerprint(&self, path: &str) -> Option<Fingerprint> {
+        self.conn
             .query_row(
-                "SELECT size, modified_ms FROM app_fingerprint WHERE path = ?1",
+                "SELECT size, modified_ms, sha256 FROM app_fingerprint WHERE path = ?1",
                 [path],
-                |row| Ok((row.get::<_, i64>(0)? as u64, row.get::<_, i64>(1)? as u64)),
+                |row| {
+                    Ok(Fingerprint {
+                        size: row.get::<_, i64>(0)? as u64,
+                        modified_ms: row.get::<_, i64>(1)? as u64,
+                        sha256: row.get(2)?,
+                    })
+                },
             )
             .optional()
             .ok()
-            .flatten();
+            .flatten()
+    }
+
+    /// remember an app's current file fingerprint
+    pub fn set_fingerprint(&self, path: &str, fingerprint: &Fingerprint) {
         if let Err(error) = self.conn.execute(
-            "INSERT INTO app_fingerprint(path, size, modified_ms) VALUES (?1, ?2, ?3)
-             ON CONFLICT(path) DO UPDATE SET size = ?2, modified_ms = ?3",
-            params![path, size as i64, modified_ms as i64],
+            "INSERT INTO app_fingerprint(path, size, modified_ms, sha256) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(path) DO UPDATE SET size = ?2, modified_ms = ?3, sha256 = ?4",
+            params![path, fingerprint.size as i64, fingerprint.modified_ms as i64, fingerprint.sha256],
         ) {
             tracing::warn!("could not record fingerprint for {path}: {error}");
         }
-        previous
     }
 
     /// remember the hardware address a gateway answered from, returning the
@@ -1715,8 +1741,16 @@ mod tests {
     #[test]
     fn watch_memory_reports_only_real_changes() {
         let store = super::Store::open_in_memory().expect("store");
-        assert_eq!(store.replace_fingerprint("c:/a.exe", 10, 100), None);
-        assert_eq!(store.replace_fingerprint("c:/a.exe", 12, 200), Some((10, 100)));
+        let print = |size, modified_ms, sha: Option<&str>| super::Fingerprint {
+            size,
+            modified_ms,
+            sha256: sha.map(String::from),
+        };
+        assert_eq!(store.fingerprint("c:/a.exe"), None);
+        store.set_fingerprint("c:/a.exe", &print(10, 100, None));
+        assert_eq!(store.fingerprint("c:/a.exe"), Some(print(10, 100, None)));
+        store.set_fingerprint("c:/a.exe", &print(12, 200, Some("ab")));
+        assert_eq!(store.fingerprint("c:/a.exe"), Some(print(12, 200, Some("ab"))));
         assert_eq!(store.replace_gateway_mac("Ethernet via 192.168.1.1", "aa"), None);
         assert_eq!(store.replace_gateway_mac("Ethernet via 192.168.1.1", "aa"), None);
         assert_eq!(
