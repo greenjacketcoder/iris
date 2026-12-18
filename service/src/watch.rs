@@ -269,7 +269,7 @@ fn judge_minute(state: &mut Spike, now: u64, app: &AppId) -> Option<String> {
 
 /// the part of a hostname an owner registers, roughly: `cdn.example.com` is
 /// `example.com`, `a.b.co.uk` is `b.co.uk`. addresses have none
-fn registrable(host: &str) -> Option<Cow<'_, str>> {
+pub(crate) fn registrable(host: &str) -> Option<Cow<'_, str>> {
     let host = host.trim_end_matches('.');
     let mut labels = host.rsplit('.');
     let last = labels.next()?;

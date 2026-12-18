@@ -311,6 +311,8 @@ async fn handle(
                     ClientMessage::ImportFeed { req, .. }
                     | ClientMessage::SetFeedEnabled { req, .. }
                     | ClientMessage::SetFeedRefresh { req, .. }
+                    | ClientMessage::AddFeedException { req, .. }
+                    | ClientMessage::RemoveFeedException { req, .. }
                         if !peer.may_manage_rules() =>
                     {
                         reply(&mut send, req, Reply::Error(NEEDS_ELEVATION.into())).await?;
@@ -325,6 +327,55 @@ async fn handle(
                     }
                     ClientMessage::SetFeedRefresh { req, enabled } => {
                         let result = change_feeds(&rules, move |rules| rules.set_feed_refresh(enabled)).await;
+                        reply(&mut send, req, result).await?;
+                    }
+                    ClientMessage::AddFeedException { req, entry } => {
+                        let result = change_feeds(&rules, move |rules| rules.add_feed_exception(&entry)).await;
+                        reply(&mut send, req, result).await?;
+                    }
+                    ClientMessage::RemoveFeedException { req, entry } => {
+                        let result = change_feeds(&rules, move |rules| rules.remove_feed_exception(&entry)).await;
+                        reply(&mut send, req, result).await?;
+                    }
+                    ClientMessage::LookupFeeds { req, query } => {
+                        let rules = rules.clone();
+                        let result = tokio::task::spawn_blocking(move || {
+                            rules.lock().unwrap_or_else(|error| error.into_inner()).feed_lookup(&query)
+                        })
+                        .await
+                        .map_or_else(|_| rules_unavailable(), |found| found.map_or_else(|error| Reply::Error(error.to_string()), Reply::FeedLookup));
+                        reply(&mut send, req, result).await?;
+                    }
+                    ClientMessage::FeedRanges { req } => {
+                        let result = read_rules(&rules, RuleStore::feed_ranges_text)
+                            .await
+                            .map_or_else(rules_unavailable, |text| {
+                                // stay well inside one frame
+                                if text.len() > iris_ipc::codec::MAX_FRAME_LEN as usize / 2 {
+                                    Reply::Error("too many blocked ranges to export at once".into())
+                                } else {
+                                    Reply::Text(text)
+                                }
+                            });
+                        reply(&mut send, req, result).await?;
+                    }
+                    ClientMessage::GetHeuristics { req } => {
+                        let result = read_rules(&rules, RuleStore::heuristics)
+                            .await
+                            .map_or_else(rules_unavailable, Reply::Heuristics);
+                        reply(&mut send, req, result).await?;
+                    }
+                    // turning a check on is harmless; turning one off could hide
+                    // malware, so it needs the same authority as a feed change
+                    ClientMessage::SetHeuristics { req, heuristics } => {
+                        let may_disable = peer.may_manage_rules();
+                        let result = change_feeds(&rules, move |rules| {
+                            if !may_disable && turns_a_check_off(rules.heuristics(), heuristics) {
+                                anyhow::bail!(NEEDS_ELEVATION);
+                            }
+                            rules.set_heuristics(heuristics)
+                        })
+                        .await;
                         reply(&mut send, req, result).await?;
                     }
                     ClientMessage::ListCaps { req } => {
@@ -501,6 +552,22 @@ async fn handle(
                         })
                         .await;
                         reply(&mut send, req, Reply::Ok).await?;
+                    }
+                    ClientMessage::SetAlertTriage { req, id, triage } => {
+                        let store = store.clone();
+                        let result = tokio::task::spawn_blocking(move || {
+                            let store = store.lock().unwrap_or_else(|e| e.into_inner());
+                            if store.list_prompt_alerts().iter().any(|alert| alert.id == id) {
+                                Reply::Error("answer this connection decision with Allow or Block".into())
+                            } else if store.set_alert_triage(id, triage) {
+                                Reply::Ok
+                            } else {
+                                Reply::Error("no alert with that id".into())
+                            }
+                        })
+                        .await
+                        .unwrap_or_else(|_| Reply::Error("the alert change failed".into()));
+                        reply(&mut send, req, result).await?;
                     }
                     ClientMessage::DecideAlert { req, id, action, scope, lifetime } => {
                         let store = store.clone();
@@ -917,6 +984,18 @@ async fn handle_admin(
                 let result = change_feeds(&rules, move |rules| rules.set_feed_refresh(enabled)).await;
                 reply(&mut send, req, result).await?;
             }
+            ClientMessage::AddFeedException { req, entry } => {
+                let result = change_feeds(&rules, move |rules| rules.add_feed_exception(&entry)).await;
+                reply(&mut send, req, result).await?;
+            }
+            ClientMessage::RemoveFeedException { req, entry } => {
+                let result = change_feeds(&rules, move |rules| rules.remove_feed_exception(&entry)).await;
+                reply(&mut send, req, result).await?;
+            }
+            ClientMessage::SetHeuristics { req, heuristics } => {
+                let result = change_feeds(&rules, move |rules| rules.set_heuristics(heuristics)).await;
+                reply(&mut send, req, result).await?;
+            }
             ClientMessage::SetCap { req, app, up_bytes_per_sec, down_bytes_per_sec } => {
                 let result = set_cap(&rules, app, up_bytes_per_sec, down_bytes_per_sec).await;
                 reply(&mut send, req, result).await?;
@@ -1079,6 +1158,12 @@ async fn set_profiles(
 }
 
 /// change the threat feeds off the reactor: an import rebuilds the feed filters
+/// whether `next` switches off any suspicious-behaviour check `current` has on
+fn turns_a_check_off(current: iris_core::Heuristics, next: iris_core::Heuristics) -> bool {
+    let on = |h: iris_core::Heuristics| [h.bad_port, h.beaconing, h.dns_long_label, h.dns_random, h.dns_flood];
+    on(current).into_iter().zip(on(next)).any(|(was, now)| was && !now)
+}
+
 async fn change_feeds(
     rules: &Arc<Mutex<RuleStore>>,
     change: impl FnOnce(&mut RuleStore) -> anyhow::Result<()> + Send + 'static,
@@ -1153,6 +1238,13 @@ fn req_of(m: &ClientMessage) -> Option<u64> {
         | ClientMessage::ImportFeed { req, .. }
         | ClientMessage::SetFeedEnabled { req, .. }
         | ClientMessage::SetFeedRefresh { req, .. }
+        | ClientMessage::AddFeedException { req, .. }
+        | ClientMessage::RemoveFeedException { req, .. }
+        | ClientMessage::GetHeuristics { req }
+        | ClientMessage::LookupFeeds { req, .. }
+        | ClientMessage::FeedRanges { req }
+        | ClientMessage::SetAlertTriage { req, .. }
+        | ClientMessage::SetHeuristics { req, .. }
         | ClientMessage::Ping { req } => Some(*req),
         ClientMessage::Hello { .. }
         | ClientMessage::Subscribe
@@ -1291,6 +1383,7 @@ mod feed_tests {
                 direction: Some(Direction::Outbound),
             },
             acknowledged: false,
+            triage: iris_core::AlertTriage::New,
         });
         assert_eq!(outbound_frame(Feed::Off, Arc::new(tick())), None);
         let alert = Arc::new(alert);
@@ -1510,5 +1603,19 @@ mod answer_tests {
         };
         let (answered, alert) = prompt_after(&rule, "203.0.113.7", "203.0.113.7").unwrap();
         assert_ne!(alert.id, answered);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use iris_core::Heuristics;
+
+    #[test]
+    fn only_switching_a_check_off_counts_as_turning_one_off() {
+        let all = Heuristics::default();
+        let no_beacons = Heuristics { beaconing: false, ..all };
+        assert!(super::turns_a_check_off(all, no_beacons));
+        assert!(!super::turns_a_check_off(no_beacons, all));
+        assert!(!super::turns_a_check_off(all, all));
     }
 }

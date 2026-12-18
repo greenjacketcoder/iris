@@ -1944,6 +1944,35 @@ html {
 .protect-search input {
   width: 100%;
 }
+.alerts-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  margin-bottom: var(--s4);
+}
+.alerts-search {
+  flex: 1;
+}
+.alerts-search input {
+  width: 100%;
+}
+.alerts-date span {
+  font-size: var(--fz-sm);
+}
+/* native date inputs follow the root color-scheme, so the picker matches the theme */
+.alerts-date input {
+  width: 130px;
+}
+.triage-select {
+  width: 112px;
+  height: 30px;
+}
+.triage-select:has(select:disabled) {
+  opacity: 0.5;
+}
+.triage-select select:disabled {
+  cursor: default;
+}
 .protect-tools .seg {
   align-self: flex-end;
 }
@@ -2704,6 +2733,24 @@ html {
 .alert-decision:disabled {
   cursor: wait;
   opacity: 0.55;
+}
+.alert-triage {
+  display: flex;
+  gap: var(--s1);
+  flex: none;
+}
+.alert-triage-btn {
+  height: 24px;
+  padding: 0 var(--s2);
+  border: 1px solid var(--line2);
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--faint);
+  font: 500 var(--fz-sm) var(--ui);
+  cursor: pointer;
+}
+.alert-triage-btn:hover {
+  color: var(--text-2);
 }
 .alert-decision-error {
   margin-top: var(--s2);

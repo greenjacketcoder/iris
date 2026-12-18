@@ -1,6 +1,7 @@
-//! threat-intel ip blocklists. a feed is a plain text list of addresses and
-//! CIDR prefixes, one per line with `#` comments, the format abuse.ch and
-//! Emerging Threats publish. the user imports a downloaded copy, or opts into
+//! threat-intel blocklists. an address feed is a plain text list of addresses
+//! and CIDR prefixes, one per line with `#` comments, the format abuse.ch and
+//! Emerging Threats publish; a domain feed lists host names (see
+//! [`crate::domainfeed`]). the user imports a downloaded copy, or opts into
 //! a daily refresh from the fixed URLs below; either way the text is parsed
 //! strictly here before anything is enforced, so a changed format or an error
 //! page is refused instead of half-read.
@@ -9,30 +10,79 @@ use crate::rule::Cidr;
 use serde::{Deserialize, Serialize};
 use std::net::IpAddr;
 
+/// what a feed lists
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FeedKind {
+    /// addresses and networks, blocked by the firewall
+    Ip,
+    /// host names, warned about when an app looks one up
+    Domain,
+}
+
 /// a feed iris knows how to load
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FeedSource {
     pub id: &'static str,
     pub name: &'static str,
-    /// the only address the optional refresh ever contacts for this feed
-    pub url: &'static str,
+    pub kind: FeedKind,
+    /// the only address the optional refresh ever contacts for this feed.
+    /// None for a list that can only be imported from a file
+    pub url: Option<&'static str>,
 }
 
 pub const FEEDS: &[FeedSource] = &[
     FeedSource {
         id: "feodo",
         name: "abuse.ch Feodo Tracker",
-        url: "https://feodotracker.abuse.ch/downloads/ipblocklist.txt",
+        kind: FeedKind::Ip,
+        url: Some("https://feodotracker.abuse.ch/downloads/ipblocklist.txt"),
     },
     FeedSource {
         id: "sslbl",
         name: "abuse.ch SSLBL",
-        url: "https://sslbl.abuse.ch/blacklist/sslipblacklist.txt",
+        kind: FeedKind::Ip,
+        url: Some("https://sslbl.abuse.ch/blacklist/sslipblacklist.txt"),
     },
     FeedSource {
         id: "et-compromised",
         name: "Emerging Threats compromised IPs",
-        url: "https://rules.emergingthreats.net/blockrules/compromised-ips.txt",
+        kind: FeedKind::Ip,
+        url: Some("https://rules.emergingthreats.net/blockrules/compromised-ips.txt"),
+    },
+    FeedSource {
+        id: "cins",
+        name: "CINS Score bad guys",
+        kind: FeedKind::Ip,
+        url: Some("https://cinsscore.com/list/ci-badguys.txt"),
+    },
+    FeedSource {
+        id: "botvrij-ip",
+        name: "Botvrij.eu IP addresses",
+        kind: FeedKind::Ip,
+        url: Some("https://www.botvrij.eu/data/ioclist.ip-dst.raw"),
+    },
+    FeedSource {
+        id: "urlhaus",
+        name: "abuse.ch URLhaus hosts",
+        kind: FeedKind::Domain,
+        // abuse.ch exports need a personal Auth-Key since October 2026, so
+        // this list is imported from a file the user downloads with their key
+        url: None,
+    },
+    FeedSource {
+        id: "openphish",
+        name: "OpenPhish community feed",
+        kind: FeedKind::Domain,
+        // openphish.com/feed.txt redirects here, and downloads never follow
+        // redirects
+        url: Some("https://raw.githubusercontent.com/openphish/public_feed/refs/heads/main/feed.txt"),
+    },
+    FeedSource {
+        id: "botvrij-domain",
+        name: "Botvrij.eu domains",
+        kind: FeedKind::Domain,
+        url: Some("https://www.botvrij.eu/data/ioclist.domain.raw"),
     },
 ];
 
@@ -42,8 +92,11 @@ pub fn feed_source(id: &str) -> Option<&'static FeedSource> {
 
 /// the largest feed accepted. the real ones are tens of kilobytes
 pub const FEED_MAX_BYTES: usize = 2 * 1024 * 1024;
-/// the most entries one feed may carry. Emerging Threats is about 2k
+/// the most entries one feed may carry. CINS is the largest at 15k (it caps
+/// its own list there); Emerging Threats is about 2k
 pub const FEED_MAX_ENTRIES: usize = 50_000;
+/// the most exceptions kept; each is one range subtracted on every rebuild
+pub const EXCEPTIONS_MAX: usize = 1_000;
 /// the widest prefix a feed may block. anything wider is a broken or hostile
 /// list that would cut off a large part of the internet
 const MIN_PREFIX_V4: u8 = 8;
@@ -54,7 +107,9 @@ const MIN_PREFIX_V6: u8 = 32;
 pub struct FeedInfo {
     pub id: String,
     pub name: String,
-    pub url: String,
+    pub kind: FeedKind,
+    /// None for an import-only list
+    pub url: Option<String>,
     pub enabled: bool,
     pub entries: u32,
     /// when the list in force was imported or downloaded
@@ -68,6 +123,53 @@ pub struct FeedState {
     pub feeds: Vec<FeedInfo>,
     /// the daily download from the fixed URLs. off unless the user turns it on
     pub auto_refresh: bool,
+    /// addresses, networks, and domains never blocked or alerted on,
+    /// whatever a feed says
+    pub exceptions: Vec<String>,
+}
+
+/// what the feeds say about one address or domain
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FeedLookup {
+    /// the ids of the feeds whose saved list names it, enabled or not
+    pub feeds: Vec<String>,
+    /// the exception that keeps those feeds from acting on it, if any
+    pub exception: Option<String>,
+}
+
+/// one exception: an address or network the address feeds may not block, or a
+/// domain (and its subdomains) the domain feeds may not flag
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Exception {
+    Range(Cidr),
+    Domain(String),
+}
+
+impl std::fmt::Display for Exception {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Exception::Range(cidr) => cidr.fmt(f),
+            Exception::Domain(host) => f.write_str(host),
+        }
+    }
+}
+
+/// an exception entry as typed or taken from an alert, normalized. a wide
+/// network only unblocks more, so it has no width limit
+pub fn parse_exception(text: &str) -> Result<Exception, String> {
+    Cidr::parse(text)
+        .map(Exception::Range)
+        .or_else(|| crate::domainfeed::parse_domain(text).map(Exception::Domain))
+        .ok_or_else(|| format!("{} is not an IP address, network, or domain", text.trim()))
+}
+
+/// parse a list for feed `id` with the parser its kind needs, returning how
+/// many entries it holds
+pub fn count_list(id: &str, text: &str) -> Result<usize, String> {
+    match feed_source(id).ok_or_else(|| format!("no threat feed named {id}"))?.kind {
+        FeedKind::Ip => parse_feed(text).map(|list| list.len()),
+        FeedKind::Domain => crate::domainfeed::parse_domain_feed(text).map(|list| list.len()),
+    }
 }
 
 /// parse a feed strictly: every non-comment line must be a public address or
@@ -200,6 +302,28 @@ impl ThreatRanges {
         self.v4.is_empty() && self.v6.is_empty()
     }
 
+    /// these ranges with every address in `holes` taken out
+    pub fn subtract(&self, holes: &ThreatRanges) -> ThreatRanges {
+        ThreatRanges { v4: cut(&self.v4, &holes.v4), v6: cut(&self.v6, &holes.v6) }
+    }
+
+    /// every range as the fewest CIDR prefixes that cover it exactly, one
+    /// per line, v4 first
+    pub fn to_cidr_lines(&self) -> String {
+        let mut out = String::new();
+        for &(low, high) in &self.v4 {
+            for (start, prefix) in split_cidrs(u128::from(low), u128::from(high), 32) {
+                out.push_str(&format!("{}/{prefix}\n", std::net::Ipv4Addr::from(start as u32)));
+            }
+        }
+        for &(low, high) in &self.v6 {
+            for (start, prefix) in split_cidrs(low, high, 128) {
+                out.push_str(&format!("{}/{prefix}\n", std::net::Ipv6Addr::from(start)));
+            }
+        }
+        out
+    }
+
     pub fn contains(&self, ip: &IpAddr) -> bool {
         fn hit<T: Ord + Copy>(ranges: &[(T, T)], x: T) -> bool {
             let after = ranges.partition_point(|(low, _)| *low <= x);
@@ -214,11 +338,15 @@ impl ThreatRanges {
 
 trait Next: Copy + Ord {
     fn next(self) -> Option<Self>;
+    fn prev(self) -> Option<Self>;
 }
 
 impl Next for u32 {
     fn next(self) -> Option<Self> {
         self.checked_add(1)
+    }
+    fn prev(self) -> Option<Self> {
+        self.checked_sub(1)
     }
 }
 
@@ -226,6 +354,53 @@ impl Next for u128 {
     fn next(self) -> Option<Self> {
         self.checked_add(1)
     }
+    fn prev(self) -> Option<Self> {
+        self.checked_sub(1)
+    }
+}
+
+/// the inclusive range `low..=high` of a `bits`-wide address space as aligned
+/// prefixes, largest first
+fn split_cidrs(low: u128, high: u128, bits: u32) -> Vec<(u128, u32)> {
+    // the last offset in a block of 2^size addresses
+    let span = |size: u32| u128::MAX.checked_shr(128 - size).unwrap_or(0);
+    let mut out = Vec::new();
+    let mut start = low;
+    loop {
+        // the widest block that starts at `start` (alignment) and stays in range
+        let mut size = start.trailing_zeros().min(bits);
+        while size > 0 && start.checked_add(span(size)).is_none_or(|end| end > high) {
+            size -= 1;
+        }
+        out.push((start, bits - size));
+        let end = start + span(size);
+        if end >= high {
+            break;
+        }
+        start = end + 1;
+    }
+    out
+}
+
+/// sorted, merged `ranges` minus sorted, merged `holes`
+fn cut<T: Next>(ranges: &[(T, T)], holes: &[(T, T)]) -> Vec<(T, T)> {
+    let mut out = Vec::with_capacity(ranges.len());
+    for &(low, high) in ranges {
+        let mut start = Some(low);
+        for &(h_low, h_high) in holes.iter().skip_while(|hole| hole.1 < low).take_while(|hole| hole.0 <= high) {
+            let Some(from) = start else { break };
+            if h_low > from {
+                // h_low > from >= 0, so there is an address before it
+                out.push((from, h_low.prev().unwrap_or(from)));
+            }
+            start = if h_high >= high { None } else { h_high.next() };
+        }
+        if let Some(from) = start {
+            out.push((from, high));
+        }
+    }
+    out.shrink_to_fit();
+    out
 }
 
 fn merge<T: Next>(mut ranges: Vec<(T, T)>) -> Vec<(T, T)> {
@@ -326,11 +501,75 @@ mod tests {
     }
 
     #[test]
+    fn exceptions_cut_holes_out_of_the_blocked_ranges() {
+        let blocked = ThreatRanges::from_cidrs(&parse_feed("198.51.100.0/24\n203.0.113.7\n2001:db8::/32\n").unwrap());
+        let range = |text: &str| match parse_exception(text).unwrap() {
+            Exception::Range(cidr) => cidr,
+            Exception::Domain(host) => panic!("{host} is not a range"),
+        };
+        let holes = ThreatRanges::from_cidrs(&[
+            range("198.51.100.10"),
+            range("198.51.100.128/25"),
+            range("203.0.113.7"),
+            range("2001:db8::1"),
+            range("9.9.9.9"),
+        ]);
+        let left = blocked.subtract(&holes);
+        assert!(left.contains(&ip("198.51.100.9")));
+        assert!(!left.contains(&ip("198.51.100.10")));
+        assert!(left.contains(&ip("198.51.100.11")));
+        assert!(left.contains(&ip("198.51.100.127")));
+        assert!(!left.contains(&ip("198.51.100.200")));
+        assert!(!left.contains(&ip("203.0.113.7")));
+        assert!(!left.contains(&ip("2001:db8::1")));
+        assert!(left.contains(&ip("2001:db8::2")));
+        assert!(left.contains(&ip("2001:db8::")));
+        assert_eq!(left.v4().len(), 2);
+        assert_eq!(blocked.subtract(&ThreatRanges::default()), blocked);
+        assert!(blocked.subtract(&ThreatRanges::from_cidrs(&[range("0.0.0.0/0"), range("::/0")])).is_empty());
+        assert_eq!(parse_exception("Phish.Example.com.").unwrap(), Exception::Domain("phish.example.com".into()));
+        assert!(parse_exception("not an address").is_err());
+        assert_eq!(parse_exception(" 10.1.2.3/8 ").unwrap().to_string(), "10.0.0.0/8");
+    }
+
+    #[test]
+    fn ranges_export_as_exact_cidr_prefixes() {
+        let ranges = ThreatRanges::from_cidrs(&parse_feed("198.51.100.0/25\n198.51.100.128/26\n203.0.113.7\n2001:db8::/32\n").unwrap());
+        assert_eq!(ranges.to_cidr_lines(), "198.51.100.0/25\n198.51.100.128/26\n203.0.113.7/32\n2001:db8::/32\n");
+        // 10.0.0.1 to 10.0.0.6 is not one prefix
+        assert_eq!(split_cidrs(0x0a00_0001, 0x0a00_0006, 32), [(0x0a00_0001, 32), (0x0a00_0002, 31), (0x0a00_0004, 31), (0x0a00_0006, 32)]);
+        assert_eq!(split_cidrs(0, u128::from(u32::MAX), 32), [(0, 0)]);
+        assert_eq!(split_cidrs(0, u128::MAX, 128), [(0, 0)]);
+        assert_eq!(split_cidrs(u128::MAX, u128::MAX, 128), [(u128::MAX, 128)]);
+        assert_eq!(ThreatRanges::default().to_cidr_lines(), "");
+    }
+
+    #[test]
+    fn cutting_at_the_edges_of_the_address_space_does_not_overflow() {
+        assert_eq!(cut(&[(0u32, u32::MAX)], &[(0, 0), (u32::MAX, u32::MAX)]), [(1, u32::MAX - 1)]);
+        assert_eq!(cut(&[(5u32, 9)], &[(5, 9)]), []);
+        assert_eq!(cut(&[(5u32, 9), (20, 30)], &[(7, 25)]), [(5, 6), (26, 30)]);
+    }
+
+    #[test]
+    fn real_cins_and_botvrij_layouts_parse() {
+        // the first lines of each list as served on 2026-12-18
+        assert_eq!(parse_feed("1.14.3.170\n1.145.6.181\n1.15.14.29\n").unwrap().len(), 3);
+        assert_eq!(parse_feed("88.80.150.200\n185.82.73.164\n185.225.17.225\n").unwrap().len(), 3);
+    }
+
+    #[test]
     fn every_feed_has_a_fixed_https_url_and_a_unique_id() {
         for feed in FEEDS {
-            assert!(feed.url.starts_with("https://"), "{}", feed.url);
+            if let Some(url) = feed.url {
+                assert!(url.starts_with("https://"), "{url}");
+            }
             assert_eq!(feed_source(feed.id), Some(feed));
         }
+        assert_eq!(count_list("openphish", "https://a.example.com/x\n").unwrap(), 1);
+        assert!(count_list("openphish", "198.51.100.7\n").is_ok());
+        assert!(count_list("feodo", "a.example.com\n").is_err());
+        assert!(count_list("nope", "").is_err());
         assert!(feed_source("nope").is_none());
     }
 }

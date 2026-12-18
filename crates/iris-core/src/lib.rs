@@ -9,6 +9,7 @@
 
 pub mod aggregate;
 pub mod alert;
+pub mod domainfeed;
 pub mod engine;
 pub mod enrich;
 pub mod error;
@@ -19,13 +20,14 @@ pub mod rule;
 pub mod usage;
 
 pub use aggregate::{Aggregator, Flushed, PidSample, RemoteBytes};
-pub use alert::{Alert, AlertKind, BlockedConnection, DnsLookup, WatchReason};
+pub use alert::{Alert, AlertKind, AlertTriage, BlockedConnection, DnsLookup, Heuristics, WatchReason};
 pub use engine::{FirewallController, MonitorSink, NetworkMonitor};
 pub use enrich::{
     Annotation, AnnotationValue, EnrichTarget, Enricher, IpSet, Observer, Severity, TargetKind,
 };
 pub use error::{EngineError, EngineResult};
-pub use feed::{feed_source, parse_feed, FeedInfo, FeedSource, FeedState, ThreatRanges, FEEDS};
+pub use domainfeed::{parse_domain, parse_domain_feed, DomainSet};
+pub use feed::{feed_source, parse_feed, FeedInfo, FeedKind, FeedLookup, FeedSource, FeedState, ThreatRanges, FEEDS};
 pub use model::{
     AdapterKind, AdapterSample, AppId, AppSample, ByteCounts, Conn, ConnState, Direction, Endpoint,
     KnownApp, LiveConnection, ProcSample, Protocol, StatsTick,
