@@ -103,6 +103,11 @@ pub fn alert_toast(app: &ceri::AppHandle, alert: &Alert) {
                 iris_core::WatchReason::GatewayChanged => "Gateway changed",
                 iris_core::WatchReason::Quota => "Data quota",
                 iris_core::WatchReason::CapsPaused => "Download caps",
+                iris_core::WatchReason::SuspiciousPort => "Suspicious: known-bad port",
+                iris_core::WatchReason::Beaconing => "Suspicious: regular check-ins",
+                iris_core::WatchReason::DnsLongName => "Suspicious: very long DNS name",
+                iris_core::WatchReason::DnsRandomName => "Suspicious: random-looking name",
+                iris_core::WatchReason::DnsFlood => "Suspicious: DNS flood",
             }
             .to_string(),
             message.clone(),

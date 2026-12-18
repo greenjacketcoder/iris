@@ -1,5 +1,5 @@
 use iris_core::{
-    AdapterKind, Alert, Annotation, AppId, BlockedConnection, ByteCounts, DnsLookup, EnrichTarget, FeedState, FirewallMode, HostUsage, KnownApp, Profile, ProfileState, RateCap,
+    AdapterKind, Alert, Annotation, AppId, BlockedConnection, ByteCounts, DnsLookup, EnrichTarget, FeedState, FirewallMode, Heuristics, HostUsage, KnownApp, Profile, ProfileState, RateCap,
     Panel, Quota, QuotaLimit, Rule, RuleAction, RuleLifetime, RuleProposal, RuleScope, StatsTick, StoredRule, UsageBucket,
     UsageQuery,
 };
@@ -299,6 +299,16 @@ pub enum ClientMessage {
         req: u64,
         entry: String,
     },
+    /// which suspicious-behaviour checks run
+    GetHeuristics {
+        req: u64,
+    },
+    /// switch suspicious-behaviour checks. they only warn, so this is not
+    /// privileged
+    SetHeuristics {
+        req: u64,
+        heuristics: Heuristics,
+    },
 }
 
 /// a service -> UI message: either an unsolicited push (`Tick`, `Alert`,
@@ -373,4 +383,5 @@ pub enum Reply {
     HostAddresses(Vec<IpAddr>),
     Dns(Vec<DnsLookup>),
     Feeds(FeedState),
+    Heuristics(Heuristics),
 }

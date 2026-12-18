@@ -24,7 +24,7 @@ pub enum AlertKind {
 }
 
 /// which watcher raised a [`AlertKind::Watch`]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WatchReason {
     /// an app with a decision on file was replaced on disk
@@ -40,6 +40,42 @@ pub enum WatchReason {
     Quota,
     /// download caps stepped aside while an anti-cheat ran, or came back
     CapsPaused,
+    /// suspicious: an outbound connection to a port malware is known for
+    SuspiciousPort,
+    /// suspicious: an app contacted one server at a near-constant interval
+    Beaconing,
+    /// suspicious: a looked-up name with a very long label
+    DnsLongName,
+    /// suspicious: a looked-up name that looks randomly generated
+    DnsRandomName,
+    /// suspicious: many different names under one domain in a minute
+    DnsFlood,
+}
+
+/// which suspicious-behaviour checks run. each is a guess, so each can be
+/// switched off; all are on by default
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Heuristics {
+    #[serde(default = "on")]
+    pub bad_port: bool,
+    #[serde(default = "on")]
+    pub beaconing: bool,
+    #[serde(default = "on")]
+    pub dns_long_label: bool,
+    #[serde(default = "on")]
+    pub dns_random: bool,
+    #[serde(default = "on")]
+    pub dns_flood: bool,
+}
+
+fn on() -> bool {
+    true
+}
+
+impl Default for Heuristics {
+    fn default() -> Self {
+        Heuristics { bad_port: true, beaconing: true, dns_long_label: true, dns_random: true, dns_flood: true }
+    }
 }
 
 // Derive both wire formats directly against AlertKind. Serde's remote

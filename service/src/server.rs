@@ -312,6 +312,16 @@ async fn handle(
                         let result = change_feeds(&rules, move |rules| rules.remove_feed_exception(&entry)).await;
                         reply(&mut send, req, result).await?;
                     }
+                    ClientMessage::GetHeuristics { req } => {
+                        let result = read_rules(&rules, RuleStore::heuristics)
+                            .await
+                            .map_or_else(rules_unavailable, Reply::Heuristics);
+                        reply(&mut send, req, result).await?;
+                    }
+                    ClientMessage::SetHeuristics { req, heuristics } => {
+                        let result = change_feeds(&rules, move |rules| rules.set_heuristics(heuristics)).await;
+                        reply(&mut send, req, result).await?;
+                    }
                     ClientMessage::ListCaps { req } => {
                         let result = read_rules(&rules, RuleStore::caps)
                             .await
@@ -1148,6 +1158,8 @@ fn req_of(m: &ClientMessage) -> Option<u64> {
         | ClientMessage::SetFeedRefresh { req, .. }
         | ClientMessage::AddFeedException { req, .. }
         | ClientMessage::RemoveFeedException { req, .. }
+        | ClientMessage::GetHeuristics { req }
+        | ClientMessage::SetHeuristics { req, .. }
         | ClientMessage::Ping { req } => Some(*req),
         ClientMessage::Hello { .. }
         | ClientMessage::Subscribe
