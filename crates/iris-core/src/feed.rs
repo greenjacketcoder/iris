@@ -18,6 +18,8 @@ pub enum FeedKind {
     Ip,
     /// host names, warned about when an app looks one up
     Domain,
+    /// file hashes (MD5, SHA-1, SHA-256), only ever looked up by hand
+    Hash,
 }
 
 /// a feed iris knows how to load
@@ -84,6 +86,14 @@ pub const FEEDS: &[FeedSource] = &[
         kind: FeedKind::Domain,
         url: Some("https://www.botvrij.eu/data/ioclist.domain.raw"),
     },
+    FeedSource {
+        id: "malwarebazaar",
+        name: "abuse.ch MalwareBazaar file hashes",
+        kind: FeedKind::Hash,
+        // like URLhaus, its exports need a personal Auth-Key since October
+        // 2026, and no keyless hash list exists, so this is import-only
+        url: None,
+    },
 ];
 
 pub fn feed_source(id: &str) -> Option<&'static FeedSource> {
@@ -97,6 +107,10 @@ pub const FEED_MAX_BYTES: usize = 2 * 1024 * 1024;
 pub const FEED_MAX_ENTRIES: usize = 50_000;
 /// the most exceptions kept; each is one range subtracted on every rebuild
 pub const EXCEPTIONS_MAX: usize = 1_000;
+/// the most lists the user may add by URL
+pub const CUSTOM_FEEDS_MAX: usize = 10;
+/// the longest list URL accepted
+const URL_MAX_LEN: usize = 2_048;
 /// the widest prefix a feed may block. anything wider is a broken or hostile
 /// list that would cut off a large part of the internet
 const MIN_PREFIX_V4: u8 = 8;
@@ -116,6 +130,9 @@ pub struct FeedInfo {
     pub updated_ms: Option<u64>,
     /// why the last import or refresh was refused; the previous list stays
     pub error: Option<String>,
+    /// added by the user by URL, so it can be removed
+    #[serde(default)]
+    pub custom: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -163,13 +180,70 @@ pub fn parse_exception(text: &str) -> Result<Exception, String> {
         .ok_or_else(|| format!("{} is not an IP address, network, or domain", text.trim()))
 }
 
-/// parse a list for feed `id` with the parser its kind needs, returning how
-/// many entries it holds
-pub fn count_list(id: &str, text: &str) -> Result<usize, String> {
-    match feed_source(id).ok_or_else(|| format!("no threat feed named {id}"))?.kind {
-        FeedKind::Ip => parse_feed(text).map(|list| list.len()),
-        FeedKind::Domain => crate::domainfeed::parse_domain_feed(text).map(|list| list.len()),
+/// parse a list with the parser its kind needs, as normalized entries
+pub fn parse_list(kind: FeedKind, text: &str) -> Result<Vec<String>, String> {
+    match kind {
+        FeedKind::Ip => parse_feed(text).map(|list| list.iter().map(ToString::to_string).collect()),
+        FeedKind::Domain => crate::domainfeed::parse_domain_feed(text),
+        FeedKind::Hash => parse_hash_feed(text),
     }
+}
+
+/// an MD5, SHA-1 or SHA-256 as lowercase hex. None for anything else
+pub fn parse_hash(text: &str) -> Option<String> {
+    let hash = text.trim();
+    (matches!(hash.len(), 32 | 40 | 64) && hash.bytes().all(|b| b.is_ascii_hexdigit())).then(|| hash.to_ascii_lowercase())
+}
+
+/// parse a hash list strictly: every non-comment line one hash. duplicates
+/// collapse
+pub fn parse_hash_feed(text: &str) -> Result<Vec<String>, String> {
+    if text.len() > FEED_MAX_BYTES {
+        return Err(format!("the list is larger than {} MB", FEED_MAX_BYTES / (1024 * 1024)));
+    }
+    let mut seen = std::collections::HashSet::new();
+    for (index, line) in text.lines().enumerate() {
+        let entry = line.split('#').next().unwrap_or("").trim();
+        if entry.is_empty() {
+            continue;
+        }
+        let hash = parse_hash(entry).ok_or_else(|| {
+            let shown: String = entry.chars().take(40).collect();
+            format!("line {}: not an MD5, SHA-1 or SHA-256 hash: {shown}", index + 1)
+        })?;
+        if seen.len() == FEED_MAX_ENTRIES && !seen.contains(&hash) {
+            return Err(format!("the list has more than {FEED_MAX_ENTRIES} entries"));
+        }
+        seen.insert(hash);
+    }
+    let mut hashes: Vec<String> = seen.into_iter().collect();
+    hashes.sort();
+    Ok(hashes)
+}
+
+/// a list URL the user adds: https only, a named host (no address, no
+/// login), no spaces, and not absurdly long. the refresh only ever GETs it
+pub fn parse_feed_url(text: &str) -> Result<String, String> {
+    let url = text.trim();
+    let refuse = |why: &str| Err(format!("{why}: {}", url.chars().take(80).collect::<String>()));
+    if url.len() > URL_MAX_LEN || url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return refuse("not a usable list address");
+    }
+    let Some(rest) = url.get(..8).filter(|scheme| scheme.eq_ignore_ascii_case("https://")).map(|_| &url[8..]) else {
+        return refuse("a list address must start with https://");
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.contains('@') {
+        return refuse("a list address may not carry a login");
+    }
+    let (host, port) = authority.split_once(':').unwrap_or((authority, ""));
+    if !port.is_empty() && port.parse::<u16>().is_err() {
+        return refuse("not a valid port");
+    }
+    if crate::domainfeed::parse_domain(host).is_none() {
+        return refuse("a list address needs a host name, not an IP address");
+    }
+    Ok(format!("https://{rest}"))
 }
 
 /// parse a feed strictly: every non-comment line must be a public address or
@@ -566,10 +640,43 @@ mod tests {
             }
             assert_eq!(feed_source(feed.id), Some(feed));
         }
-        assert_eq!(count_list("openphish", "https://a.example.com/x\n").unwrap(), 1);
-        assert!(count_list("openphish", "198.51.100.7\n").is_ok());
-        assert!(count_list("feodo", "a.example.com\n").is_err());
-        assert!(count_list("nope", "").is_err());
+        assert_eq!(parse_list(FeedKind::Domain, "https://a.example.com/x\n").unwrap().len(), 1);
+        assert!(parse_list(FeedKind::Domain, "198.51.100.7\n").is_ok());
+        assert!(parse_list(FeedKind::Ip, "a.example.com\n").is_err());
         assert!(feed_source("nope").is_none());
+    }
+
+    #[test]
+    fn hash_lists_take_md5_sha1_and_sha256_and_refuse_anything_else() {
+        let md5 = "44D88612FEA8A8F36DE82E1278ABB02F";
+        let sha1 = "3395856ce81f2b7382dee72602f798b642f14140";
+        let sha256 = "275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f";
+        assert_eq!(parse_hash(md5).as_deref(), Some("44d88612fea8a8f36de82e1278abb02f"));
+        assert!(parse_hash("44d88612fea8a8f36de82e1278abb02").is_none());
+        assert!(parse_hash("zz5a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f").is_none());
+        let list = parse_hash_feed(&format!("# MalwareBazaar\n{md5}\n{sha1}\n\n{sha256} # eicar\n{md5}\n")).unwrap();
+        assert_eq!(list.len(), 3);
+        assert!(parse_hash_feed("198.51.100.7\n").unwrap_err().starts_with("line 1"));
+    }
+
+    #[test]
+    fn a_list_url_must_be_https_to_a_named_host() {
+        assert_eq!(parse_feed_url(" HTTPS://lists.example.com/bad.txt ").unwrap(), "https://lists.example.com/bad.txt");
+        assert!(parse_feed_url("https://lists.example.com:8443/x?y=1").is_ok());
+        for bad in [
+            "http://lists.example.com/x",
+            "ftp://lists.example.com/x",
+            "https://198.51.100.7/x",
+            "https://[2001:db8::1]/x",
+            "https://localhost/x",
+            "https://user:pw@lists.example.com/x",
+            "https://lists.example.com:99999/x",
+            "https://lists.example.com/a b",
+            "https://",
+            "lists.example.com/x",
+        ] {
+            assert!(parse_feed_url(bad).is_err(), "{bad}");
+        }
+        assert!(parse_feed_url(&format!("https://a.example.com/{}", "x".repeat(URL_MAX_LEN))).is_err());
     }
 }

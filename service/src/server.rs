@@ -313,6 +313,8 @@ async fn handle(
                     | ClientMessage::SetFeedRefresh { req, .. }
                     | ClientMessage::AddFeedException { req, .. }
                     | ClientMessage::RemoveFeedException { req, .. }
+                    | ClientMessage::AddCustomFeed { req, .. }
+                    | ClientMessage::RemoveCustomFeed { req, .. }
                         if !peer.may_manage_rules() =>
                     {
                         reply(&mut send, req, Reply::Error(NEEDS_ELEVATION.into())).await?;
@@ -335,6 +337,23 @@ async fn handle(
                     }
                     ClientMessage::RemoveFeedException { req, entry } => {
                         let result = change_feeds(&rules, move |rules| rules.remove_feed_exception(&entry)).await;
+                        reply(&mut send, req, result).await?;
+                    }
+                    ClientMessage::AddCustomFeed { req, url, kind } => {
+                        let result = change_feeds(&rules, move |rules| rules.add_custom_feed(&url, kind)).await;
+                        reply(&mut send, req, result).await?;
+                    }
+                    ClientMessage::RemoveCustomFeed { req, id } => {
+                        let result = change_feeds(&rules, move |rules| rules.remove_custom_feed(&id)).await;
+                        reply(&mut send, req, result).await?;
+                    }
+                    ClientMessage::LookupFeedsBatch { req, queries } => {
+                        let rules = rules.clone();
+                        let result = tokio::task::spawn_blocking(move || {
+                            rules.lock().unwrap_or_else(|error| error.into_inner()).feed_lookup_many(&queries)
+                        })
+                        .await
+                        .map_or_else(|_| rules_unavailable(), |found| found.map_or_else(|error| Reply::Error(error.to_string()), Reply::FeedLookups));
                         reply(&mut send, req, result).await?;
                     }
                     ClientMessage::LookupFeeds { req, query } => {
@@ -992,6 +1011,14 @@ async fn handle_admin(
                 let result = change_feeds(&rules, move |rules| rules.remove_feed_exception(&entry)).await;
                 reply(&mut send, req, result).await?;
             }
+            ClientMessage::AddCustomFeed { req, url, kind } => {
+                let result = change_feeds(&rules, move |rules| rules.add_custom_feed(&url, kind)).await;
+                reply(&mut send, req, result).await?;
+            }
+            ClientMessage::RemoveCustomFeed { req, id } => {
+                let result = change_feeds(&rules, move |rules| rules.remove_custom_feed(&id)).await;
+                reply(&mut send, req, result).await?;
+            }
             ClientMessage::SetHeuristics { req, heuristics } => {
                 let result = change_feeds(&rules, move |rules| rules.set_heuristics(heuristics)).await;
                 reply(&mut send, req, result).await?;
@@ -1243,6 +1270,9 @@ fn req_of(m: &ClientMessage) -> Option<u64> {
         | ClientMessage::GetHeuristics { req }
         | ClientMessage::LookupFeeds { req, .. }
         | ClientMessage::FeedRanges { req }
+        | ClientMessage::LookupFeedsBatch { req, .. }
+        | ClientMessage::AddCustomFeed { req, .. }
+        | ClientMessage::RemoveCustomFeed { req, .. }
         | ClientMessage::SetAlertTriage { req, .. }
         | ClientMessage::SetHeuristics { req, .. }
         | ClientMessage::Ping { req } => Some(*req),

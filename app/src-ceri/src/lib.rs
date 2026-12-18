@@ -133,6 +133,9 @@ const MAIN_COMMANDS: &[&str] = &[
     "heuristics",
     "feed_lookup",
     "feed_ranges",
+    "feed_lookup_many",
+    "feed_add_custom",
+    "feed_remove_custom",
     "set_alert_triage",
     "set_heuristics",
     "proposal_accept",
@@ -438,7 +441,10 @@ fn commands(app: ceri::App) -> ceri::App {
         )
         .blocking_json_command("rule_import", ceri::command!(|| wait(rulectl::rule_import())))
         .blocking_json_command("list_feeds", ceri::command!(|| wait(ipc::list_feeds())))
-        .blocking_json_command("feed_import", ceri::command!(|id: String| wait(rulectl::feed_import(id))))
+        .blocking_json_command(
+            "feed_import",
+            ceri::command!(|id: String, kind: iris_core::FeedKind| wait(rulectl::feed_import(id, kind))),
+        )
         .blocking_json_command(
             "feed_set_enabled",
             ceri::command!(|id: String, enabled: bool| wait(rulectl::feed_set_enabled(id, enabled))),
@@ -454,6 +460,15 @@ fn commands(app: ceri::App) -> ceri::App {
         .blocking_json_command("heuristics", ceri::command!(|| wait(ipc::heuristics())))
         .blocking_json_command("feed_lookup", ceri::command!(|query: String| wait(ipc::feed_lookup(query))))
         .blocking_json_command("feed_ranges", ceri::command!(|| wait(ipc::feed_ranges())))
+        .blocking_json_command(
+            "feed_lookup_many",
+            ceri::command!(|queries: Vec<String>| wait(ipc::feed_lookup_many(queries))),
+        )
+        .blocking_json_command(
+            "feed_add_custom",
+            ceri::command!(|url: String, kind: iris_core::FeedKind| wait(rulectl::feed_add_custom(url, kind))),
+        )
+        .blocking_json_command("feed_remove_custom", ceri::command!(|id: String| wait(rulectl::feed_remove_custom(id))))
         .blocking_json_command(
             "set_alert_triage",
             ceri::command!(|id: i64, triage: iris_core::AlertTriage| wait(ipc::set_alert_triage(id, triage))),

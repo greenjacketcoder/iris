@@ -8,6 +8,7 @@
 use crate::feed::{FEED_MAX_BYTES, FEED_MAX_ENTRIES};
 use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
+use std::sync::Arc;
 
 const MAX_HOST_LEN: usize = 253;
 const MAX_LABEL_LEN: usize = 63;
@@ -41,14 +42,21 @@ enum Line {
     Address,
 }
 
+/// the host part of a URL, an IPv6 address without its brackets. None if
+/// `text` is not a URL
+pub fn url_host(text: &str) -> Option<&str> {
+    let (_, rest) = text.split_once("://")?;
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host_port = authority.rsplit('@').next().unwrap_or("");
+    Some(match host_port.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or(""),
+        None => host_port.split(':').next().unwrap_or(""),
+    })
+}
+
 fn read_line(entry: &str) -> Option<Line> {
-    let host = if let Some((_, rest)) = entry.split_once("://") {
-        let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-        let host_port = authority.rsplit('@').next().unwrap_or("");
-        if host_port.starts_with('[') {
-            return Some(Line::Address);
-        }
-        host_port.split(':').next().unwrap_or("")
+    let host = if let Some(host) = url_host(entry) {
+        host
     } else {
         let mut words = entry.split_whitespace();
         match (words.next(), words.next(), words.next()) {
@@ -113,11 +121,11 @@ pub fn domain_and_parents(host: &str) -> impl Iterator<Item = &str> {
 /// the hosts of the enabled domain feeds, each with the feed that lists it
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct DomainSet {
-    hosts: HashMap<String, &'static str>,
+    hosts: HashMap<String, Arc<str>>,
 }
 
 impl DomainSet {
-    pub fn insert(&mut self, host: String, feed: &'static str) {
+    pub fn insert(&mut self, host: String, feed: Arc<str>) {
         self.hosts.entry(host).or_insert(feed);
     }
 
@@ -130,8 +138,8 @@ impl DomainSet {
     }
 
     /// the listed name matching `host` itself or a parent of it, with its feed
-    pub fn find(&self, host: &str) -> Option<(&str, &'static str)> {
-        domain_and_parents(host).find_map(|name| self.hosts.get_key_value(name).map(|(name, feed)| (name.as_str(), *feed)))
+    pub fn find(&self, host: &str) -> Option<(&str, &str)> {
+        domain_and_parents(host).find_map(|name| self.hosts.get_key_value(name).map(|(name, feed)| (name.as_str(), &**feed)))
     }
 
     /// whether `host` or a parent of it is in the set
@@ -184,8 +192,8 @@ mod tests {
     #[test]
     fn a_listed_domain_matches_itself_and_every_subdomain_but_not_its_parent() {
         let mut set = DomainSet::default();
-        set.insert("evil.example.com".into(), "botvrij-domain");
-        set.insert("evil.example.com".into(), "openphish");
+        set.insert("evil.example.com".into(), "botvrij-domain".into());
+        set.insert("evil.example.com".into(), "openphish".into());
         assert_eq!(set.find("evil.example.com"), Some(("evil.example.com", "botvrij-domain")));
         assert_eq!(set.find("a.b.evil.example.com"), Some(("evil.example.com", "botvrij-domain")));
         assert_eq!(set.find("example.com"), None);
