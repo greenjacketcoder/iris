@@ -7,9 +7,9 @@ welcome.
 
 Iris is a Cargo workspace plus a ceri frontend:
 
-- `crates/` holds the platform-neutral core, the IPC protocol, the Windows and
-  Linux backends, the plugin SDK, and the SQLite store.
-- `service/` is the privileged engine host (Windows service / systemd unit).
+- `crates/` holds the platform-neutral core, the IPC protocol, the Windows
+  backend, the plugin SDK, and the SQLite store.
+- `service/` is the privileged engine host (a Windows service).
 - `app/` is the ceri + SolidJS desktop UI. `app/src-ceri/` is its Rust side.
 
 The host compiles the built pages in, so `pnpm build` runs before any cargo
@@ -18,7 +18,10 @@ beside its own executable, where a release package puts it.
 
 ## Building and running
 
-You need a recent stable Rust toolchain, Node 22, and pnpm 9.
+You need Windows 10 or 11, a recent stable Rust toolchain (MSVC), Node 22, and
+pnpm 9. Develop in a VM: Iris's firewall filters outlive the engine, and
+`iris-engine.exe --clear-firewall` (elevated) removes them if a bad rule cuts
+off the network.
 
 ```
 cd app
@@ -33,8 +36,8 @@ rebuild.
 
 ## Checks to run before a PR
 
-CI runs on GitHub-hosted Windows and Ubuntu runners. It skips pull requests
-from forks, so a fork PR gets no automated feedback. Run the same checks locally
+CI runs on GitHub-hosted Windows runners. It skips pull requests from forks,
+so a fork PR gets no automated feedback. Run the same checks locally
 before you open a PR:
 
 ```
@@ -51,7 +54,9 @@ errors too.
 Keep changes focused and the history readable: small commits, lowercase
 imperative messages describing what the change does (for example
 `fix stacked notification placement`). Explain what you changed and how you
-tested it in the PR description. For anything security-sensitive, read
+tested it in the PR description. Iris makes no network requests of its own (see the Privacy section of the
+README); changes that add telemetry or automatic network calls will not be
+accepted. For anything security-sensitive, read
 [SECURITY.md](SECURITY.md) and report privately instead of opening a PR that
 discloses the issue.
 
