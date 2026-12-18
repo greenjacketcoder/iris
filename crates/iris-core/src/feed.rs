@@ -34,6 +34,16 @@ pub const FEEDS: &[FeedSource] = &[
         name: "Emerging Threats compromised IPs",
         url: "https://rules.emergingthreats.net/blockrules/compromised-ips.txt",
     },
+    FeedSource {
+        id: "cins",
+        name: "CINS Score bad guys",
+        url: "https://cinsscore.com/list/ci-badguys.txt",
+    },
+    FeedSource {
+        id: "botvrij-ip",
+        name: "Botvrij.eu IP addresses",
+        url: "https://www.botvrij.eu/data/ioclist.ip-dst.raw",
+    },
 ];
 
 pub fn feed_source(id: &str) -> Option<&'static FeedSource> {
@@ -42,8 +52,11 @@ pub fn feed_source(id: &str) -> Option<&'static FeedSource> {
 
 /// the largest feed accepted. the real ones are tens of kilobytes
 pub const FEED_MAX_BYTES: usize = 2 * 1024 * 1024;
-/// the most entries one feed may carry. Emerging Threats is about 2k
+/// the most entries one feed may carry. CINS is the largest at 15k (it caps
+/// its own list there); Emerging Threats is about 2k
 pub const FEED_MAX_ENTRIES: usize = 50_000;
+/// the most exceptions kept; each is one range subtracted on every rebuild
+pub const EXCEPTIONS_MAX: usize = 1_000;
 /// the widest prefix a feed may block. anything wider is a broken or hostile
 /// list that would cut off a large part of the internet
 const MIN_PREFIX_V4: u8 = 8;
@@ -68,6 +81,14 @@ pub struct FeedState {
     pub feeds: Vec<FeedInfo>,
     /// the daily download from the fixed URLs. off unless the user turns it on
     pub auto_refresh: bool,
+    /// addresses and networks never blocked or alerted on, whatever a feed says
+    pub exceptions: Vec<String>,
+}
+
+/// an exception entry as typed or taken from an alert: any address or
+/// network, normalized. a wide one only unblocks more, so no width limit
+pub fn parse_exception(text: &str) -> Result<Cidr, String> {
+    Cidr::parse(text).ok_or_else(|| format!("{} is not an IP address or network", text.trim()))
 }
 
 /// parse a feed strictly: every non-comment line must be a public address or
@@ -200,6 +221,11 @@ impl ThreatRanges {
         self.v4.is_empty() && self.v6.is_empty()
     }
 
+    /// these ranges with every address in `holes` taken out
+    pub fn subtract(&self, holes: &ThreatRanges) -> ThreatRanges {
+        ThreatRanges { v4: cut(&self.v4, &holes.v4), v6: cut(&self.v6, &holes.v6) }
+    }
+
     pub fn contains(&self, ip: &IpAddr) -> bool {
         fn hit<T: Ord + Copy>(ranges: &[(T, T)], x: T) -> bool {
             let after = ranges.partition_point(|(low, _)| *low <= x);
@@ -214,11 +240,15 @@ impl ThreatRanges {
 
 trait Next: Copy + Ord {
     fn next(self) -> Option<Self>;
+    fn prev(self) -> Option<Self>;
 }
 
 impl Next for u32 {
     fn next(self) -> Option<Self> {
         self.checked_add(1)
+    }
+    fn prev(self) -> Option<Self> {
+        self.checked_sub(1)
     }
 }
 
@@ -226,6 +256,30 @@ impl Next for u128 {
     fn next(self) -> Option<Self> {
         self.checked_add(1)
     }
+    fn prev(self) -> Option<Self> {
+        self.checked_sub(1)
+    }
+}
+
+/// sorted, merged `ranges` minus sorted, merged `holes`
+fn cut<T: Next>(ranges: &[(T, T)], holes: &[(T, T)]) -> Vec<(T, T)> {
+    let mut out = Vec::with_capacity(ranges.len());
+    for &(low, high) in ranges {
+        let mut start = Some(low);
+        for &(h_low, h_high) in holes.iter().skip_while(|hole| hole.1 < low).take_while(|hole| hole.0 <= high) {
+            let Some(from) = start else { break };
+            if h_low > from {
+                // h_low > from >= 0, so there is an address before it
+                out.push((from, h_low.prev().unwrap_or(from)));
+            }
+            start = if h_high >= high { None } else { h_high.next() };
+        }
+        if let Some(from) = start {
+            out.push((from, high));
+        }
+    }
+    out.shrink_to_fit();
+    out
 }
 
 fn merge<T: Next>(mut ranges: Vec<(T, T)>) -> Vec<(T, T)> {
@@ -323,6 +377,47 @@ mod tests {
     fn a_range_ending_at_the_top_of_the_space_does_not_overflow() {
         let merged = merge(vec![(u32::MAX - 1, u32::MAX), (u32::MAX, u32::MAX), (5, 6)]);
         assert_eq!(merged, [(5, 6), (u32::MAX - 1, u32::MAX)]);
+    }
+
+    #[test]
+    fn exceptions_cut_holes_out_of_the_blocked_ranges() {
+        let blocked = ThreatRanges::from_cidrs(&parse_feed("198.51.100.0/24\n203.0.113.7\n2001:db8::/32\n").unwrap());
+        let holes = ThreatRanges::from_cidrs(&[
+            parse_exception("198.51.100.10").unwrap(),
+            parse_exception("198.51.100.128/25").unwrap(),
+            parse_exception("203.0.113.7").unwrap(),
+            parse_exception("2001:db8::1").unwrap(),
+            parse_exception("9.9.9.9").unwrap(),
+        ]);
+        let left = blocked.subtract(&holes);
+        assert!(left.contains(&ip("198.51.100.9")));
+        assert!(!left.contains(&ip("198.51.100.10")));
+        assert!(left.contains(&ip("198.51.100.11")));
+        assert!(left.contains(&ip("198.51.100.127")));
+        assert!(!left.contains(&ip("198.51.100.200")));
+        assert!(!left.contains(&ip("203.0.113.7")));
+        assert!(!left.contains(&ip("2001:db8::1")));
+        assert!(left.contains(&ip("2001:db8::2")));
+        assert!(left.contains(&ip("2001:db8::")));
+        assert_eq!(left.v4().len(), 2);
+        assert_eq!(blocked.subtract(&ThreatRanges::default()), blocked);
+        assert!(blocked.subtract(&ThreatRanges::from_cidrs(&[parse_exception("0.0.0.0/0").unwrap(), parse_exception("::/0").unwrap()])).is_empty());
+        assert!(parse_exception("example.com").is_err());
+        assert_eq!(parse_exception(" 10.1.2.3/8 ").unwrap().to_string(), "10.0.0.0/8");
+    }
+
+    #[test]
+    fn cutting_at_the_edges_of_the_address_space_does_not_overflow() {
+        assert_eq!(cut(&[(0u32, u32::MAX)], &[(0, 0), (u32::MAX, u32::MAX)]), [(1, u32::MAX - 1)]);
+        assert_eq!(cut(&[(5u32, 9)], &[(5, 9)]), []);
+        assert_eq!(cut(&[(5u32, 9), (20, 30)], &[(7, 25)]), [(5, 6), (26, 30)]);
+    }
+
+    #[test]
+    fn real_cins_and_botvrij_layouts_parse() {
+        // the first lines of each list as served on 2026-12-18
+        assert_eq!(parse_feed("1.14.3.170\n1.145.6.181\n1.15.14.29\n").unwrap().len(), 3);
+        assert_eq!(parse_feed("88.80.150.200\n185.82.73.164\n185.225.17.225\n").unwrap().len(), 3);
     }
 
     #[test]

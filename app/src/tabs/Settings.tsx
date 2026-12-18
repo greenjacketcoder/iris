@@ -1,6 +1,7 @@
 import { createEffect, createSignal, For, onMount, Show } from "solid-js";
 import { invoke } from "../lib/host";
 import { Icon } from "../components/Icon";
+import { ThreatFeeds } from "./ThreatFeeds";
 import { engine } from "../lib/engine";
 import { checkNow } from "../lib/updater";
 import { profileState, refreshProfiles, saveProfiles, withNetwork, type Profile } from "../lib/profiles";
@@ -38,22 +39,6 @@ const MODE_DESC: Record<FirewallMode, string> = {
   notify: "A new app connects right away and its prompt arrives afterwards.",
   lockdown: "Every connection off this machine is blocked, whatever the rules say.",
 };
-
-type Feed = {
-  id: string;
-  name: string;
-  url: string;
-  enabled: boolean;
-  entries: number;
-  updated_ms: number | null;
-  error: string | null;
-};
-type FeedState = { feeds: Feed[]; auto_refresh: boolean };
-
-const feedStatus = (feed: Feed) =>
-  feed.updated_ms === null
-    ? `Not loaded. Download ${feed.url} and import it.`
-    : `${feed.entries.toLocaleString()} addresses, updated ${new Date(feed.updated_ms).toLocaleString()}.`;
 
 const UNIT_OPTS: { id: RateUnits; label: string }[] = [
   { id: "bytes", label: "bytes/s" },
@@ -142,33 +127,6 @@ export function Settings() {
     setBusy("");
   };
 
-  const [feeds, setFeeds] = createSignal<FeedState>();
-  const [feedMsg, setFeedMsg] = createSignal("");
-  const readFeeds = async () => {
-    try {
-      setFeeds(await invoke<FeedState>("list_feeds"));
-    } catch {
-      /* engine offline */
-    }
-  };
-  const changeFeeds = async (run: () => Promise<string>) => {
-    if (busy()) return;
-    setBusy("feeds");
-    setFeedMsg("");
-    try {
-      setFeedMsg(await run());
-    } catch (error) {
-      setFeedMsg(String(error));
-    }
-    await readFeeds();
-    setBusy("");
-  };
-  const importFeed = (feed: Feed) =>
-    changeFeeds(async () => {
-      const count = await invoke<number | null>("feed_import", { id: feed.id });
-      return count === null ? "" : `Loaded ${count.toLocaleString()} addresses into ${feed.name}.`;
-    });
-
   const readGrant = async () => {
     try {
       setGranted(await invoke<boolean>("rule_grant"));
@@ -185,7 +143,6 @@ export function Settings() {
     }
     void readGrant();
     void readMode();
-    void readFeeds();
     void refreshProfiles();
   });
 
@@ -345,62 +302,7 @@ export function Settings() {
         </div>
       </div>
 
-      <div class="set-group">
-        <div class="set-section">Threat feeds</div>
-        <div class="set-row">
-          <div class="set-meta">
-            <span class="set-name">Block known-bad addresses</span>
-            <span class="set-desc">
-              Every app is blocked from reaching an address on an enabled list, in both directions, and the first
-              block of each address raises an alert.
-            </span>
-            <Show when={feedMsg()}><span class="set-desc">{feedMsg()}</span></Show>
-          </div>
-        </div>
-        <For each={feeds()?.feeds ?? []}>
-          {(feed) => (
-            <div class="set-row sub">
-              <div class="set-meta">
-                <span class="set-name">{feed.name}</span>
-                <span class="set-desc">{feedStatus(feed)}</span>
-                <Show when={feed.error}><span class="set-desc">Last refresh failed, the previous list stays: {feed.error}</span></Show>
-              </div>
-              <button class="btn" disabled={!!busy()} onClick={() => void importFeed(feed)}>
-                <Icon name="upload" /> Import
-              </button>
-              <button
-                class="rocker"
-                role="switch"
-                aria-checked={feed.enabled}
-                aria-label={`Block ${feed.name}`}
-                disabled={!!busy()}
-                onClick={() => void changeFeeds(() => invoke("feed_set_enabled", { id: feed.id, enabled: !feed.enabled }).then(() => ""))}
-              >
-                <span class="knob" />
-              </button>
-            </div>
-          )}
-        </For>
-        <div class="set-row">
-          <div class="set-meta">
-            <span class="set-name">Refresh the lists daily</span>
-            <span class="set-desc">
-              Off by default. When on, Iris downloads only the feed addresses above, about once a day, and sends
-              nothing but that request.
-            </span>
-          </div>
-          <button
-            class="rocker"
-            role="switch"
-            aria-checked={feeds()?.auto_refresh ?? false}
-            aria-label="Refresh the lists daily"
-            disabled={!!busy() || !feeds()}
-            onClick={() => void changeFeeds(() => invoke("feed_set_refresh", { enabled: !feeds()?.auto_refresh }).then(() => ""))}
-          >
-            <span class="knob" />
-          </button>
-        </div>
-      </div>
+      <ThreatFeeds />
 
       <div class="set-group">
         <div class="set-section">Network profiles</div>

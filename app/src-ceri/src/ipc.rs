@@ -178,6 +178,8 @@ pub enum EngineCmd {
     ImportFeed(String, String),
     SetFeedEnabled(String, bool),
     SetFeedRefresh(bool),
+    /// add (true) or remove a feed exception
+    FeedException(bool, String),
 }
 pub struct Command {
     cmd: EngineCmd,
@@ -870,6 +872,8 @@ async fn session(app: &AppHandle, rx: &mut mpsc::Receiver<Command>) -> anyhow::R
                     EngineCmd::ImportFeed(id, text) => ClientMessage::ImportFeed { req, id, text },
                     EngineCmd::SetFeedEnabled(id, enabled) => ClientMessage::SetFeedEnabled { req, id, enabled },
                     EngineCmd::SetFeedRefresh(enabled) => ClientMessage::SetFeedRefresh { req, enabled },
+                    EngineCmd::FeedException(true, entry) => ClientMessage::AddFeedException { req, entry },
+                    EngineCmd::FeedException(false, entry) => ClientMessage::RemoveFeedException { req, entry },
                 };
                 pending.insert(req, command.resp);
                 if let Err(e) = transport::write_frame(&mut send, &msg).await {

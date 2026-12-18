@@ -4,6 +4,7 @@
 //! a list is replaced only by one that parsed cleanly, so a failed import or
 //! download always leaves the previous list enforcing.
 
+use iris_core::feed::{parse_exception, EXCEPTIONS_MAX};
 use iris_core::{feed_source, parse_feed, FeedInfo, FeedSource, FeedState, ThreatRanges, FEEDS};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -48,6 +49,9 @@ struct Saved {
     auto_refresh: bool,
     #[serde(default)]
     feeds: BTreeMap<String, Meta>,
+    /// addresses and networks the user allowed past every feed, normalized
+    #[serde(default)]
+    exceptions: Vec<String>,
 }
 
 pub struct FeedBook {
@@ -75,8 +79,9 @@ impl FeedBook {
         self.dir.join(format!("{id}.txt"))
     }
 
-    /// the enabled feeds' saved lists, merged. a saved list that no longer
-    /// parses (edited by hand) is skipped and logged rather than half-used
+    /// the enabled feeds' saved lists, merged, less the exceptions. a saved
+    /// list that no longer parses (edited by hand) is skipped and logged
+    /// rather than half-used
     fn merge(&self) -> ThreatRanges {
         let mut cidrs = Vec::new();
         for feed in FEEDS.iter().filter(|feed| self.meta(feed.id).enabled) {
@@ -86,7 +91,8 @@ impl FeedBook {
                 Err(error) => tracing::warn!(feed = feed.id, "saved threat feed unreadable: {error}"),
             }
         }
-        ThreatRanges::from_cidrs(&cidrs)
+        let holes: Vec<_> = self.saved.exceptions.iter().filter_map(|entry| parse_exception(entry).ok()).collect();
+        ThreatRanges::from_cidrs(&cidrs).subtract(&ThreatRanges::from_cidrs(&holes))
     }
 
     pub fn ranges(&self) -> &ThreatRanges {
@@ -115,7 +121,36 @@ impl FeedBook {
                 })
                 .collect(),
             auto_refresh: self.saved.auto_refresh,
+            exceptions: self.saved.exceptions.clone(),
         }
+    }
+
+    /// never block or alert on `entry` (an address or network) again
+    pub fn add_exception(&mut self, entry: &str) -> anyhow::Result<()> {
+        let entry = parse_exception(entry).map_err(anyhow::Error::msg)?.to_string();
+        if self.saved.exceptions.contains(&entry) {
+            return Ok(());
+        }
+        if self.saved.exceptions.len() >= EXCEPTIONS_MAX {
+            anyhow::bail!("there are already {EXCEPTIONS_MAX} exceptions");
+        }
+        self.saved.exceptions.push(entry);
+        self.save()?;
+        self.ranges = self.merge();
+        Ok(())
+    }
+
+    /// let the feeds block `entry` again. true if it was an exception
+    pub fn remove_exception(&mut self, entry: &str) -> anyhow::Result<bool> {
+        let entry = parse_exception(entry).map(|cidr| cidr.to_string()).unwrap_or_else(|_| entry.trim().to_string());
+        let before = self.saved.exceptions.len();
+        self.saved.exceptions.retain(|kept| *kept != entry);
+        if self.saved.exceptions.len() == before {
+            return Ok(false);
+        }
+        self.save()?;
+        self.ranges = self.merge();
+        Ok(true)
     }
 
     fn save(&self) -> anyhow::Result<()> {
@@ -260,13 +295,35 @@ mod tests {
     }
 
     #[test]
+    fn an_exception_lifts_its_addresses_from_every_feed_and_survives_a_restart() {
+        let dir = temp_dir("exceptions");
+        let mut book = FeedBook::open(dir.clone());
+        book.import("feodo", "198.51.100.7\n198.51.100.8\n", 0).unwrap();
+        book.import("cins", "198.51.100.7\n203.0.113.7\n", 0).unwrap();
+        book.add_exception("198.51.100.7").unwrap();
+        book.add_exception("198.51.100.7/32").unwrap();
+        assert!(book.add_exception("not an address").is_err());
+        assert!(!book.contains(&"198.51.100.7".parse().unwrap()));
+        assert!(book.contains(&"198.51.100.8".parse().unwrap()));
+        assert_eq!(book.state().exceptions, ["198.51.100.7/32"]);
+
+        let mut book = FeedBook::open(dir.clone());
+        assert!(!book.contains(&"198.51.100.7".parse().unwrap()));
+        assert!(book.remove_exception("198.51.100.7").unwrap());
+        assert!(!book.remove_exception("198.51.100.7").unwrap());
+        assert!(book.contains(&"198.51.100.7".parse().unwrap()));
+        assert!(book.state().exceptions.is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn refresh_runs_daily_retries_hourly_and_keeps_the_last_good_list() {
         let dir = temp_dir("refresh");
         let mut book = FeedBook::open(dir.clone());
         book.set_auto_refresh(true).unwrap();
         book.set_enabled("sslbl", false).unwrap();
         let due: Vec<_> = book.due(0).iter().map(|feed| feed.id).collect();
-        assert_eq!(due, ["feodo", "et-compromised"]);
+        assert_eq!(due, ["feodo", "et-compromised", "cins", "botvrij-ip"]);
 
         book.refreshed("feodo", Ok("198.51.100.7\n".into()), 0).unwrap();
         assert!(!book.due(23 * HOUR).iter().any(|feed| feed.id == "feodo"));

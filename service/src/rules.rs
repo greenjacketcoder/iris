@@ -326,6 +326,24 @@ impl RuleStore {
         })
     }
 
+    /// stop blocking an address or network whatever the feeds say. undone if
+    /// the firewall refuses the rebuilt filters
+    pub fn add_feed_exception(&mut self, entry: &str) -> anyhow::Result<()> {
+        self.feeds.add_exception(entry)?;
+        self.apply_feeds().inspect_err(|_| {
+            let _ = self.feeds.remove_exception(entry);
+        })
+    }
+
+    pub fn remove_feed_exception(&mut self, entry: &str) -> anyhow::Result<()> {
+        if !self.feeds.remove_exception(entry)? {
+            anyhow::bail!("{} is not an exception", entry.trim());
+        }
+        self.apply_feeds().inspect_err(|_| {
+            let _ = self.feeds.add_exception(entry);
+        })
+    }
+
     pub fn set_feed_refresh(&mut self, enabled: bool) -> anyhow::Result<()> {
         self.feeds.set_auto_refresh(enabled)
     }
@@ -1038,6 +1056,12 @@ pub(crate) mod tests {
         assert!(!store.feeds().auto_refresh);
         drop(store);
         let mut store = open(&dir);
+        assert_eq!(firewall(&mut store).feed_ranges, 2);
+        store.add_feed_exception("203.0.113.7").unwrap();
+        assert_eq!(firewall(&mut store).feed_ranges, 1);
+        assert!(!store.feed_hit(&"203.0.113.7".parse().unwrap()));
+        assert!(store.remove_feed_exception("198.51.100.1").is_err());
+        store.remove_feed_exception("203.0.113.7").unwrap();
         assert_eq!(firewall(&mut store).feed_ranges, 2);
         store.set_feed_enabled("et-compromised", false).unwrap();
         assert_eq!(firewall(&mut store).feed_ranges, 0);

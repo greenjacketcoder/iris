@@ -217,6 +217,19 @@ pub async fn feed_set_refresh(enabled: bool) -> Result<(), String> {
     mutate(EngineCmd::SetFeedRefresh(enabled), args).await
 }
 
+/// allow an address or network past every threat feed, or take that back.
+/// checked here so a typo fails before any elevation prompt
+pub async fn feed_exception(add: bool, entry: String) -> Result<(), String> {
+    let entry = match iris_core::feed::parse_exception(&entry) {
+        Ok(cidr) => cidr.to_string(),
+        Err(error) if add => return Err(error),
+        Err(_) => entry.trim().to_string(),
+    };
+    let verb = if add { "add" } else { "remove" };
+    let args = vec!["--feed-exception".into(), verb.into(), entry.clone()];
+    mutate(EngineCmd::FeedException(add, entry), args).await
+}
+
 /// pick a rules backup file and restore it in one elevated run (a single prompt
 /// for the whole file). returns the rule count, or None if the picker was
 /// cancelled.

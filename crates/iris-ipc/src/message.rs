@@ -32,7 +32,9 @@ use std::net::IpAddr;
 /// lets an app's data quota slow it instead of blocking it, and reports which
 /// outbound-blocking firewall profiles group policy sets.
 /// v19 adds the threat-feed blocklists.
-pub const PROTOCOL_VERSION: u32 = 19;
+/// v20 adds feed exceptions, domain feeds, the feed lookup, suspicious
+/// behaviour switches, and alert triage.
+pub const PROTOCOL_VERSION: u32 = 20;
 
 /// conditions that quietly undermine the engine, for the UI to surface
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -285,6 +287,17 @@ pub enum ClientMessage {
     SetFeedRefresh {
         req: u64,
         enabled: bool,
+    },
+    /// never block or alert on an address or network, whatever a feed says.
+    /// privileged, since it changes what the firewall blocks
+    AddFeedException {
+        req: u64,
+        entry: String,
+    },
+    /// let the feeds block an exception again. privileged
+    RemoveFeedException {
+        req: u64,
+        entry: String,
     },
 }
 
