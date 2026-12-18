@@ -3,10 +3,14 @@ import { invoke } from "../lib/host";
 import { Icon } from "../components/Icon";
 import { addException, listFeeds, removeException, type Feed, type FeedState } from "../lib/feeds";
 
+const noun = (feed: Feed) => (feed.kind === "domain" ? "domains" : "addresses");
+
 const feedStatus = (feed: Feed) =>
-  feed.updated_ms === null
-    ? `Not loaded. Download ${feed.url} and import it.`
-    : `${feed.entries.toLocaleString()} addresses, updated ${new Date(feed.updated_ms).toLocaleString()}.`;
+  feed.updated_ms !== null
+    ? `${feed.entries.toLocaleString()} ${noun(feed)}, updated ${new Date(feed.updated_ms).toLocaleString()}.`
+    : feed.url
+      ? `Not loaded. Download ${feed.url} and import it.`
+      : "Not loaded. Its publisher needs a free account key to download it, so download it yourself and import it.";
 
 // the Settings > Threat feeds group: the lists, their switches, the refresh
 // switch, and the exceptions
@@ -37,7 +41,7 @@ export function ThreatFeeds() {
   const importFeed = (feed: Feed) =>
     changeFeeds(async () => {
       const count = await invoke<number | null>("feed_import", { id: feed.id });
-      return count === null ? "" : `Loaded ${count.toLocaleString()} addresses into ${feed.name}.`;
+      return count === null ? "" : `Loaded ${count.toLocaleString()} ${noun(feed)} into ${feed.name}.`;
     });
   const allow = () => {
     const value = entry().trim();
@@ -45,7 +49,7 @@ export function ThreatFeeds() {
     void changeFeeds(async () => {
       await addException(value);
       setEntry("");
-      return `${value} is no longer blocked by any feed.`;
+      return `No feed will block or flag ${value} now.`;
     });
   };
 
@@ -59,7 +63,8 @@ export function ThreatFeeds() {
           <span class="set-name">Block known-bad addresses</span>
           <span class="set-desc">
             Every app is blocked from reaching an address on an enabled list, in both directions, and the first
-            block of each address raises an alert.
+            block of each address raises an alert. Domain lists only warn: the first lookup of a listed host
+            raises an alert, but nothing is blocked, since those hosts often share addresses with other sites.
           </span>
           <Show when={feedMsg()}><span class="set-desc">{feedMsg()}</span></Show>
         </div>
@@ -92,8 +97,8 @@ export function ThreatFeeds() {
         <div class="set-meta">
           <span class="set-name">Refresh the lists daily</span>
           <span class="set-desc">
-            Off by default. When on, Iris downloads only the feed addresses above, about once a day, and sends
-            nothing but that request.
+            Off by default. When on, Iris downloads only the feed addresses above that have one, about once a day,
+            and sends nothing but that request.
           </span>
         </div>
         <button
@@ -111,13 +116,14 @@ export function ThreatFeeds() {
         <div class="set-meta">
           <span class="set-name">Exceptions</span>
           <span class="set-desc">
-            Addresses or networks no feed may block. Use this for a list entry you know is wrong.
+            Addresses, networks, or domains no feed may block or flag. A domain covers its subdomains. Use this
+            for a list entry you know is wrong.
           </span>
         </div>
         <label class="field">
           <input
             aria-label="Address or network to allow"
-            placeholder="203.0.113.7 or 203.0.113.0/24"
+            placeholder="203.0.113.7, 203.0.113.0/24 or example.com"
             value={entry()}
             onInput={(event) => setEntry(event.currentTarget.value)}
             onKeyDown={(event) => event.key === "Enter" && allow()}

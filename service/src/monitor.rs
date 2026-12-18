@@ -208,6 +208,57 @@ fn feed_alerts(
         .collect()
 }
 
+/// hosts remembered as already flagged, and lookups held while the rule store
+/// is busy; past this they are dropped rather than growing
+const DOMAIN_CHECK_CAP: usize = 4096;
+
+/// a threat-feed alert for each looked-up host that `listed` names (itself or
+/// through a parent domain) and that has not been flagged before in this
+/// engine run. domain lists only warn: their hosts often share addresses with
+/// unrelated sites, so blocking those addresses would cut off innocent ones
+fn domain_alerts(
+    lookups: &[(String, String)],
+    listed: impl Fn(&str) -> Option<(String, &'static str)>,
+    flagged: &mut HashSet<String>,
+) -> Vec<AlertKind> {
+    if flagged.len() > DOMAIN_CHECK_CAP {
+        flagged.clear();
+    }
+    let mut alerts = Vec::new();
+    for (path, host) in lookups {
+        if flagged.contains(host) {
+            continue;
+        }
+        let Some((entry, feed)) = listed(host) else { continue };
+        flagged.insert(host.clone());
+        let app = iris_core::AppId::from_path(path);
+        let via = if entry == *host { String::new() } else { format!(" (listed as {entry})") };
+        alerts.push(AlertKind::Plugin {
+            source: "Threat feed (domain)".to_string(),
+            message: format!("{} looked up {host}, which is on {feed}{via}", app.file_name()),
+        });
+    }
+    alerts
+}
+
+/// check the lookups gathered since the last tick against the domain feeds.
+/// a busy rule store keeps them for the next tick instead of stalling this one
+fn check_domain_feeds(
+    rules: &Mutex<RuleStore>,
+    pending: &mut Vec<(String, String)>,
+    flagged: &mut HashSet<String>,
+) -> Vec<AlertKind> {
+    pending.truncate(DOMAIN_CHECK_CAP);
+    let rules = match rules.try_lock() {
+        Ok(rules) => rules,
+        Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => return Vec::new(),
+    };
+    let alerts = domain_alerts(pending, |host| rules.feed_domain_hit(host), flagged);
+    pending.clear();
+    alerts
+}
+
 /// log iris's drops, and alert the first time one is a threat-feed address
 #[cfg(windows)]
 fn start_blocked_logger(
@@ -448,6 +499,33 @@ mod tests {
         assert!(events.try_recv().is_err());
     }
 
+    #[test]
+    fn a_listed_domain_alerts_once_per_host_and_names_the_listed_parent() {
+        let listed = |host: &str| {
+            iris_core::domainfeed::domain_and_parents(host)
+                .find(|name| *name == "evil.example.com")
+                .map(|name| (name.to_string(), "Botvrij.eu domains"))
+        };
+        let lookup = |host: &str| (r"C:\Apps\bot.exe".to_string(), host.to_string());
+        let mut flagged = HashSet::new();
+        let lookups = [lookup("evil.example.com"), lookup("cdn.evil.example.com"), lookup("example.com"), lookup("evil.example.com")];
+        let messages: Vec<String> = domain_alerts(&lookups, listed, &mut flagged)
+            .into_iter()
+            .map(|kind| match kind {
+                AlertKind::Plugin { source, message } => format!("{source}: {message}"),
+                other => panic!("unexpected {other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            messages,
+            [
+                "Threat feed (domain): bot.exe looked up evil.example.com, which is on Botvrij.eu domains",
+                "Threat feed (domain): bot.exe looked up cdn.evil.example.com, which is on Botvrij.eu domains (listed as evil.example.com)",
+            ]
+        );
+        assert!(domain_alerts(&lookups, listed, &mut flagged).is_empty());
+    }
+
     #[cfg(windows)]
     #[test]
     fn only_threat_feed_addresses_alert_and_each_only_once() {
@@ -677,6 +755,9 @@ fn sample_forever(
     // publish, so a long outage does not spam every client
     #[cfg(all(has_platform, target_os = "windows"))]
     let mut degraded_published = false;
+    // lookups waiting for the domain-feed check, and the hosts already flagged
+    let mut lookups: Vec<(String, String)> = Vec::new();
+    let mut flagged_hosts: HashSet<String> = HashSet::new();
 
     let mut mode = rules.lock().unwrap_or_else(|e| e.into_inner()).mode();
     loop {
@@ -804,6 +885,17 @@ fn sample_forever(
                             degraded_published = true;
                         }
                     }
+                }
+            }
+        }
+        #[cfg(has_platform)]
+        lookups.extend(agg.lock().unwrap_or_else(|e| e.into_inner()).take_fresh_lookups());
+        if !lookups.is_empty() {
+            let alerts = check_domain_feeds(&rules, &mut lookups, &mut flagged_hosts);
+            if !alerts.is_empty() {
+                let store = store.lock().unwrap_or_else(|e| e.into_inner());
+                for kind in alerts {
+                    engine.publish(ServerMessage::Alert(store.insert_alert(&kind, now)));
                 }
             }
         }

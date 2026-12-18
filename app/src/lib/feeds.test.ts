@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { feedAlertTarget } from "./feeds";
+import { feedAlertTarget, isAddress } from "./feeds";
 import type { Alert } from "./alerts";
 
 const plugin = (source: string, message: string): Alert => ({
@@ -17,6 +17,15 @@ describe("feedAlertTarget", () => {
     expect(feedAlertTarget(plugin("Threat feed", "Blocked 2001:db8::1, an address on a threat feed, from reaching svc.exe"))).toBe(
       "2001:db8::1",
     );
+  });
+
+  it("finds the host a domain-feed alert names", () => {
+    expect(
+      feedAlertTarget(plugin("Threat feed (domain)", "bot.exe looked up cdn.evil.example.com, which is on Botvrij.eu domains (listed as evil.example.com)")),
+    ).toBe("cdn.evil.example.com");
+    expect(isAddress("cdn.evil.example.com")).toBe(false);
+    expect(isAddress("198.51.100.0/24")).toBe(true);
+    expect(isAddress("2001:db8::1")).toBe(true);
   });
 
   it("ignores other plugin alerts and unknown wording", () => {

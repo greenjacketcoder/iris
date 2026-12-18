@@ -247,7 +247,8 @@ mod tests {
         let feed = FeedInfo {
             id: "feodo".into(),
             name: "abuse.ch Feodo Tracker".into(),
-            url: "https://feodotracker.abuse.ch/downloads/ipblocklist.txt".into(),
+            kind: iris_core::FeedKind::Ip,
+            url: Some("https://feodotracker.abuse.ch/downloads/ipblocklist.txt".into()),
             enabled: true,
             entries: 5,
             updated_ms: Some(1),

@@ -4,8 +4,8 @@
 //! a list is replaced only by one that parsed cleanly, so a failed import or
 //! download always leaves the previous list enforcing.
 
-use iris_core::feed::{parse_exception, EXCEPTIONS_MAX};
-use iris_core::{feed_source, parse_feed, FeedInfo, FeedSource, FeedState, ThreatRanges, FEEDS};
+use iris_core::feed::{parse_exception, Exception, EXCEPTIONS_MAX};
+use iris_core::{feed_source, parse_domain_feed, parse_feed, DomainSet, FeedInfo, FeedKind, FeedSource, FeedState, ThreatRanges, FEEDS};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::net::IpAddr;
@@ -49,7 +49,8 @@ struct Saved {
     auto_refresh: bool,
     #[serde(default)]
     feeds: BTreeMap<String, Meta>,
-    /// addresses and networks the user allowed past every feed, normalized
+    /// addresses, networks, and domains the user allowed past every feed,
+    /// normalized
     #[serde(default)]
     exceptions: Vec<String>,
 }
@@ -58,6 +59,9 @@ pub struct FeedBook {
     dir: PathBuf,
     saved: Saved,
     ranges: ThreatRanges,
+    /// the enabled domain feeds' hosts, less the domain exceptions
+    domains: DomainSet,
+    allowed_domains: DomainSet,
 }
 
 impl FeedBook {
@@ -66,8 +70,14 @@ impl FeedBook {
             .ok()
             .and_then(|json| serde_json::from_str(&json).ok())
             .unwrap_or_default();
-        let mut book = FeedBook { dir, saved, ranges: ThreatRanges::default() };
-        book.ranges = book.merge();
+        let mut book = FeedBook {
+            dir,
+            saved,
+            ranges: ThreatRanges::default(),
+            domains: DomainSet::default(),
+            allowed_domains: DomainSet::default(),
+        };
+        book.merge();
         book
     }
 
@@ -79,20 +89,42 @@ impl FeedBook {
         self.dir.join(format!("{id}.txt"))
     }
 
-    /// the enabled feeds' saved lists, merged, less the exceptions. a saved
-    /// list that no longer parses (edited by hand) is skipped and logged
+    /// rebuild the enabled feeds' saved lists, merged, less the exceptions. a
+    /// saved list that no longer parses (edited by hand) is skipped and logged
     /// rather than half-used
-    fn merge(&self) -> ThreatRanges {
+    fn merge(&mut self) {
         let mut cidrs = Vec::new();
+        let mut domains = DomainSet::default();
         for feed in FEEDS.iter().filter(|feed| self.meta(feed.id).enabled) {
             let Ok(text) = std::fs::read_to_string(self.list_path(feed.id)) else { continue };
-            match parse_feed(&text) {
-                Ok(list) => cidrs.extend(list),
-                Err(error) => tracing::warn!(feed = feed.id, "saved threat feed unreadable: {error}"),
+            let read = match feed.kind {
+                FeedKind::Ip => parse_feed(&text).map(|list| cidrs.extend(list)),
+                FeedKind::Domain => parse_domain_feed(&text).map(|list| list.into_iter().for_each(|host| domains.insert(host, feed.name))),
+            };
+            if let Err(error) = read {
+                tracing::warn!(feed = feed.id, "saved threat feed unreadable: {error}");
             }
         }
-        let holes: Vec<_> = self.saved.exceptions.iter().filter_map(|entry| parse_exception(entry).ok()).collect();
-        ThreatRanges::from_cidrs(&cidrs).subtract(&ThreatRanges::from_cidrs(&holes))
+        let mut holes = Vec::new();
+        let mut allowed = DomainSet::default();
+        for exception in self.saved.exceptions.iter().filter_map(|entry| parse_exception(entry).ok()) {
+            match exception {
+                Exception::Range(cidr) => holes.push(cidr),
+                Exception::Domain(host) => allowed.insert(host, "exception"),
+            }
+        }
+        self.ranges = ThreatRanges::from_cidrs(&cidrs).subtract(&ThreatRanges::from_cidrs(&holes));
+        self.domains = domains;
+        self.allowed_domains = allowed;
+    }
+
+    /// the listed name an enabled domain feed holds for `host` or a parent of
+    /// it, with the feed's name, unless an exception covers it
+    pub fn domain_hit(&self, host: &str) -> Option<(String, &'static str)> {
+        if self.allowed_domains.covers(host) {
+            return None;
+        }
+        self.domains.find(host).map(|(listed, feed)| (listed.to_string(), feed))
     }
 
     pub fn ranges(&self) -> &ThreatRanges {
@@ -112,7 +144,8 @@ impl FeedBook {
                     FeedInfo {
                         id: feed.id.to_string(),
                         name: feed.name.to_string(),
-                        url: feed.url.to_string(),
+                        kind: feed.kind,
+                        url: feed.url.map(str::to_string),
                         enabled: meta.enabled,
                         entries: meta.entries,
                         updated_ms: meta.updated_ms,
@@ -136,7 +169,7 @@ impl FeedBook {
         }
         self.saved.exceptions.push(entry);
         self.save()?;
-        self.ranges = self.merge();
+        self.merge();
         Ok(())
     }
 
@@ -149,7 +182,7 @@ impl FeedBook {
             return Ok(false);
         }
         self.save()?;
-        self.ranges = self.merge();
+        self.merge();
         Ok(true)
     }
 
@@ -164,15 +197,19 @@ impl FeedBook {
     /// replace a feed's list with `text`, which must parse cleanly
     pub fn import(&mut self, id: &str, text: &str, now_ms: u64) -> anyhow::Result<()> {
         let feed = Self::source(id)?;
-        let list = parse_feed(text).map_err(anyhow::Error::msg)?;
-        let normalized: String = list.iter().map(|cidr| format!("{cidr}\n")).collect();
+        let list: Vec<String> = match feed.kind {
+            FeedKind::Ip => parse_feed(text).map(|list| list.iter().map(ToString::to_string).collect()),
+            FeedKind::Domain => parse_domain_feed(text),
+        }
+        .map_err(anyhow::Error::msg)?;
+        let normalized: String = list.iter().map(|entry| format!("{entry}\n")).collect();
         crate::rules::write_atomic(&self.list_path(feed.id), normalized.as_bytes())?;
         let meta = self.saved.feeds.entry(feed.id.to_string()).or_default();
         meta.entries = list.len() as u32;
         meta.updated_ms = Some(now_ms);
         meta.error = None;
         self.save()?;
-        self.ranges = self.merge();
+        self.merge();
         Ok(())
     }
 
@@ -180,7 +217,7 @@ impl FeedBook {
         let feed = Self::source(id)?;
         self.saved.feeds.entry(feed.id.to_string()).or_default().enabled = enabled;
         self.save()?;
-        self.ranges = self.merge();
+        self.merge();
         Ok(())
     }
 
@@ -199,7 +236,7 @@ impl FeedBook {
             .filter(|feed| {
                 let meta = self.meta(feed.id);
                 let wait = if meta.error.is_some() { RETRY_AFTER_MS } else { REFRESH_EVERY_MS };
-                meta.enabled && meta.tried_ms.is_none_or(|tried| now_ms.saturating_sub(tried) >= wait)
+                feed.url.is_some() && meta.enabled && meta.tried_ms.is_none_or(|tried| now_ms.saturating_sub(tried) >= wait)
             })
             .collect()
     }
@@ -227,7 +264,8 @@ pub fn download(feed: &FeedSource) -> Result<String, String> {
         .max_redirects(0)
         .build()
         .into();
-    let mut response = agent.get(feed.url).call().map_err(|error| format!("download failed: {error}"))?;
+    let url = feed.url.ok_or("this list can only be imported from a file")?;
+    let mut response = agent.get(url).call().map_err(|error| format!("download failed: {error}"))?;
     // with redirects off ureq hands back a 3xx as success, and its empty body
     // would parse as an empty list and silently unblock the feed
     if response.status() != 200 {
@@ -317,13 +355,37 @@ mod tests {
     }
 
     #[test]
+    fn a_domain_feed_flags_its_hosts_and_subdomains_until_excepted() {
+        let dir = temp_dir("domains");
+        let mut book = FeedBook::open(dir.clone());
+        book.import("openphish", "https://login.phish.example.com/a\nhttp://203.0.113.9/x\n", 5).unwrap();
+        book.import("botvrij-domain", "evil.example.net\n", 5).unwrap();
+        assert!(book.import("botvrij-domain", "*.example.net\n", 6).is_err());
+        let state = book.state();
+        let openphish = state.feeds.iter().find(|feed| feed.id == "openphish").unwrap();
+        assert_eq!((openphish.kind, openphish.entries), (FeedKind::Domain, 1));
+        assert!(state.feeds.iter().find(|feed| feed.id == "urlhaus").unwrap().url.is_none());
+        assert_eq!(book.domain_hit("a.login.phish.example.com"), Some(("login.phish.example.com".into(), "OpenPhish community feed")));
+        assert_eq!(book.domain_hit("phish.example.com"), None);
+        assert!(!book.contains(&"203.0.113.9".parse().unwrap()));
+
+        book.add_exception("example.net").unwrap();
+        assert_eq!(book.domain_hit("evil.example.net"), None);
+        let mut book = FeedBook::open(dir.clone());
+        assert_eq!(book.domain_hit("evil.example.net"), None);
+        book.set_enabled("openphish", false).unwrap();
+        assert_eq!(book.domain_hit("login.phish.example.com"), None);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn refresh_runs_daily_retries_hourly_and_keeps_the_last_good_list() {
         let dir = temp_dir("refresh");
         let mut book = FeedBook::open(dir.clone());
         book.set_auto_refresh(true).unwrap();
         book.set_enabled("sslbl", false).unwrap();
         let due: Vec<_> = book.due(0).iter().map(|feed| feed.id).collect();
-        assert_eq!(due, ["feodo", "et-compromised", "cins", "botvrij-ip"]);
+        assert_eq!(due, ["feodo", "et-compromised", "cins", "botvrij-ip", "openphish", "botvrij-domain"]);
 
         book.refreshed("feodo", Ok("198.51.100.7\n".into()), 0).unwrap();
         assert!(!book.due(23 * HOUR).iter().any(|feed| feed.id == "feodo"));
