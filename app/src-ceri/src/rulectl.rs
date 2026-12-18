@@ -5,8 +5,7 @@
 //! accepts once the user has elevated a single time to authorize this account
 //! (see the engine's `grant` module); that is the common case and costs no
 //! prompt. when no grant is on file the engine refuses, and the change is
-//! relayed through the bundled engine run elevated (a UAC prompt on Windows, a
-//! polkit prompt on Linux) over the admin-only endpoint. arguments are passed as
+//! relayed through the bundled engine run elevated (a UAC prompt) over the admin-only endpoint. arguments are passed as
 //! argv, so a path never needs shell quoting.
 
 use crate::ipc::{try_unelevated, EngineCmd};

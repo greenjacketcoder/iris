@@ -2,9 +2,7 @@
 //! throttle in the active store, which does not survive a reboot, so the json
 //! file beside the rules is the source of truth and the engine re-applies it at
 //! start. qos only throttles what a host sends, so download caps pace inbound
-//! packets through WinDivert instead (see `shaper`). on linux each upload cap is
-//! an htb class keyed by a flow mark the verdict thread sets, so the store also
-//! hands back the mark each capped app's flows must carry. a spent throttle
+//! packets through WinDivert instead (see `shaper`). a spent throttle
 //! quota lays a lower cap over the saved one until its period ends; that
 //! overlay lives only here and never reaches the file.
 
@@ -51,16 +49,6 @@ impl CapStore {
         CapStore { caps: Vec::new(), throttles: HashMap::new(), backend: platform::Backend::default() }
     }
 
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-    /// the flow mark each capped app's connections must carry; empty where the
-    /// os shaper keys on the app itself
-    pub fn marks(&self) -> Vec<(AppId, u32)> {
-        self.caps
-            .iter()
-            .filter_map(|cap| Some((cap.app.clone(), self.backend.mark(&cap.app)?)))
-            .collect()
-    }
-
     /// follow the default route when it moves to another interface
     pub fn follow_route(&mut self) {
         if let Err(error) = self.backend.follow_route() {
@@ -82,14 +70,13 @@ impl CapStore {
         self.backend.release_downloads();
     }
 
-    /// cap an app's upload and download, lifting each with none. returns the
-    /// mark its flows must now carry, if the platform uses one
+    /// cap an app's upload and download, lifting each with none
     pub fn set(
         &mut self,
         app: AppId,
         up_bytes_per_sec: Option<u64>,
         down_bytes_per_sec: Option<u64>,
-    ) -> anyhow::Result<Option<u32>> {
+    ) -> anyhow::Result<()> {
         if up_bytes_per_sec == Some(0) || down_bytes_per_sec == Some(0) {
             anyhow::bail!("a cap must be above zero; block the app instead");
         }
@@ -107,13 +94,12 @@ impl CapStore {
         }
         std::fs::write(&tmp, serde_json::to_vec_pretty(&self.caps)?)?;
         std::fs::rename(&tmp, caps_path())?;
-        Ok(self.backend.mark(&app))
+        Ok(())
     }
 
     /// hold each app in `wanted` to its rate and give every app no longer in
-    /// it back its saved cap. returns the apps whose limits changed, with the
-    /// mark their flows must now carry
-    pub fn throttle(&mut self, wanted: HashMap<AppId, u64>) -> Vec<(AppId, Option<u32>)> {
+    /// it back its saved cap
+    pub fn throttle(&mut self, wanted: HashMap<AppId, u64>) {
         let mut changed: Vec<AppId> = wanted
             .iter()
             .filter(|(app, rate)| self.throttles.get(*app) != Some(*rate))
@@ -121,18 +107,13 @@ impl CapStore {
             .collect();
         changed.extend(self.throttles.keys().filter(|app| !wanted.contains_key(*app)).cloned());
         self.throttles = wanted;
-        changed
-            .into_iter()
-            .map(|app| {
-                let saved = self.caps.iter().find(|cap| cap.app == app);
-                let limits = effective(&app, saved, self.throttles.get(&app).copied());
-                if let Err(error) = self.enforce(&app, limits) {
-                    tracing::warn!(app = app.as_str(), "could not change a quota throttle: {error}");
-                }
-                let mark = self.backend.mark(&app);
-                (app, mark)
-            })
-            .collect()
+        for app in changed {
+            let saved = self.caps.iter().find(|cap| cap.app == app);
+            let limits = effective(&app, saved, self.throttles.get(&app).copied());
+            if let Err(error) = self.enforce(&app, limits) {
+                tracing::warn!(app = app.as_str(), "could not change a quota throttle: {error}");
+            }
+        }
     }
 
     fn enforce(&mut self, app: &AppId, limits: Option<RateCap>) -> anyhow::Result<()> {
@@ -144,12 +125,11 @@ impl CapStore {
 }
 
 /// the limits in force for an app: the lower of its saved cap and a quota
-/// throttle each way. linux shapes only uploads, so a throttle leaves its
-/// downloads alone
+/// throttle each way
 fn effective(app: &AppId, saved: Option<&RateCap>, throttle: Option<u64>) -> Option<RateCap> {
     let lower = |cap: Option<u64>, throttle: Option<u64>| cap.into_iter().chain(throttle).min();
     let up = lower(saved.and_then(|cap| cap.up_bytes_per_sec), throttle);
-    let down = lower(saved.and_then(|cap| cap.down_bytes_per_sec), throttle.filter(|_| cfg!(windows)));
+    let down = lower(saved.and_then(|cap| cap.down_bytes_per_sec), throttle);
     (up.is_some() || down.is_some()).then(|| RateCap { app: app.clone(), up_bytes_per_sec: up, down_bytes_per_sec: down })
 }
 
@@ -287,11 +267,6 @@ mod platform {
             )
         }
 
-        /// qos matches the app itself, so no flow mark is involved
-        pub fn mark(&self, _app: &AppId) -> Option<u32> {
-            None
-        }
-
         /// qos policies apply on every interface already
         pub fn follow_route(&mut self) -> anyhow::Result<()> {
             Ok(())
@@ -418,83 +393,6 @@ mod platform {
     }
 }
 
-#[cfg(target_os = "linux")]
-mod platform {
-    use iris_core::{AlertKind, AppId, AppSample, RateCap};
-    use std::collections::HashMap;
-
-    #[derive(Default)]
-    pub struct Backend {
-        shaper: crate::platform::Shaper,
-        ids: HashMap<AppId, u16>,
-        routed: bool,
-    }
-
-    impl Backend {
-        pub fn apply(&mut self, cap: &RateCap) -> anyhow::Result<()> {
-            anyhow::ensure!(cap.down_bytes_per_sec.is_none(), "download caps are only available on Windows");
-            let Some(rate) = cap.up_bytes_per_sec else {
-                return self.remove(&cap.app);
-            };
-            self.ensure_device()?;
-            let id = match self.ids.get(&cap.app) {
-                Some(id) => *id,
-                None => {
-                    // ids 0 and 0xffff are the qdisc's own; reuse the lowest free
-                    let id = (1..0xffff)
-                        .find(|id| !self.ids.values().any(|taken| taken == id))
-                        .ok_or_else(|| anyhow::anyhow!("too many upload caps"))?;
-                    self.ids.insert(cap.app.clone(), id);
-                    id
-                }
-            };
-            if let Err(error) = self.shaper.set(id, rate) {
-                self.ids.remove(&cap.app);
-                return Err(error.into());
-            }
-            Ok(())
-        }
-
-        pub fn remove(&mut self, app: &AppId) -> anyhow::Result<()> {
-            if let Some(id) = self.ids.remove(app) {
-                self.shaper.remove(id)?;
-            }
-            Ok(())
-        }
-
-        /// a fresh shaper tears its own root down, so only the id map resets
-        pub fn clear(&mut self) -> anyhow::Result<()> {
-            self.ids.clear();
-            Ok(())
-        }
-
-        pub fn mark(&self, app: &AppId) -> Option<u32> {
-            self.ids.get(app).map(|id| crate::platform::mark_for(*id))
-        }
-
-        pub fn follow_flows(&mut self, _apps: &[AppSample]) -> Option<AlertKind> {
-            None
-        }
-
-        pub fn follow_route(&mut self) -> anyhow::Result<()> {
-            if self.ids.is_empty() {
-                return Ok(());
-            }
-            Ok(self.shaper.retarget(crate::platform::default_device())?)
-        }
-
-        fn ensure_device(&mut self) -> anyhow::Result<()> {
-            if !self.routed {
-                let device = crate::platform::default_device()
-                    .ok_or_else(|| anyhow::anyhow!("no default route to shape"))?;
-                self.shaper.retarget(Some(device))?;
-                self.routed = true;
-            }
-            Ok(())
-        }
-    }
-}
-
 #[cfg(not(has_platform))]
 mod platform {
     use iris_core::{AlertKind, AppId, AppSample, RateCap};
@@ -519,10 +417,6 @@ mod platform {
             Ok(())
         }
 
-        pub fn mark(&self, _app: &AppId) -> Option<u32> {
-            None
-        }
-
         pub fn follow_route(&mut self) -> anyhow::Result<()> {
             Ok(())
         }
@@ -540,9 +434,9 @@ mod tests {
         let saved = RateCap { app: app.clone(), up_bytes_per_sec: Some(2048), down_bytes_per_sec: Some(100_000) };
         let slowed = effective(&app, Some(&saved), Some(8192)).unwrap();
         assert_eq!(slowed.up_bytes_per_sec, Some(2048));
-        assert_eq!(slowed.down_bytes_per_sec, Some(if cfg!(windows) { 8192 } else { 100_000 }));
+        assert_eq!(slowed.down_bytes_per_sec, Some(8192));
         let unsaved = effective(&app, None, Some(8192)).unwrap();
-        assert_eq!((unsaved.up_bytes_per_sec, unsaved.down_bytes_per_sec), (Some(8192), cfg!(windows).then_some(8192)));
+        assert_eq!((unsaved.up_bytes_per_sec, unsaved.down_bytes_per_sec), (Some(8192), Some(8192)));
         assert_eq!(effective(&app, Some(&saved), None), Some(saved));
         assert_eq!(effective(&app, None, None), None);
     }

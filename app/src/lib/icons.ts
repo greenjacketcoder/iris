@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, onCleanup, untrack, type Access
 import { invoke } from "./host";
 
 // Share mounted icons and pending reads. Only keep a small, bounded history
-// for scrolling back: a single large Linux theme icon can dwarf a row.
+// for scrolling back: a single large icon can dwarf a row.
 interface IconEntry {
   src: Accessor<string | undefined>;
   users: number;

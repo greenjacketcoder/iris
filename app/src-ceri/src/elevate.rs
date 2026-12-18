@@ -1,16 +1,14 @@
 //! run the bundled engine binary with elevation and wait for it to finish. this
 //! is how the unprivileged UI performs the privileged operations (installing the
 //! service, mutating rules): it launches the engine elevated, which relays the
-//! change to the running service over the admin endpoint. on Windows elevation is
-//! a UAC prompt via ShellExecute "runas"; on Linux it is a polkit prompt via
-//! pkexec. reporting success only after the elevated run actually exits zero
-//! keeps the UI honest when the prompt is declined or the operation fails.
+//! change to the running service over the admin endpoint. elevation is a UAC
+//! prompt via ShellExecute "runas". reporting success only after the elevated
+//! run actually exits zero keeps the UI honest when the prompt is declined or
+//! the operation fails.
 
-/// the bundled engine binary's path beside the app's own, per OS
+/// the bundled engine binary's path beside the app's own
 #[cfg(windows)]
 const ENGINE_RESOURCE: &str = "engine/iris-engine.exe";
-#[cfg(not(windows))]
-const ENGINE_RESOURCE: &str = "engine/iris-engine";
 
 /// resolve the bundled engine, then run it elevated with `args`, blocking until
 /// it exits
@@ -24,30 +22,6 @@ pub(crate) async fn run_engine(args: Vec<String>) -> Result<(), String> {
         .map_err(|e| format!("elevation task failed: {e}"))?
 }
 
-#[cfg(target_os = "linux")]
-fn elevate_and_wait(exe: &std::path::Path, args: &[String]) -> Result<(), String> {
-    use std::process::Command;
-    // pkexec raises a polkit prompt and runs the engine as root; the engine then
-    // relays the mutation over the root-only admin socket
-    let status = Command::new("pkexec")
-        .arg(exe)
-        .args(args)
-        .status()
-        .map_err(|error| {
-            if error.kind() == std::io::ErrorKind::NotFound {
-                "pkexec is not installed".to_string()
-            } else {
-                format!("could not run pkexec: {error}")
-            }
-        })?;
-    match status.code() {
-        Some(0) => Ok(()),
-        Some(126) => Err("the authentication prompt was dismissed".to_string()),
-        Some(127) => Err("authorization failed".to_string()),
-        Some(code) => Err(format!("the engine reported failure (exit code {code})")),
-        None => Err("the elevated process was terminated".to_string()),
-    }
-}
 
 #[cfg(windows)]
 fn elevate_and_wait(exe: &std::path::Path, args: &[String]) -> Result<(), String> {

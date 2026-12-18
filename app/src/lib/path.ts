@@ -1,5 +1,5 @@
 // path helpers shared across the tabs. one source of truth so the basename and
-// the platform-correct comparison key don't drift between copies.
+// the comparison key don't drift between copies.
 
 // the last path segment (the exe name), or the whole path for an empty leaf
 export function fileName(path: string): string {
@@ -12,7 +12,7 @@ export function fileName(path: string): string {
 }
 
 // a stable key for comparing app paths: Windows paths are case-insensitive, so
-// fold them; everything else is compared verbatim
+// fold them
 export function pathKey(path: string): string {
-  return navigator.userAgent.includes("Windows") ? path.toLowerCase() : path;
+  return path.toLowerCase();
 }

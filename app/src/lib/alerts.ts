@@ -35,9 +35,6 @@ export interface BlockedConnection {
   count: number;
 }
 
-// only the windows engine records what its filters drop
-export const blockedLogSupported = navigator.userAgent.includes("Windows");
-
 export function blockedSummary(row: BlockedConnection): string {
   const { addr, port } = row.remote;
   const host = addr.includes(":") ? `[${addr}]` : addr;

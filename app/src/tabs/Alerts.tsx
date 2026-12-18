@@ -6,7 +6,6 @@ import {
   ackAlert,
   ackAll,
   alerts,
-  blockedLogSupported,
   blockedSummary,
   decideAlert,
   fileName,
@@ -190,9 +189,7 @@ export function Alerts() {
           <Icon name="block" class="glyph" size={44} />
           <h3>Nothing blocked</h3>
           <p>
-            {blockedLogSupported
-              ? "When a block rule, lockdown, or ask mode stops a connection, Iris lists it here with how often it was tried."
-              : "Blocked connections are only logged on Windows."}
+            When a block rule, lockdown, or ask mode stops a connection, Iris lists it here with how often it was tried.
           </p>
         </div>
       }

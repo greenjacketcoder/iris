@@ -20,8 +20,6 @@ mod server;
 mod shaper;
 #[cfg(windows)]
 mod svc;
-#[cfg(target_os = "linux")]
-mod systemd;
 mod tracker;
 mod watch;
 
@@ -62,18 +60,9 @@ fn main() -> anyhow::Result<()> {
             return install::reset_outbound();
         }
     }
-    #[cfg(target_os = "linux")]
-    {
-        if has("--install") {
-            return systemd::install();
-        }
-        if has("--uninstall") {
-            return systemd::uninstall();
-        }
-    }
 
     // elevated one-shot rule mutations (launched by the UI with an elevation
-    // prompt: a UAC dialog on Windows, a polkit prompt via pkexec on Linux)
+    // prompt: a UAC dialog)
     if let Some(idx) = args.iter().position(|a| adminclient::FLAGS.contains(&a.as_str())) {
         return adminclient::run(&args[idx..]);
     }
@@ -85,14 +74,6 @@ fn main() -> anyhow::Result<()> {
     #[cfg(windows)]
     {
         svc::run()
-    }
-    #[cfg(target_os = "linux")]
-    {
-        systemd::run()
-    }
-    #[cfg(not(any(windows, target_os = "linux")))]
-    {
-        run_console()
     }
 }
 
@@ -216,11 +197,9 @@ pub(crate) fn open_rules(store: &Arc<Mutex<Store>>) -> anyhow::Result<Arc<Mutex<
 }
 
 /// the engine's async main: monitor, plugin host, and both IPC servers, run to
-/// the first one that ends or until `stop` resolves. shared by the console path
-/// and the systemd host; the SCM host runs the same pieces in `svc.rs`.
+/// the first one that ends or until `stop` resolves. shared by the console path;
+/// the SCM host runs the same pieces in `svc.rs`.
 pub(crate) async fn run_engine(stop: impl std::future::Future<Output = ()>) -> anyhow::Result<()> {
-    #[cfg(target_os = "linux")]
-    paths::ensure_runtime_dirs()?;
     paths::ensure_data_dir()?;
     std::fs::create_dir_all(paths::plugins_dir())?;
     paths::secure_state()?;
@@ -262,20 +241,6 @@ pub(crate) async fn watch_rules(rules: Arc<Mutex<RuleStore>>) -> anyhow::Result<
         })
         .await;
     }
-}
-
-/// the sample loop tends the rules and samples enforcement every second; this
-/// only ends the engine once it gives up on the verdict workers
-#[cfg(target_os = "linux")]
-pub(crate) async fn watch_rules(rules: Arc<Mutex<RuleStore>>) -> anyhow::Result<()> {
-    let lost = rules.lock().unwrap_or_else(|error| error.into_inner()).enforcement_lost();
-    lost.notified().await;
-    anyhow::bail!("firewall enforcement worker stopped")
-}
-
-#[cfg(not(any(windows, target_os = "linux")))]
-pub(crate) async fn watch_rules(_rules: Arc<Mutex<RuleStore>>) -> anyhow::Result<()> {
-    std::future::pending().await
 }
 
 #[cfg(test)]

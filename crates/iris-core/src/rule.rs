@@ -205,8 +205,8 @@ pub enum RuleAction {
 
 /// a per-application firewall rule the Protect tab manages. one rule pins one
 /// app's traffic in one direction to allow or block. the platform layer maps
-/// this onto WFP filters (windows) or nftables (linux) and records the backing
-/// filter id so it can be removed without re-enumerating.
+/// this onto WFP filters and records the backing filter id so it can be removed
+/// without re-enumerating.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Rule {
     pub app: AppId,
@@ -347,8 +347,7 @@ pub struct QuotaLimit {
 }
 
 /// blocking an app over its quota, or capping it both ways until the period
-/// starts over. linux shapes only uploads, so there a throttle leaves
-/// downloads alone
+/// starts over
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum QuotaAction {

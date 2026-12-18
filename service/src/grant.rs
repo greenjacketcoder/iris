@@ -20,11 +20,8 @@ fn grant_file() -> PathBuf {
 }
 
 /// the account the grant names, in a form the platform can compare a live peer
-/// against: the user's SID on Windows, the numeric uid on Linux.
-#[cfg(windows)]
+/// against: the user's SID.
 pub type Account = String;
-#[cfg(not(windows))]
-pub type Account = u32;
 
 /// whether `account` may change rules without elevating
 pub fn allows(account: &Account) -> bool {
@@ -45,25 +42,12 @@ fn read() -> Option<Account> {
     if raw.is_empty() {
         return None;
     }
-    #[cfg(windows)]
-    {
-        Some(raw.to_string())
-    }
-    #[cfg(not(windows))]
-    {
-        raw.parse().ok()
-    }
+    Some(raw.to_string())
 }
 
 /// the on-disk form of an account, the inverse of what `read` parses
-#[cfg(windows)]
 fn encode(account: &Account) -> String {
     account.clone()
-}
-
-#[cfg(not(windows))]
-fn encode(account: &Account) -> String {
-    account.to_string()
 }
 
 /// record or clear the grant for `account`. only ever called from the elevated
@@ -79,15 +63,8 @@ pub fn set(account: &Account, granted: bool) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    std::fs::write(&path, encode(account))?;
-    // the state root's ACL already excludes non-administrators on Windows; on
-    // Linux the file is inside a 0711 directory, so lock the file itself too
-    #[cfg(not(windows))]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
-    }
-    Ok(())
+    // the state root's ACL already excludes non-administrators
+    std::fs::write(&path, encode(account))
 }
 
 /// the account a grant should name: the one sitting at the desktop, which is the
@@ -128,16 +105,6 @@ pub fn calling_account() -> std::io::Result<Account> {
         let user = &*(buffer.as_ptr() as *const TOKEN_USER);
         sid_to_string(user.User.Sid)
     }
-}
-
-#[cfg(not(windows))]
-pub fn calling_account() -> std::io::Result<Account> {
-    if let Ok(uid) = std::env::var("PKEXEC_UID") {
-        if let Ok(uid) = uid.trim().parse() {
-            return Ok(uid);
-        }
-    }
-    crate::paths::desktop_uid()
 }
 
 /// the SID of the user owning `pid`, for identifying a pipe peer. the engine
@@ -193,25 +160,11 @@ mod tests {
     use super::{encode, Account};
 
     fn sample() -> Account {
-        #[cfg(windows)]
-        {
-            "S-1-5-21-1-2-3-1001".to_string()
-        }
-        #[cfg(not(windows))]
-        {
-            1000u32
-        }
+        "S-1-5-21-1-2-3-1001".to_string()
     }
 
     fn other() -> Account {
-        #[cfg(windows)]
-        {
-            "S-1-5-21-1-2-3-1002".to_string()
-        }
-        #[cfg(not(windows))]
-        {
-            1001u32
-        }
+        "S-1-5-21-1-2-3-1002".to_string()
     }
 
     /// the same parse `read` performs, over an explicit string, so the test does
@@ -221,14 +174,7 @@ mod tests {
         if raw.is_empty() {
             return None;
         }
-        #[cfg(windows)]
-        {
-            Some(raw.to_string())
-        }
-        #[cfg(not(windows))]
-        {
-            raw.parse().ok()
-        }
+        Some(raw.to_string())
     }
 
     #[test]
