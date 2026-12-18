@@ -8,7 +8,7 @@ use iris_core::{feed_source, parse_feed, FeedInfo, FeedSource, FeedState, Threat
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::net::IpAddr;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// how long a refreshed feed waits before the next download
 const REFRESH_EVERY_MS: u64 = 86_400_000;
@@ -131,7 +131,7 @@ impl FeedBook {
         let feed = Self::source(id)?;
         let list = parse_feed(text).map_err(anyhow::Error::msg)?;
         let normalized: String = list.iter().map(|cidr| format!("{cidr}\n")).collect();
-        write_text(&self.list_path(feed.id), &normalized)?;
+        crate::rules::write_atomic(&self.list_path(feed.id), normalized.as_bytes())?;
         let meta = self.saved.feeds.entry(feed.id.to_string()).or_default();
         meta.entries = list.len() as u32;
         meta.updated_ms = Some(now_ms);
@@ -181,16 +181,6 @@ impl FeedBook {
         self.save()?;
         result
     }
-}
-
-fn write_text(path: &Path, text: &str) -> anyhow::Result<()> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let tmp = path.with_extension("txt.tmp");
-    std::fs::write(&tmp, text)?;
-    std::fs::rename(&tmp, path)?;
-    Ok(())
 }
 
 /// fetch one feed from its fixed URL: a plain GET, no redirects, a size cap,
