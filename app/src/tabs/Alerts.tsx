@@ -70,6 +70,7 @@ export function Alerts() {
   const [deciding, setDeciding] = createSignal<Set<number>>(new Set());
   const isDeciding = (id: number) => deciding().has(id);
   const [decisionError, setDecisionError] = createSignal("");
+  const [decisionNote, setDecisionNote] = createSignal("");
   onMount(() => {
     initAlerts();
     refreshAlerts();
@@ -164,9 +165,10 @@ export function Alerts() {
   const allowTarget = async (event: MouseEvent, target: string) => {
     event.stopPropagation();
     setDecisionError("");
+    setDecisionNote("");
     try {
       await addException(target);
-      setDecisionError(`${target} is now an exception; no feed will block or flag it.`);
+      setDecisionNote(`${target} is now an exception; no feed will block or flag it.`);
     } catch (reason) {
       setDecisionError(String(reason));
     }
@@ -438,6 +440,9 @@ export function Alerts() {
         </Show>
         <Show when={decisionError()}>
           <div class="alert-decision-error">{decisionError()}</div>
+        </Show>
+        <Show when={decisionNote()}>
+          <div class="tool-note">{decisionNote()}</div>
         </Show>
       </Show>
     </section>

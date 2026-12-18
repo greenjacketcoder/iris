@@ -8,6 +8,7 @@ import { bytes } from "../lib/format";
 import { fileName } from "../lib/path";
 import { formatGb, quota } from "../lib/quota";
 import { blockHosts, blocksHosts, refreshRules } from "../lib/rules";
+import { isAddress } from "../lib/feeds";
 
 // quote a CSV field when it holds a comma, quote, or newline
 function csvCell(v: string | number): string {
@@ -34,8 +35,6 @@ interface AdapterUsageRow {
   bytes: { sent: number; recv: number };
 }
 
-// history names a host by the address itself when no lookup named it
-const isAddress = (host: string) => host.includes(":") || /^\d{1,3}(\.\d{1,3}){3}$/.test(host);
 
 function since(span: Span): number {
   const now = Date.now();

@@ -56,7 +56,7 @@ export async function exportRanges(): Promise<string> {
 }
 
 export const addException = (entry: string) => invoke("feed_exception", { add: true, entry });
-// whether an exception entry is an address or network rather than a domain
+// whether an exception entry or a history host is an address or network rather than a name
 export const isAddress = (entry: string): boolean => /^[\d.]+(\/\d+)?$/.test(entry) || entry.includes(":");
 
 export const removeException = (entry: string) => invoke("feed_exception", { add: false, entry });
