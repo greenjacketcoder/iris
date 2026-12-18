@@ -2,6 +2,7 @@ import { batch, createEffect, createSignal } from "solid-js";
 import { invoke } from "./host";
 import { engine } from "./engine";
 import { pathKey } from "./path";
+import { visibleClock } from "./visibleClock";
 
 // the engine counts quotas and raises their alerts, so they hold while this
 // webview is closed; this module only mirrors them for the meter and editors
@@ -112,5 +113,5 @@ export function initQuota() {
       if (answered) await migrateLegacyPlan().catch(() => {});
     });
   });
-  setInterval(() => void refreshQuotas(), POLL_MS);
+  visibleClock(POLL_MS, () => void refreshQuotas());
 }
