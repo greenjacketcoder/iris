@@ -82,6 +82,7 @@ const MAIN_COMMANDS: &[&str] = &[
     "forget_app",
     "list_alerts",
     "list_blocked",
+    "list_dns",
     "firewall_mode",
     "get_host_usage",
     "get_host_summary",
@@ -276,6 +277,7 @@ fn commands(app: ceri::App) -> ceri::App {
             ceri::command!(|unacked_only: bool| wait(ipc::list_alerts(unacked_only))),
         )
         .blocking_json_command("list_blocked", ceri::command!(|limit: u32| wait(ipc::list_blocked(limit))))
+        .blocking_json_command("list_dns", ceri::command!(|limit: u32| wait(ipc::list_dns(limit))))
         .blocking_json_command(
             "resize_connection_prompts",
             ceri::command!(|count: usize| prompt::resize_connection_prompts(handle(), count)),

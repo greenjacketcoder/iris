@@ -134,6 +134,17 @@ pub struct BlockedConnection {
     pub count: u64,
 }
 
+/// one app's lookups of one hostname, folded across repeats
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DnsLookup {
+    pub app: AppId,
+    pub host: String,
+    /// milliseconds since unix epoch
+    pub first_ms: u64,
+    pub last_ms: u64,
+    pub count: u64,
+}
+
 /// a durable alert. persisted so it survives a UI that is closed when the event
 /// fires, then surfaced (and toasted) on next UI launch if still unacknowledged.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

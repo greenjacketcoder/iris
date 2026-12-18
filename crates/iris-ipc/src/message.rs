@@ -1,5 +1,5 @@
 use iris_core::{
-    AdapterKind, Alert, Annotation, AppId, BlockedConnection, ByteCounts, EnrichTarget, FirewallMode, HostUsage, KnownApp, Profile, ProfileState, RateCap,
+    AdapterKind, Alert, Annotation, AppId, BlockedConnection, ByteCounts, DnsLookup, EnrichTarget, FirewallMode, HostUsage, KnownApp, Profile, ProfileState, RateCap,
     Panel, Quota, QuotaLimit, Rule, RuleAction, RuleLifetime, RuleProposal, RuleScope, StatsTick, StoredRule, UsageBucket,
     UsageQuery,
 };
@@ -258,6 +258,11 @@ pub enum ClientMessage {
         req: u64,
         id: String,
     },
+    /// hostnames apps looked up, most recent first
+    ListDns {
+        req: u64,
+        limit: u32,
+    },
 }
 
 /// a service -> UI message: either an unsolicited push (`Tick`, `Alert`,
@@ -330,4 +335,5 @@ pub enum Reply {
     /// per-host totals, biggest first
     HostUsage(Vec<HostUsage>),
     HostAddresses(Vec<IpAddr>),
+    Dns(Vec<DnsLookup>),
 }

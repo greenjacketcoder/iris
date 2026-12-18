@@ -52,6 +52,56 @@ export async function listBlocked(limit: number): Promise<BlockedConnection[]> {
   }
 }
 
+// one app's lookups of one hostname
+export interface DnsLookup {
+  app: string;
+  host: string;
+  first_ms: number;
+  last_ms: number;
+  count: number;
+}
+
+export async function listDns(limit: number): Promise<DnsLookup[]> {
+  try {
+    return await invoke<DnsLookup[]>("list_dns", { limit });
+  } catch {
+    return [];
+  }
+}
+
+// the text a row's search box looks in
+export function alertText(alert: Alert): string {
+  const k = alert.kind;
+  if (k.kind === "plugin") return `${k.source} ${k.message}`;
+  if (k.kind === "watch") return `${k.app ?? ""} ${k.message}`;
+  return `${k.app} ${k.remote ? k.remote.addr : ""}`;
+}
+
+// every space-separated word must appear, case-insensitively
+export function matchesText(haystack: string, query: string): boolean {
+  const lower = haystack.toLowerCase();
+  return query
+    .toLowerCase()
+    .split(/\s+/)
+    .every((word) => lower.includes(word));
+}
+
+// from/to are <input type="date"> values; the range covers both whole local
+// days, as [start, end) milliseconds. a missing or invalid date leaves that end open
+export function dayRange(from: string, to: string): [number | null, number | null] {
+  const day = (value: string, plus: number): number | null => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+    if (!m) return null;
+    const [y, mo, d] = [Number(m[1]), Number(m[2]) - 1, Number(m[3])];
+    const date = new Date(y, mo, d + plus);
+    return date.getMonth() === mo || plus ? date.getTime() : null;
+  };
+  return [day(from, 0), day(to, 1)];
+}
+
+export const inRange = (ms: number, start: number | null, end: number | null): boolean =>
+  (start === null || ms >= start) && (end === null || ms < end);
+
 const [alerts, setAlerts] = createSignal<Alert[]>([]);
 export { alerts };
 
