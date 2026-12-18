@@ -19,8 +19,8 @@ mod rules;
 mod server;
 #[cfg(windows)]
 mod shaper;
-#[cfg(windows)]
 mod suspect;
+#[cfg(windows)]
 mod svc;
 mod tracker;
 mod watch;
