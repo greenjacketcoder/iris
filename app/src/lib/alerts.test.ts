@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  alertText,
   blockedSummary,
+  dayRange,
+  inRange,
+  matchesText,
   decisionAlreadySettled,
   needsDecision,
   needsNativeNotification,
@@ -87,5 +91,30 @@ describe("promptHost", () => {
     expect(promptHost({ ...pending, kind: { ...pending.kind, remote: null } })).toBeUndefined();
     const anywhere = { ...pending.kind.remote, addr: "::" };
     expect(promptHost({ ...pending, kind: { ...pending.kind, remote: anywhere } })).toBeUndefined();
+  });
+});
+
+describe("search and date range", () => {
+  it("matches every word, ignoring case, against the app, host and message", () => {
+    const watch: Alert = {
+      ...pending,
+      kind: { kind: "watch", reason: "new_host", app: "C:\\Apps\\Chrome.exe", message: "reached cdn.example.net" },
+    };
+    expect(matchesText(alertText(watch), "chrome CDN")).toBe(true);
+    expect(matchesText(alertText(watch), "chrome other")).toBe(false);
+    expect(matchesText(alertText(pending), "203.0.113.7")).toBe(true);
+    expect(matchesText("anything", "   ")).toBe(true);
+  });
+
+  it("covers whole local days, open at either end, and rejects bad dates", () => {
+    const [from, to] = dayRange("2026-03-01", "2026-03-02");
+    expect(from).toBe(new Date(2026, 2, 1).getTime());
+    expect(to).toBe(new Date(2026, 2, 3).getTime());
+    expect(inRange(from, from, to)).toBe(true);
+    expect(inRange(to - 1, from, to)).toBe(true);
+    expect(inRange(to, from, to)).toBe(false);
+    expect(dayRange("", "")).toEqual([null, null]);
+    expect(dayRange("garbage", "2026-13-40")).toEqual([null, null]);
+    expect(inRange(5, null, null)).toBe(true);
   });
 });
