@@ -11,11 +11,14 @@ pub struct HostPrefs {
     pub notifications: bool,
     pub tray_graph: bool,
     pub info_cards: InfoCards,
+    /// the newest alert a card already covered; the launch backlog skips
+    /// everything up to it, so unread alerts are announced once
+    pub announced_through: i64,
 }
 
 impl Default for HostPrefs {
     fn default() -> Self {
-        HostPrefs { notifications: true, tray_graph: true, info_cards: InfoCards::default() }
+        HostPrefs { notifications: true, tray_graph: true, info_cards: InfoCards::default(), announced_through: 0 }
     }
 }
 
@@ -93,6 +96,6 @@ mod tests {
         let prefs: HostPrefs =
             serde_json::from_str(r#"{"tray_graph":false,"info_cards":{"new_app":false}}"#).unwrap();
         let info_cards = InfoCards { new_app: false, ..InfoCards::default() };
-        assert_eq!(prefs, HostPrefs { notifications: true, tray_graph: false, info_cards });
+        assert_eq!(prefs, HostPrefs { tray_graph: false, info_cards, ..HostPrefs::default() });
     }
 }

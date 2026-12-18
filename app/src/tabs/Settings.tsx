@@ -37,7 +37,7 @@ const MODE_OPTS: { id: FirewallMode; label: string }[] = [
 
 const MODE_DESC: Record<FirewallMode, string> = {
   ask: "A new app stays blocked until you allow it from its prompt.",
-  notify: "A new app connects right away and its prompt arrives afterwards.",
+  notify: "A new app connects right away and Iris tells you afterwards. Allow and Block prompts appear only in Ask.",
   lockdown: "Every connection off this machine is blocked, whatever the rules say.",
 };
 
@@ -223,7 +223,7 @@ export function Settings() {
         <div class="set-row">
           <div class="set-meta">
             <span class="set-name">Info cards</span>
-            <span class="set-desc">Raise a passing card for alerts that need no answer. Allow and Block prompts always show.</span>
+            <span class="set-desc">Raise a passing card for alerts that need no answer. Allow and Block prompts appear only in Ask mode, and always show there.</span>
           </div>
           <button
             class="rocker"
