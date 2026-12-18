@@ -348,29 +348,52 @@ export function Alerts() {
               )}
             </For>
           </div>
-          <select
-            aria-label="triage filter"
-            value={triage()}
-            disabled={filter() === "blocks" || filter() === "dns"}
-            onChange={(e) => setTriageFilter(e.currentTarget.value as (typeof TRIAGE_FILTERS)[number])}
-          >
-            <For each={TRIAGE_FILTERS}>{(t) => <option value={t}>{t === "any" ? "any state" : t}</option>}</For>
-          </select>
+          <label class="decision-select triage-select">
+            <select
+              aria-label="triage filter"
+              value={triage()}
+              disabled={filter() === "blocks" || filter() === "dns"}
+              onChange={(e) => setTriageFilter(e.currentTarget.value as (typeof TRIAGE_FILTERS)[number])}
+            >
+              <For each={TRIAGE_FILTERS}>{(t) => <option value={t}>{t === "any" ? "any state" : t}</option>}</For>
+            </select>
+          </label>
           <button class="btn" onClick={ackAll}>
             <Icon name="check" /> Mark all read
           </button>
         </div>
       </div>
-      <div class="actions">
-        <input
-          type="search"
-          placeholder="Search apps, hosts, messages"
-          aria-label="search"
-          value={query()}
-          onInput={(e) => setQuery(e.currentTarget.value)}
-        />
-        <input type="date" aria-label="from date" value={from()} onInput={(e) => setFrom(e.currentTarget.value)} />
-        <input type="date" aria-label="to date" value={to()} onInput={(e) => setTo(e.currentTarget.value)} />
+      <div class="alerts-tools">
+        <label class="field alerts-search">
+          <Icon name="search" />
+          <input
+            type="search"
+            placeholder="search app, host, or message"
+            aria-label="Search apps, hosts, or messages"
+            value={query()}
+            onInput={(e) => setQuery(e.currentTarget.value)}
+          />
+        </label>
+        <label class="field alerts-date">
+          <span>from</span>
+          <input type="date" aria-label="from date" value={from()} onInput={(e) => setFrom(e.currentTarget.value)} />
+        </label>
+        <label class="field alerts-date">
+          <span>to</span>
+          <input type="date" aria-label="to date" value={to()} onInput={(e) => setTo(e.currentTarget.value)} />
+        </label>
+        <Show when={searching()}>
+          <button
+            class="btn"
+            onClick={() => {
+              setQuery("");
+              setFrom("");
+              setTo("");
+            }}
+          >
+            <Icon name="close" /> Clear
+          </button>
+        </Show>
       </div>
 
       <Show

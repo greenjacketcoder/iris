@@ -1944,6 +1944,35 @@ html {
 .protect-search input {
   width: 100%;
 }
+.alerts-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  margin-bottom: var(--s4);
+}
+.alerts-search {
+  flex: 1;
+}
+.alerts-search input {
+  width: 100%;
+}
+.alerts-date span {
+  font-size: var(--fz-sm);
+}
+/* native date inputs follow the root color-scheme, so the picker matches the theme */
+.alerts-date input {
+  width: 130px;
+}
+.triage-select {
+  width: 112px;
+  height: 30px;
+}
+.triage-select:has(select:disabled) {
+  opacity: 0.5;
+}
+.triage-select select:disabled {
+  cursor: default;
+}
 .protect-tools .seg {
   align-self: flex-end;
 }
