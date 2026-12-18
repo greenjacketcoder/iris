@@ -1,6 +1,7 @@
-//! threat-intel ip blocklists. a feed is a plain text list of addresses and
-//! CIDR prefixes, one per line with `#` comments, the format abuse.ch and
-//! Emerging Threats publish. the user imports a downloaded copy, or opts into
+//! threat-intel blocklists. an address feed is a plain text list of addresses
+//! and CIDR prefixes, one per line with `#` comments, the format abuse.ch and
+//! Emerging Threats publish; a domain feed lists host names (see
+//! [`crate::domainfeed`]). the user imports a downloaded copy, or opts into
 //! a daily refresh from the fixed URLs below; either way the text is parsed
 //! strictly here before anything is enforced, so a changed format or an error
 //! page is refused instead of half-read.
@@ -9,40 +10,79 @@ use crate::rule::Cidr;
 use serde::{Deserialize, Serialize};
 use std::net::IpAddr;
 
+/// what a feed lists
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FeedKind {
+    /// addresses and networks, blocked by the firewall
+    Ip,
+    /// host names, warned about when an app looks one up
+    Domain,
+}
+
 /// a feed iris knows how to load
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FeedSource {
     pub id: &'static str,
     pub name: &'static str,
-    /// the only address the optional refresh ever contacts for this feed
-    pub url: &'static str,
+    pub kind: FeedKind,
+    /// the only address the optional refresh ever contacts for this feed.
+    /// None for a list that can only be imported from a file
+    pub url: Option<&'static str>,
 }
 
 pub const FEEDS: &[FeedSource] = &[
     FeedSource {
         id: "feodo",
         name: "abuse.ch Feodo Tracker",
-        url: "https://feodotracker.abuse.ch/downloads/ipblocklist.txt",
+        kind: FeedKind::Ip,
+        url: Some("https://feodotracker.abuse.ch/downloads/ipblocklist.txt"),
     },
     FeedSource {
         id: "sslbl",
         name: "abuse.ch SSLBL",
-        url: "https://sslbl.abuse.ch/blacklist/sslipblacklist.txt",
+        kind: FeedKind::Ip,
+        url: Some("https://sslbl.abuse.ch/blacklist/sslipblacklist.txt"),
     },
     FeedSource {
         id: "et-compromised",
         name: "Emerging Threats compromised IPs",
-        url: "https://rules.emergingthreats.net/blockrules/compromised-ips.txt",
+        kind: FeedKind::Ip,
+        url: Some("https://rules.emergingthreats.net/blockrules/compromised-ips.txt"),
     },
     FeedSource {
         id: "cins",
         name: "CINS Score bad guys",
-        url: "https://cinsscore.com/list/ci-badguys.txt",
+        kind: FeedKind::Ip,
+        url: Some("https://cinsscore.com/list/ci-badguys.txt"),
     },
     FeedSource {
         id: "botvrij-ip",
         name: "Botvrij.eu IP addresses",
-        url: "https://www.botvrij.eu/data/ioclist.ip-dst.raw",
+        kind: FeedKind::Ip,
+        url: Some("https://www.botvrij.eu/data/ioclist.ip-dst.raw"),
+    },
+    FeedSource {
+        id: "urlhaus",
+        name: "abuse.ch URLhaus hosts",
+        kind: FeedKind::Domain,
+        // abuse.ch exports need a personal Auth-Key since October 2026, so
+        // this list is imported from a file the user downloads with their key
+        url: None,
+    },
+    FeedSource {
+        id: "openphish",
+        name: "OpenPhish community feed",
+        kind: FeedKind::Domain,
+        // openphish.com/feed.txt redirects here, and downloads never follow
+        // redirects
+        url: Some("https://raw.githubusercontent.com/openphish/public_feed/refs/heads/main/feed.txt"),
+    },
+    FeedSource {
+        id: "botvrij-domain",
+        name: "Botvrij.eu domains",
+        kind: FeedKind::Domain,
+        url: Some("https://www.botvrij.eu/data/ioclist.domain.raw"),
     },
 ];
 
@@ -67,7 +107,9 @@ const MIN_PREFIX_V6: u8 = 32;
 pub struct FeedInfo {
     pub id: String,
     pub name: String,
-    pub url: String,
+    pub kind: FeedKind,
+    /// None for an import-only list
+    pub url: Option<String>,
     pub enabled: bool,
     pub entries: u32,
     /// when the list in force was imported or downloaded
@@ -81,14 +123,44 @@ pub struct FeedState {
     pub feeds: Vec<FeedInfo>,
     /// the daily download from the fixed URLs. off unless the user turns it on
     pub auto_refresh: bool,
-    /// addresses and networks never blocked or alerted on, whatever a feed says
+    /// addresses, networks, and domains never blocked or alerted on,
+    /// whatever a feed says
     pub exceptions: Vec<String>,
 }
 
-/// an exception entry as typed or taken from an alert: any address or
-/// network, normalized. a wide one only unblocks more, so no width limit
-pub fn parse_exception(text: &str) -> Result<Cidr, String> {
-    Cidr::parse(text).ok_or_else(|| format!("{} is not an IP address or network", text.trim()))
+/// one exception: an address or network the address feeds may not block, or a
+/// domain (and its subdomains) the domain feeds may not flag
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Exception {
+    Range(Cidr),
+    Domain(String),
+}
+
+impl std::fmt::Display for Exception {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Exception::Range(cidr) => cidr.fmt(f),
+            Exception::Domain(host) => f.write_str(host),
+        }
+    }
+}
+
+/// an exception entry as typed or taken from an alert, normalized. a wide
+/// network only unblocks more, so it has no width limit
+pub fn parse_exception(text: &str) -> Result<Exception, String> {
+    Cidr::parse(text)
+        .map(Exception::Range)
+        .or_else(|| crate::domainfeed::parse_domain(text).map(Exception::Domain))
+        .ok_or_else(|| format!("{} is not an IP address, network, or domain", text.trim()))
+}
+
+/// parse a list for feed `id` with the parser its kind needs, returning how
+/// many entries it holds
+pub fn count_list(id: &str, text: &str) -> Result<usize, String> {
+    match feed_source(id).ok_or_else(|| format!("no threat feed named {id}"))?.kind {
+        FeedKind::Ip => parse_feed(text).map(|list| list.len()),
+        FeedKind::Domain => crate::domainfeed::parse_domain_feed(text).map(|list| list.len()),
+    }
 }
 
 /// parse a feed strictly: every non-comment line must be a public address or
@@ -382,12 +454,16 @@ mod tests {
     #[test]
     fn exceptions_cut_holes_out_of_the_blocked_ranges() {
         let blocked = ThreatRanges::from_cidrs(&parse_feed("198.51.100.0/24\n203.0.113.7\n2001:db8::/32\n").unwrap());
+        let range = |text: &str| match parse_exception(text).unwrap() {
+            Exception::Range(cidr) => cidr,
+            Exception::Domain(host) => panic!("{host} is not a range"),
+        };
         let holes = ThreatRanges::from_cidrs(&[
-            parse_exception("198.51.100.10").unwrap(),
-            parse_exception("198.51.100.128/25").unwrap(),
-            parse_exception("203.0.113.7").unwrap(),
-            parse_exception("2001:db8::1").unwrap(),
-            parse_exception("9.9.9.9").unwrap(),
+            range("198.51.100.10"),
+            range("198.51.100.128/25"),
+            range("203.0.113.7"),
+            range("2001:db8::1"),
+            range("9.9.9.9"),
         ]);
         let left = blocked.subtract(&holes);
         assert!(left.contains(&ip("198.51.100.9")));
@@ -401,8 +477,9 @@ mod tests {
         assert!(left.contains(&ip("2001:db8::")));
         assert_eq!(left.v4().len(), 2);
         assert_eq!(blocked.subtract(&ThreatRanges::default()), blocked);
-        assert!(blocked.subtract(&ThreatRanges::from_cidrs(&[parse_exception("0.0.0.0/0").unwrap(), parse_exception("::/0").unwrap()])).is_empty());
-        assert!(parse_exception("example.com").is_err());
+        assert!(blocked.subtract(&ThreatRanges::from_cidrs(&[range("0.0.0.0/0"), range("::/0")])).is_empty());
+        assert_eq!(parse_exception("Phish.Example.com.").unwrap(), Exception::Domain("phish.example.com".into()));
+        assert!(parse_exception("not an address").is_err());
         assert_eq!(parse_exception(" 10.1.2.3/8 ").unwrap().to_string(), "10.0.0.0/8");
     }
 
@@ -423,9 +500,15 @@ mod tests {
     #[test]
     fn every_feed_has_a_fixed_https_url_and_a_unique_id() {
         for feed in FEEDS {
-            assert!(feed.url.starts_with("https://"), "{}", feed.url);
+            if let Some(url) = feed.url {
+                assert!(url.starts_with("https://"), "{url}");
+            }
             assert_eq!(feed_source(feed.id), Some(feed));
         }
+        assert_eq!(count_list("openphish", "https://a.example.com/x\n").unwrap(), 1);
+        assert!(count_list("openphish", "198.51.100.7\n").is_ok());
+        assert!(count_list("feodo", "a.example.com\n").is_err());
+        assert!(count_list("nope", "").is_err());
         assert!(feed_source("nope").is_none());
     }
 }

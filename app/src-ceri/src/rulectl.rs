@@ -200,7 +200,7 @@ pub async fn feed_import(id: String) -> Result<Option<usize>, String> {
         return Err("that file is too large to be a threat feed".into());
     }
     let text = std::fs::read_to_string(&path).map_err(|e| format!("cannot read the file: {e}"))?;
-    let count = iris_core::parse_feed(&text)?.len();
+    let count = iris_core::feed::count_list(&id, &text)?;
 
     let args = vec!["--feed-import".into(), id.clone(), path.to_string_lossy().into_owned()];
     mutate(EngineCmd::ImportFeed(id, text), args).await?;
@@ -217,7 +217,7 @@ pub async fn feed_set_refresh(enabled: bool) -> Result<(), String> {
     mutate(EngineCmd::SetFeedRefresh(enabled), args).await
 }
 
-/// allow an address or network past every threat feed, or take that back.
+/// allow an address, network, or domain past every threat feed, or take that back.
 /// checked here so a typo fails before any elevation prompt
 pub async fn feed_exception(add: bool, entry: String) -> Result<(), String> {
     let entry = match iris_core::feed::parse_exception(&entry) {

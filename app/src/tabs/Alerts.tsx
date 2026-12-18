@@ -23,7 +23,7 @@ import {
   type DnsLookup,
 } from "../lib/alerts";
 import { persisted } from "../lib/persist";
-import { addException, feedAlertTarget } from "../lib/feeds";
+import { addException, feedAlertTarget, isAddress } from "../lib/feeds";
 
 const FILTERS = ["all", "new apps", "blocks", "dns", "flags"] as const;
 
@@ -159,7 +159,7 @@ export function Alerts() {
     setDecisionError("");
     try {
       await addException(target);
-      setDecisionError(`${target} is now an exception; no feed will block it.`);
+      setDecisionError(`${target} is now an exception; no feed will block or flag it.`);
     } catch (reason) {
       setDecisionError(String(reason));
     }
@@ -176,7 +176,7 @@ export function Alerts() {
         {(target) => (
           <div class="alert-decisions">
             <button class="alert-decision allow" onClick={(event) => allowTarget(event, target())}>
-              Allow this address
+              {isAddress(target()) ? "Allow this address" : "Allow this host"}
             </button>
           </div>
         )}

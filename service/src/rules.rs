@@ -304,6 +304,12 @@ impl RuleStore {
         self.feeds.state()
     }
 
+    /// the listed name and feed when an enabled domain feed lists `host` or a
+    /// parent of it
+    pub fn feed_domain_hit(&self, host: &str) -> Option<(String, &'static str)> {
+        self.feeds.domain_hit(host)
+    }
+
     /// whether an enabled threat feed lists `ip`
     pub fn feed_hit(&self, ip: &std::net::IpAddr) -> bool {
         self.feeds.contains(ip)
