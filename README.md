@@ -22,9 +22,9 @@ Iris never phones home.
 
 - **No telemetry.** No analytics, usage statistics, crash reports or
   identifiers are collected or sent anywhere.
-- **No automatic network requests.** Neither the engine nor the app contacts
-  any server on its own: no update checks, no license checks, no online
-  lookups.
+- **No automatic network requests.** Out of the box, neither the engine nor
+  the app contacts any server: no update checks, no license checks, no online
+  lookups. The one exception is a switch you turn on yourself (see below).
 - **Everything stays on your machine.** Traffic history, alerts, DNS lookups
   and rules live in a local SQLite database under `%ProgramData%\Iris`.
 - **Lookups are local.** Country data comes from a database bundled with the
@@ -39,6 +39,18 @@ Iris opens a web page in your browser only when you click one of these:
 | A connection's whois link | who.is, with that remote IP in the address |
 | A connection's VirusTotal link | virustotal.com, with that host or IP |
 | A link a plugin added to a connection | the link the plugin supplied |
+
+**Threat-feed refresh (off by default).** If you turn on Settings, Threat
+feeds, Refresh the lists daily, the engine downloads only these lists, about
+once a day, with a plain HTTPS GET (no cookies, no identifiers, redirects
+refused):
+
+- `https://feodotracker.abuse.ch/downloads/ipblocklist.txt`
+- `https://sslbl.abuse.ch/blacklist/sslipblacklist.txt`
+- `https://rules.emergingthreats.net/blockrules/compromised-ips.txt`
+
+Leave it off and import the same files by hand instead; Iris then makes no
+network requests at all.
 
 Plugins are the one way to give Iris-launched code network access. None is
 installed by default, and a plugin can reach only the exact hosts you approve
@@ -85,12 +97,23 @@ active desktop session.
 - **Alerts**: the first time a new program reaches the network, Iris flags it
   and shows a card at the bottom-right of the primary monitor. Settings chooses
   which kinds of info card appear. Watched addresses raise a flag the moment
-  anything contacts them. Iris also flags a decided app that changed on disk, a
+  anything contacts them. Iris also flags a decided app whose file changed on
+  disk (confirmed by SHA-256, so a touched but identical file stays quiet), a
   minute of traffic far above an app's usual, an established app reaching a new
   domain, and a gateway answering from a new hardware address. Prompts take
   input only on their own cards, wait out exclusive fullscreen, and can be
   paused from the tray.
-<!-- FORK-FEATURES -->
+- **Threat feeds**: block the abuse.ch Feodo Tracker, abuse.ch SSLBL and
+  Emerging Threats compromised-IP lists for every app, in both directions.
+  Import each list from a file you downloaded, or turn on the daily refresh.
+  The lists are merged into a handful of large WFP filters, not one filter per
+  address, and a blocked contact raises a Threat feed alert. Feed blocks
+  outrank your allow rules; switch a feed off to undo a false positive.
+- **DNS log**: which app looked up which host name, when, and how often, kept
+  30 days and searchable from Alerts. Lookups are read from Windows' own DNS
+  client events and written once a minute.
+- **Search**: filter alerts, blocked connections and DNS lookups by text and
+  date range.
 - **Plugins**: optional extensions run out of process in a restricted sandbox,
   with capabilities limited to the powers you approve. A plugin can annotate endpoints, raise
   alerts, suggest firewall rules for your review, and show its own panel tab.
