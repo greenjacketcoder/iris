@@ -105,12 +105,11 @@ export function Graph() {
       <div class="head">
         <div class="titles">
           <h2>Graph</h2>
-          <span class="sub">bandwidth over time</span>
         </div>
         <div class="actions">
           <div class="legend">
-            <span class="key recv" /> received
-            <span class="key sent" /> sent
+            <span class="key recv" /> Received
+            <span class="key sent" /> Sent
           </div>
           <div class="seg" role="group" aria-label="time range">
             <For each={RANGES}>
@@ -131,10 +130,10 @@ export function Graph() {
       <BandwidthGraph height={300} data={series} />
 
       <div class="scope-foot">
-        <span class="label">window</span>
+        <span class="label">Window</span>
         <b>{range()}</b>
         <span class="sp" />
-        <span class="label">peak</span>
+        <span class="label">Peak</span>
         <b>{peak() > 0 ? rate(peak()) : "–"}</b>
       </div>
 
@@ -156,8 +155,8 @@ export function Graph() {
       </Show>
 
       <div class="top-apps">
-        <div class="label">top consumers</div>
-        <Index each={top()} fallback={<div class="picker-empty">no traffic right now</div>}>
+        <div class="label">Top consumers</div>
+        <Index each={top()} fallback={<div class="picker-empty">No traffic right now</div>}>
           {(a) => (
             <div class="top-row">
               <AppIcon path={a().app} />
