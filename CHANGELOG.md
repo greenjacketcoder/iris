@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+Windows-only, privacy-first fork of [zeo/iris](https://github.com/zeo/iris); everything below 0.3.0 is the original project's history.
+
+### Removed
+- Linux support: the platform crate, the systemd host, and the Linux CI and release jobs.
+- The automatic update check and install, which ran the original project's installer against its release feed. Iris now makes no network requests of its own; Settings, Check for updates opens this repository's Releases page.
+
 ## [0.3.0] - 2026-12-17
 
 ### Changed
@@ -248,7 +254,8 @@ First public release.
 
 Initial tagged build.
 
-[Unreleased]: https://github.com/zeo/iris/compare/v0.2.5...HEAD
+[Unreleased]: https://github.com/greenjacketcoder/iris/commits/main
+[0.3.0]: https://github.com/zeo/iris/compare/v0.2.5...v0.3.0
 [0.2.5]: https://github.com/zeo/iris/compare/v0.2.4...v0.2.5
 [0.2.4]: https://github.com/zeo/iris/compare/v0.2.3...v0.2.4
 [0.2.3]: https://github.com/zeo/iris/compare/v0.2.2...v0.2.3
