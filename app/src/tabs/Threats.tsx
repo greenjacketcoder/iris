@@ -3,19 +3,25 @@ import { invoke } from "../lib/host";
 import { Icon } from "../components/Icon";
 import { Suspicious } from "./Suspicious";
 import {
+  addCustomFeed,
   addException,
   ageText,
+  batchEntries,
   describeLookup,
   exportRanges,
   isStale,
   listFeeds,
   lookupFeeds,
+  lookupMany,
+  lookupRows,
+  removeCustomFeed,
   removeException,
+  type LookupRow,
   type Feed,
   type FeedState,
 } from "../lib/feeds";
 
-const noun = (feed: Feed) => (feed.kind === "domain" ? "domains" : "addresses");
+const noun = (feed: Feed) => ({ ip: "addresses", domain: "domains", hash: "hashes" })[feed.kind];
 
 const feedStatus = (feed: Feed) =>
   feed.updated_ms !== null
@@ -27,6 +33,11 @@ const feedStatus = (feed: Feed) =>
 // which section the last feed change reports under
 type Section = "feeds" | "exceptions" | "export";
 
+const LIST_KINDS: { id: "ip" | "domain"; label: string }[] = [
+  { id: "ip", label: "addresses" },
+  { id: "domain", label: "domains" },
+];
+
 // the Threats tab: lookup, the lists and their switches, the refresh switch,
 // the exceptions, the suspicious-behaviour checks, and the export
 export function Threats() {
@@ -37,6 +48,41 @@ export function Threats() {
   const [entry, setEntry] = createSignal("");
   const [query, setQuery] = createSignal("");
   const [found, setFound] = createSignal("");
+  const [many, setMany] = createSignal("");
+  const [rows, setRows] = createSignal<LookupRow[]>([]);
+  const [manyMsg, setManyMsg] = createSignal("");
+  const [checking, setChecking] = createSignal(false);
+  const [listUrl, setListUrl] = createSignal("");
+  const [listKind, setListKind] = createSignal<"ip" | "domain">("ip");
+  const checkMany = async () => {
+    const entries = batchEntries(many());
+    setRows([]);
+    if (typeof entries === "string") {
+      setManyMsg(entries);
+      return;
+    }
+    if (entries.length === 0) return;
+    setChecking(true);
+    setManyMsg("");
+    try {
+      const next = lookupRows(entries, await lookupMany(entries), feeds()?.feeds ?? []);
+      setRows(next);
+      const listed = next.filter((row) => row.verdict === "listed").length;
+      setManyMsg(`${listed} of ${next.length} ${next.length === 1 ? "entry is" : "entries are"} on a loaded list.`);
+    } catch (error) {
+      setManyMsg(String(error));
+    }
+    setChecking(false);
+  };
+  const addList = () => {
+    const url = listUrl().trim();
+    if (!url) return;
+    void changeFeeds("feeds", async () => {
+      await addCustomFeed(url, listKind());
+      setListUrl("");
+      return `Added ${url}. It loads when you import a copy, or at the next daily refresh if that is on.`;
+    });
+  };
   const check = async () => {
     const value = query().trim();
     if (!value) return;
@@ -68,7 +114,7 @@ export function Threats() {
   };
   const importFeed = (feed: Feed) =>
     changeFeeds("feeds", async () => {
-      const count = await invoke<number | null>("feed_import", { id: feed.id });
+      const count = await invoke<number | null>("feed_import", { id: feed.id, kind: feed.kind });
       return count === null ? "" : `Loaded ${count.toLocaleString()} ${noun(feed)} into ${feed.name}.`;
     });
   const allow = () => {
@@ -97,7 +143,11 @@ export function Threats() {
         <div class="set-row">
           <div class="set-meta">
             <span class="set-name">Look up an address or domain</span>
-            <span class="set-desc">Checks every loaded list, switched on or off, and the exceptions.</span>
+            <span class="set-desc">
+              Checks every loaded list, switched on or off, and the exceptions. Takes an address, network, domain, URL,
+              or an MD5, SHA-1 or SHA-256 file hash. Hashes are checked only against hash lists you import; the
+              optional VirusTotal plugin can check them online.
+            </span>
             <Show when={found()}><span class="set-desc">{found()}</span></Show>
           </div>
           <label class="field">
@@ -113,6 +163,50 @@ export function Threats() {
             <Icon name="search" /> Check
           </button>
         </div>
+        <div class="set-row">
+          <div class="set-meta">
+            <span class="set-name">Check many at once</span>
+            <span class="set-desc">
+              Up to 500 lines of addresses, networks, domains, URLs or hashes. Blank lines and lines starting with #
+              are skipped.
+            </span>
+            <Show when={manyMsg()}><span class="set-desc">{manyMsg()}</span></Show>
+          </div>
+          <button class="btn" disabled={checking() || !many().trim()} onClick={() => void checkMany()}>
+            <Icon name="search" /> Check all
+          </button>
+        </div>
+        <label class="field area">
+          <textarea
+            aria-label="Entries to look up, one per line"
+            placeholder={"198.51.100.7\n203.0.113.0/24\nhttps://example.com/page"}
+            rows={5}
+            value={many()}
+            onInput={(event) => setMany(event.currentTarget.value)}
+          />
+        </label>
+        <Show when={rows().length > 0}>
+          <table class="tbl lookup-results">
+            <thead>
+              <tr>
+                <th>Entry</th>
+                <th>Verdict</th>
+                <th>Lists</th>
+              </tr>
+            </thead>
+            <tbody>
+              <For each={rows()}>
+                {(row) => (
+                  <tr>
+                    <td>{row.entry}</td>
+                    <td>{row.verdict}</td>
+                    <td>{row.detail}</td>
+                  </tr>
+                )}
+              </For>
+            </tbody>
+          </table>
+        </Show>
       </div>
 
       <div class="set-group">
@@ -124,6 +218,7 @@ export function Threats() {
               Every app is blocked from reaching an address on an enabled list, in both directions, and the first
               block of each address raises an alert. Domain lists only warn: the first lookup of a listed host
               raises an alert, but nothing is blocked, since those hosts often share addresses with other sites.
+              Hash lists block nothing either; only the lookup above reads them.
             </span>
             <Show when={msgFor("feeds")}><span class="set-desc">{msgFor("feeds")}</span></Show>
           </div>
@@ -146,25 +241,65 @@ export function Threats() {
               <button class="btn" disabled={busy()} onClick={() => void importFeed(feed)}>
                 <Icon name="upload" /> Import
               </button>
-              <button
-                class="rocker"
-                role="switch"
-                aria-checked={feed.enabled}
-                aria-label={`Block ${feed.name}`}
-                disabled={busy()}
-                onClick={() => void changeFeeds("feeds", () => invoke("feed_set_enabled", { id: feed.id, enabled: !feed.enabled }).then(() => ""))}
-              >
-                <span class="knob" />
-              </button>
+              <Show when={feed.custom}>
+                <button
+                  class="btn"
+                  disabled={busy()}
+                  aria-label={`Remove ${feed.name}`}
+                  onClick={() => void changeFeeds("feeds", () => removeCustomFeed(feed.id).then(() => `Removed ${feed.name}.`))}
+                >
+                  <Icon name="x" /> Remove
+                </button>
+              </Show>
+              <Show when={feed.kind !== "hash"}>
+                <button
+                  class="rocker"
+                  role="switch"
+                  aria-checked={feed.enabled}
+                  aria-label={`Block ${feed.name}`}
+                  disabled={busy()}
+                  onClick={() => void changeFeeds("feeds", () => invoke("feed_set_enabled", { id: feed.id, enabled: !feed.enabled }).then(() => ""))}
+                >
+                  <span class="knob" />
+                </button>
+              </Show>
             </div>
           )}
         </For>
         <div class="set-row">
           <div class="set-meta">
+            <span class="set-name">Add a list by URL</span>
+            <span class="set-desc">
+              The https address of a plain list of addresses or domains, up to 10 lists. Iris contacts it only while
+              the daily refresh below is on; you can also import a downloaded copy.
+            </span>
+          </div>
+          <div class="seg" role="group" aria-label="The list holds">
+            <For each={LIST_KINDS}>
+              {(option) => (
+                <button classList={{ on: listKind() === option.id }} aria-pressed={listKind() === option.id} onClick={() => setListKind(option.id)}>
+                  {option.label}
+                </button>
+              )}
+            </For>
+          </div>
+          <label class="field">
+            <input
+              aria-label="List address"
+              placeholder="https://example.com/list.txt"
+              value={listUrl()}
+              onInput={(event) => setListUrl(event.currentTarget.value)}
+              onKeyDown={(event) => event.key === "Enter" && addList()}
+            />
+          </label>
+          <button class="btn" disabled={busy() || !listUrl().trim()} onClick={addList}>Add</button>
+        </div>
+        <div class="set-row">
+          <div class="set-meta">
             <span class="set-name">Refresh the lists daily</span>
             <span class="set-desc">
-              Off by default. When on, Iris downloads only the feed addresses above that have one, about once a day,
-              and sends nothing but that request.
+              Off by default. When on, Iris downloads only the feed addresses above that have one, including lists
+              you added by URL, about once a day, and sends nothing but that request.
             </span>
           </div>
           <button
