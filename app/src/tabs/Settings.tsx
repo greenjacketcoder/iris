@@ -3,6 +3,7 @@ import { invoke } from "../lib/host";
 import { Icon } from "../components/Icon";
 import { ThreatFeeds } from "./ThreatFeeds";
 import { Suspicious } from "./Suspicious";
+import { QuietLocalhost } from "./QuietLocalhost";
 import { engine } from "../lib/engine";
 import { checkNow } from "../lib/updater";
 import { profileState, refreshProfiles, saveProfiles, withNetwork, type Profile } from "../lib/profiles";
@@ -256,6 +257,7 @@ export function Settings() {
             )}
           </For>
         </Show>
+        <QuietLocalhost />
         <div class="set-row">
           <div class="set-meta">
             <span class="set-name">Live graph in the tray</span>

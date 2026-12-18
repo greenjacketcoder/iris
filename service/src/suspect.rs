@@ -332,7 +332,8 @@ mod tests {
     use super::*;
     use iris_core::{AppSample, ByteCounts, Conn, ConnState, Endpoint, ProcSample, Protocol};
 
-    const ALL: Heuristics = Heuristics { bad_port: true, beaconing: true, dns_long_label: true, dns_random: true, dns_flood: true };
+    const ALL: Heuristics =
+        Heuristics { bad_port: true, beaconing: true, dns_long_label: true, dns_random: true, dns_flood: true, quiet_localhost: false };
 
     fn tick(at_ms: u64, conns: &[(&str, u16, u16)]) -> StatsTick {
         let conns = conns
