@@ -3,7 +3,7 @@ import { canvasFrames, skipQuietFrame, watchCanvasTheme } from "../lib/canvas";
 
 // a sample the graph plots: sent/received bytes-per-second at a moment. the ring
 // is filled by the live stream once the engine is running; until then the scope
-// holds a powered-on "no signal" marker.
+// shows a baseline and says it is waiting.
 export interface Sample {
   sent: number;
   recv: number;
@@ -32,10 +32,10 @@ export function BandwidthGraph(props: {
 
       paintedTheme = document.documentElement.dataset.theme;
       const style = getComputedStyle(canvas);
-      const line = style.getPropertyValue("--line").trim() || "#2c2a26";
-      const steel = style.getPropertyValue("--steel").trim() || "#cec9bd";
+      const line = style.getPropertyValue("--line").trim() || "#262626";
+      const steel = style.getPropertyValue("--steel").trim() || "#d6d6d6";
 
-      // engraved grid: horizontal divisions + faint verticals
+      // grid: horizontal divisions + faint verticals
       ctx.strokeStyle = line;
       ctx.lineWidth = 1;
       const rows = 4;
@@ -59,41 +59,20 @@ export function BandwidthGraph(props: {
       ctx.globalAlpha = 1;
 
       if (samples.length < 2) {
-        const deep = style.getPropertyValue("--steel-deep").trim() || "#736f65";
-        const faint = style.getPropertyValue("--faint").trim() || "#64615a";
-        // idle: a soft baseline glow + a fixed scanline, "no signal"
-        const baseY = h - 1;
+        // idle: a plain baseline and a short note
+        const deep = style.getPropertyValue("--steel-deep").trim() || "#6f6f6f";
+        const faint = style.getPropertyValue("--faint").trim() || "#8a8a8a";
         ctx.strokeStyle = deep;
-        ctx.globalAlpha = 0.6;
         ctx.beginPath();
-        ctx.moveTo(0, baseY);
-        ctx.lineTo(w, baseY);
+        ctx.moveTo(0, h - 0.5);
+        ctx.lineTo(w, h - 0.5);
         ctx.stroke();
-        ctx.globalAlpha = 1;
-
-        const sweep = w * 0.62;
-        const grad = ctx.createLinearGradient(sweep - 90, 0, sweep, 0);
-        grad.addColorStop(0, "rgba(206,201,189,0)");
-        grad.addColorStop(1, "rgba(206,201,189,0.16)");
-        ctx.fillStyle = grad;
-        ctx.fillRect(sweep - 90, 0, 90, h);
-        ctx.strokeStyle = steel;
-        ctx.globalAlpha = 0.4;
-        ctx.beginPath();
-        ctx.moveTo(sweep, 0);
-        ctx.lineTo(sweep, h);
-        ctx.stroke();
-        ctx.globalAlpha = 1;
 
         ctx.fillStyle = faint;
-        ctx.font = `9.5px "Geist Mono", ui-monospace, monospace`;
+        ctx.font = `12px "Hanken Grotesk", "Segoe UI", sans-serif`;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        ctx.save();
-        ctx.globalAlpha = 0.7;
-        ctx.fillText("NO SIGNAL", w / 2, h / 2);
-        ctx.restore();
-
+        ctx.fillText("Waiting for traffic", w / 2, h / 2);
         return;
       }
 
@@ -106,31 +85,30 @@ export function BandwidthGraph(props: {
       const x = (i: number) => (i / (n - 1)) * w;
       const y = (v: number) => h - (v / peak) * (h - 4) - 1;
 
-      // received, steel area
+      // received: a flat steel area under a solid line
       ctx.beginPath();
       ctx.moveTo(0, h);
       samples.forEach((s, i) => ctx.lineTo(x(i), y(s.recv)));
       ctx.lineTo(w, h);
       ctx.closePath();
-      const area = ctx.createLinearGradient(0, 0, 0, h);
-      area.addColorStop(0, "rgba(206,201,189,0.28)");
-      area.addColorStop(1, "rgba(206,201,189,0.02)");
-      ctx.fillStyle = area;
+      ctx.fillStyle = steel;
+      ctx.globalAlpha = 0.16;
       ctx.fill();
+      ctx.globalAlpha = 1;
       ctx.strokeStyle = steel;
-      ctx.lineWidth = 1.4;
+      ctx.lineWidth = 1.5;
       ctx.beginPath();
       samples.forEach((s, i) => (i ? ctx.lineTo(x(i), y(s.recv)) : ctx.moveTo(x(i), y(s.recv))));
       ctx.stroke();
 
-      // sent, brighter thin line
-      ctx.strokeStyle = style.getPropertyValue("--live").trim() || "#f2ecdc";
-      ctx.globalAlpha = 0.85;
-      ctx.lineWidth = 1;
+      // sent: a dashed line in the emphasis text color, so it never reads as received
+      ctx.strokeStyle = style.getPropertyValue("--text-2").trim() || "#f8f8f8";
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([4, 3]);
       ctx.beginPath();
       samples.forEach((s, i) => (i ? ctx.lineTo(x(i), y(s.sent)) : ctx.moveTo(x(i), y(s.sent))));
       ctx.stroke();
-      ctx.globalAlpha = 1;
+      ctx.setLineDash([]);
     });
 
     watchCanvasTheme(() => paintedTheme, request);
