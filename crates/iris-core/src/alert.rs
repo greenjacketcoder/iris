@@ -53,23 +53,16 @@ pub enum WatchReason {
 }
 
 /// which suspicious-behaviour checks run. each is a guess, so each can be
-/// switched off; all are on by default
+/// switched off; all are on by default, and a field missing from a saved file
+/// takes its default
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Heuristics {
-    #[serde(default = "on")]
     pub bad_port: bool,
-    #[serde(default = "on")]
     pub beaconing: bool,
-    #[serde(default = "on")]
     pub dns_long_label: bool,
-    #[serde(default = "on")]
     pub dns_random: bool,
-    #[serde(default = "on")]
     pub dns_flood: bool,
-}
-
-fn on() -> bool {
-    true
 }
 
 impl Default for Heuristics {
