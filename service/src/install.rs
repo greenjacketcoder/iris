@@ -5,7 +5,7 @@
 use std::ffi::{c_void, OsStr};
 use std::iter::once;
 use std::os::windows::ffi::OsStrExt;
-use windows::core::{BOOL, HRESULT, PCWSTR, PWSTR};
+use windows::core::{BOOL, PCWSTR, PWSTR};
 use windows::Win32::Foundation::ERROR_SERVICE_ALREADY_RUNNING;
 use windows::Win32::System::Services::{
     ChangeServiceConfig2W, ChangeServiceConfigW, CloseServiceHandle, ControlService,
@@ -68,7 +68,7 @@ pub fn install() -> anyhow::Result<()> {
         };
         configure_recovery(svc);
         if let Err(error) = StartServiceW(svc, None) {
-            if error.code() != HRESULT::from_win32(ERROR_SERVICE_ALREADY_RUNNING.0) {
+            if error.code() != ERROR_SERVICE_ALREADY_RUNNING.to_hresult() {
                 let _ = CloseServiceHandle(svc);
                 let _ = CloseServiceHandle(scm);
                 return Err(error.into());
