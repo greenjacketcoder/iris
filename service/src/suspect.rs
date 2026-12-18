@@ -50,26 +50,43 @@ const FLOOD_TRACKED_CAP: usize = 1024;
 /// alerts remembered as already raised this run, across all the checks
 const RAISED_CAP: usize = 4096;
 
-/// cloud and CDN domains that name their hosts with random-looking ids. their
-/// lookups are not judged for randomness or floods
+/// cloud, CDN and OS-vendor domains that name their hosts with random-looking
+/// ids or poll on fixed timers. their lookups are not judged for randomness or
+/// floods, and connections to them are not judged for beaconing
 const CDN_DOMAINS: &[&str] = &[
+    "akamai.net",
+    "akamaiedge.net",
     "akamaihd.net",
     "akamaized.net",
     "amazonaws.com",
+    "apple.com",
+    "azure.com",
     "azureedge.net",
     "azurefd.net",
+    "cloudapp.net",
     "cloudflare.net",
     "cloudfront.net",
     "edgekey.net",
     "edgesuite.net",
     "fastly.net",
+    "googleapis.com",
     "googleusercontent.com",
     "googlevideo.com",
     "gstatic.com",
     "gvt1.com",
+    "icloud.com",
+    "microsoft.com",
+    "msedge.net",
+    "office.com",
+    "office.net",
     "trafficmanager.net",
     "windows.net",
+    "windowsupdate.com",
 ];
+
+/// local search suffixes. a single label under one of these is a browser's
+/// random intranet probe (Chrome sends three at start), not a made-up name
+const LOCAL_SUFFIXES: &[&str] = &["lan", "local", "home", "internal", "localdomain", "home.arpa"];
 
 #[derive(Default)]
 struct Beacon {
@@ -133,6 +150,14 @@ fn is_cdn(domain: &str) -> bool {
     CDN_DOMAINS.contains(&domain)
 }
 
+/// whether `host` is one label under a local search suffix, like "xkqzjvbplmtr.lan"
+fn is_intranet_probe(host: &str) -> bool {
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    LOCAL_SUFFIXES
+        .iter()
+        .any(|suffix| host.strip_suffix(suffix).and_then(|rest| rest.strip_suffix('.')).is_some_and(|label| !label.is_empty() && !label.contains('.')))
+}
+
 fn watch(reason: WatchReason, app: &AppId, message: String) -> AlertKind {
     AlertKind::Watch { reason, app: Some(app.clone()), message }
 }
@@ -156,7 +181,8 @@ impl Suspects {
             for conn in conns.filter(|conn| conn.direction == Direction::Outbound && is_public(&conn.remote.addr)) {
                 let (ip, port) = (conn.remote.addr, conn.remote.port);
                 let key = (app.app.0.clone(), ip, conn.local_port, port);
-                if !self.open.contains(&key) {
+                let to_cdn = conn.host.as_deref().and_then(registrable).is_some_and(|domain| is_cdn(&domain));
+                if !self.open.contains(&key) && !to_cdn {
                     contacted.insert((app.app.clone(), ip));
                 }
                 open.insert(key);
@@ -251,7 +277,7 @@ impl Suspects {
                     }
                 }
             }
-            if on.dns_random && looks_random(leftmost) && self.first(path, WatchReason::DnsRandomName, domain.clone()) {
+            if on.dns_random && looks_random(leftmost) && !is_intranet_probe(host) && self.first(path, WatchReason::DnsRandomName, domain.clone()) {
                 alerts.push(watch(
                     WatchReason::DnsRandomName,
                     &app,
@@ -397,6 +423,17 @@ mod tests {
     }
 
     #[test]
+    fn a_steady_check_in_to_a_cdn_is_not_beaconing() {
+        let mut suspects = Suspects::default();
+        for n in 0..8u64 {
+            let mut cdn = tick(n * 60_000, &[("203.0.113.7", 443, 40000 + n as u16)]);
+            cdn.apps[0].processes[0].conns[0].host = Some("a1.dl.delivery.mp.microsoft.com".into());
+            assert!(suspects.observe_tick(&cdn, ALL).is_empty());
+            assert!(suspects.observe_tick(&tick(n * 60_000 + 1000, &[]), ALL).is_empty());
+        }
+    }
+
+    #[test]
     fn a_connection_held_open_is_one_contact() {
         let mut suspects = Suspects::default();
         for n in 0..10 {
@@ -440,6 +477,15 @@ mod tests {
             assert_eq!(found, [WatchReason::DnsRandomName], "{dga}");
         }
         assert!(Suspects::default().observe_lookups(&lookups(&["xjwqkzpvbrtnmhgf.com"]), 0, Heuristics { dns_random: false, ..ALL }).is_empty());
+    }
+
+    #[test]
+    fn chrome_intranet_probes_under_a_local_suffix_are_not_random_names() {
+        for probe in ["xjwqkzpvbrtnmhgf.lan", "xjwqkzpvbrtnmhgf.local.", "xjwqkzpvbrtnmhgf.home.arpa", "xjwqkzpvbrtnmhgf.localdomain"] {
+            assert!(Suspects::default().observe_lookups(&lookups(&[probe]), 0, ALL).is_empty(), "{probe}");
+        }
+        let deeper = reasons(&Suspects::default().observe_lookups(&lookups(&["xjwqkzpvbrtnmhgf.corp.lan"]), 0, ALL));
+        assert_eq!(deeper, [WatchReason::DnsRandomName]);
     }
 
     #[test]
