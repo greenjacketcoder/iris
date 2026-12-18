@@ -460,7 +460,7 @@ fn commands(app: ceri::App) -> ceri::App {
         )
         .blocking_json_command(
             "set_heuristics",
-            ceri::command!(|heuristics: iris_core::Heuristics| wait(ipc::set_heuristics(heuristics))),
+            ceri::command!(|heuristics: iris_core::Heuristics| wait(rulectl::set_heuristics(heuristics))),
         )
         .blocking_json_command(
             "proposal_accept",

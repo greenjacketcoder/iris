@@ -340,8 +340,17 @@ async fn handle(
                             .map_or_else(rules_unavailable, Reply::Heuristics);
                         reply(&mut send, req, result).await?;
                     }
+                    // turning a check on is harmless; turning one off could hide
+                    // malware, so it needs the same authority as a feed change
                     ClientMessage::SetHeuristics { req, heuristics } => {
-                        let result = change_feeds(&rules, move |rules| rules.set_heuristics(heuristics)).await;
+                        let may_disable = peer.may_manage_rules();
+                        let result = change_feeds(&rules, move |rules| {
+                            if !may_disable && turns_a_check_off(rules.heuristics(), heuristics) {
+                                anyhow::bail!(NEEDS_ELEVATION);
+                            }
+                            rules.set_heuristics(heuristics)
+                        })
+                        .await;
                         reply(&mut send, req, result).await?;
                     }
                     ClientMessage::ListCaps { req } => {
@@ -958,6 +967,10 @@ async fn handle_admin(
                 let result = change_feeds(&rules, move |rules| rules.remove_feed_exception(&entry)).await;
                 reply(&mut send, req, result).await?;
             }
+            ClientMessage::SetHeuristics { req, heuristics } => {
+                let result = change_feeds(&rules, move |rules| rules.set_heuristics(heuristics)).await;
+                reply(&mut send, req, result).await?;
+            }
             ClientMessage::SetCap { req, app, up_bytes_per_sec, down_bytes_per_sec } => {
                 let result = set_cap(&rules, app, up_bytes_per_sec, down_bytes_per_sec).await;
                 reply(&mut send, req, result).await?;
@@ -1120,6 +1133,12 @@ async fn set_profiles(
 }
 
 /// change the threat feeds off the reactor: an import rebuilds the feed filters
+/// whether `next` switches off any suspicious-behaviour check `current` has on
+fn turns_a_check_off(current: iris_core::Heuristics, next: iris_core::Heuristics) -> bool {
+    let on = |h: iris_core::Heuristics| [h.bad_port, h.beaconing, h.dns_long_label, h.dns_random, h.dns_flood];
+    on(current).into_iter().zip(on(next)).any(|(was, now)| was && !now)
+}
+
 async fn change_feeds(
     rules: &Arc<Mutex<RuleStore>>,
     change: impl FnOnce(&mut RuleStore) -> anyhow::Result<()> + Send + 'static,
@@ -1559,5 +1578,19 @@ mod answer_tests {
         };
         let (answered, alert) = prompt_after(&rule, "203.0.113.7", "203.0.113.7").unwrap();
         assert_ne!(alert.id, answered);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use iris_core::Heuristics;
+
+    #[test]
+    fn only_switching_a_check_off_counts_as_turning_one_off() {
+        let all = Heuristics::default();
+        let no_beacons = Heuristics { beaconing: false, ..all };
+        assert!(super::turns_a_check_off(all, no_beacons));
+        assert!(!super::turns_a_check_off(no_beacons, all));
+        assert!(!super::turns_a_check_off(all, all));
     }
 }

@@ -310,14 +310,6 @@ pub async fn heuristics() -> Result<iris_core::Heuristics, String> {
     }
 }
 
-pub async fn set_heuristics(heuristics: iris_core::Heuristics) -> Result<(), String> {
-    match dispatch(EngineCmd::SetHeuristics(heuristics)).await? {
-        Reply::Ok => Ok(()),
-        Reply::Error(error) => Err(error),
-        _ => Err("unexpected reply".into()),
-    }
-}
-
 pub async fn feed_lookup(query: String) -> Result<iris_core::FeedLookup, String> {
     match dispatch(EngineCmd::LookupFeeds(query)).await? {
         Reply::FeedLookup(found) => Ok(found),

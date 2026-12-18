@@ -230,6 +230,13 @@ pub async fn feed_exception(add: bool, entry: String) -> Result<(), String> {
     mutate(EngineCmd::FeedException(add, entry), args).await
 }
 
+/// switch the suspicious-behaviour checks. the engine takes a switch turned on
+/// as is and asks for elevation only when one is turned off
+pub async fn set_heuristics(heuristics: iris_core::Heuristics) -> Result<(), String> {
+    let json = serde_json::to_string(&heuristics).map_err(|e| e.to_string())?;
+    mutate(EngineCmd::SetHeuristics(heuristics), vec!["--heuristics-json".into(), json]).await
+}
+
 /// pick a rules backup file and restore it in one elevated run (a single prompt
 /// for the whole file). returns the rule count, or None if the picker was
 /// cancelled.
