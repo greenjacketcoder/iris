@@ -6,7 +6,7 @@
 //! admin pipe (see `rulectl`). it reconnects on its own.
 
 use iris_core::{
-    AdapterKind, Alert, Annotation, BlockedConnection, ByteCounts, EnrichTarget, Granularity, KnownApp, Panel,
+    AdapterKind, Alert, Annotation, BlockedConnection, ByteCounts, DnsLookup, EnrichTarget, Granularity, KnownApp, Panel,
     RuleAction, RuleProposal, StatsTick, StoredRule, UsageBucket, UsageQuery,
 };
 use iris_ipc::message::{ClientMessage, PluginInfo, Reply, ServerMessage, PROTOCOL_VERSION};
@@ -159,6 +159,7 @@ pub enum EngineCmd {
     HostAddresses(String),
     ListAlerts(bool),
     ListBlocked(u32),
+    ListDns(u32),
     ListPromptAlerts,
     AckAlert(i64),
     DecideAlert(i64, RuleAction, iris_core::RuleScope, iris_core::RuleLifetime),
@@ -389,6 +390,14 @@ pub async fn list_alerts(unacked_only: bool) -> Result<Vec<Alert>, String> {
 pub async fn list_blocked(limit: u32) -> Result<Vec<BlockedConnection>, String> {
     match dispatch(EngineCmd::ListBlocked(limit)).await? {
         Reply::Blocked(rows) => Ok(rows),
+        Reply::Error(e) => Err(e),
+        _ => Err("unexpected reply".into()),
+    }
+}
+
+pub async fn list_dns(limit: u32) -> Result<Vec<DnsLookup>, String> {
+    match dispatch(EngineCmd::ListDns(limit)).await? {
+        Reply::Dns(rows) => Ok(rows),
         Reply::Error(e) => Err(e),
         _ => Err("unexpected reply".into()),
     }
@@ -826,6 +835,7 @@ async fn session(app: &AppHandle, rx: &mut mpsc::Receiver<Command>) -> anyhow::R
                         ClientMessage::GetAdapterUsage { req, from_ms, to_ms },
                     EngineCmd::ListAlerts(unacked_only) => ClientMessage::ListAlerts { req, unacked_only },
                     EngineCmd::ListBlocked(limit) => ClientMessage::ListBlocked { req, limit },
+                    EngineCmd::ListDns(limit) => ClientMessage::ListDns { req, limit },
                     EngineCmd::ListPromptAlerts => ClientMessage::ListPromptAlerts { req },
                     EngineCmd::AckAlert(id) => ClientMessage::AckAlert { req, id },
                     EngineCmd::DecideAlert(id, action, scope, lifetime) =>

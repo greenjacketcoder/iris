@@ -5,7 +5,7 @@
 //! occasional query.
 
 use iris_core::{
-    AdapterKind, Alert, AlertKind, AppId, BlockedConnection, Direction, Endpoint, Granularity,
+    AdapterKind, Alert, AlertKind, AppId, BlockedConnection, DnsLookup, Direction, Endpoint, Granularity,
     HostUsage, KnownApp, ProposalState, Protocol, Rule, RuleAction, RuleProposal, StatsTick,
     UsageBucket, UsageQuery,
 };
@@ -144,6 +144,19 @@ CREATE TABLE IF NOT EXISTS blocked (
 CREATE INDEX IF NOT EXISTS blocked_last ON blocked(last_ms);
 ";
 
+/// v11: hostnames each app looked up, one row per app and host
+const SCHEMA_V11_DNS: &str = "
+CREATE TABLE IF NOT EXISTS dns_lookups (
+    path TEXT NOT NULL,
+    host TEXT NOT NULL,
+    first_ms INTEGER NOT NULL,
+    last_ms INTEGER NOT NULL,
+    count INTEGER NOT NULL,
+    PRIMARY KEY (path, host)
+);
+CREATE INDEX IF NOT EXISTS dns_lookups_last ON dns_lookups(last_ms);
+";
+
 /// most rows a host breakdown returns, biggest first
 const HOST_USAGE_LIMIT: i64 = 500;
 
@@ -151,7 +164,10 @@ const HOST_USAGE_LIMIT: i64 = 500;
 const BLOCKED_KEEP: i64 = 5000;
 
 /// bump when the schema changes; drives the migration ladder in [`Store::migrate`]
-const SCHEMA_VERSION: i64 = 10;
+const SCHEMA_VERSION: i64 = 11;
+
+/// most DNS lookup rows kept, newest first
+const DNS_KEEP: i64 = 5000;
 
 const USAGE_UPSERT: &str = "INSERT INTO usage(path, bucket, sent, recv) VALUES (?1, ?2, ?3, ?4)
      ON CONFLICT(path, bucket) DO UPDATE SET sent = sent + ?3, recv = recv + ?4";
@@ -402,6 +418,9 @@ impl Store {
         }
         if version < 10 {
             self.conn.execute_batch(SCHEMA_V10_BLOCKED)?;
+        }
+        if version < 11 {
+            self.conn.execute_batch(SCHEMA_V11_DNS)?;
         }
         if version < SCHEMA_VERSION {
             self.conn
@@ -1345,6 +1364,76 @@ impl Store {
         }
     }
 
+    /// fold lookups drained from the aggregator into the DNS log, stamped
+    /// `now_ms`, one upsert per (app, host)
+    pub fn record_dns(&mut self, rows: &[(String, String, u64)], now_ms: u64) {
+        if rows.is_empty() {
+            return;
+        }
+        let result = (|| -> rusqlite::Result<()> {
+            let transaction = self.conn.transaction()?;
+            {
+                let mut statement = transaction.prepare_cached(
+                    "INSERT INTO dns_lookups(path, host, first_ms, last_ms, count)
+                     VALUES (?1, ?2, ?3, ?3, ?4)
+                     ON CONFLICT(path, host) DO UPDATE SET
+                     first_ms = MIN(first_ms, ?3), last_ms = MAX(last_ms, ?3), count = count + ?4",
+                )?;
+                for (path, host, count) in rows {
+                    statement.execute(params![path, host, now_ms as i64, *count as i64])?;
+                }
+            }
+            transaction.commit()
+        })();
+        if let Err(error) = result {
+            tracing::warn!("could not record dns lookups: {error}");
+        }
+    }
+
+    /// the most recently looked-up hostnames, newest first
+    pub fn list_dns(&self, limit: u32) -> Vec<DnsLookup> {
+        let result = self
+            .conn
+            .prepare_cached(
+                "SELECT path, host, first_ms, last_ms, count FROM dns_lookups
+                 ORDER BY last_ms DESC LIMIT ?1",
+            )
+            .and_then(|mut statement| {
+                statement
+                    .query_map(params![limit], |r| {
+                        Ok(DnsLookup {
+                            app: AppId(r.get(0)?),
+                            host: r.get(1)?,
+                            first_ms: r.get::<_, i64>(2)? as u64,
+                            last_ms: r.get::<_, i64>(3)? as u64,
+                            count: r.get::<_, i64>(4)? as u64,
+                        })
+                    })?
+                    .collect()
+            });
+        result.unwrap_or_else(|error| {
+            tracing::warn!("could not list dns lookups: {error}");
+            Vec::new()
+        })
+    }
+
+    /// drop dns-log rows last seen before the cutoff, then all but the newest
+    pub fn prune_dns(&self, older_than_ms: u64) {
+        if let Err(e) = self.conn.execute(
+            "DELETE FROM dns_lookups WHERE last_ms < ?1",
+            params![older_than_ms as i64],
+        ) {
+            tracing::warn!("could not prune dns lookups: {e}");
+        }
+        if let Err(e) = self.conn.execute(
+            "DELETE FROM dns_lookups WHERE rowid NOT IN \
+             (SELECT rowid FROM dns_lookups ORDER BY last_ms DESC LIMIT ?1)",
+            params![DNS_KEEP],
+        ) {
+            tracing::warn!("could not bound dns lookups: {e}");
+        }
+    }
+
     /// record (or replace) the user's consent for a plugin
     pub fn set_plugin_grant(
         &self,
@@ -1722,6 +1811,34 @@ mod tests {
         let kept = store.list_blocked(u32::MAX);
         assert_eq!(kept.len(), super::BLOCKED_KEEP as usize);
         assert!(kept.iter().all(|row| row.last_ms >= 1003));
+    }
+
+    #[test]
+    fn dns_lookups_fold_per_app_and_host_and_prune_by_age_and_count() {
+        let mut store = super::Store::open_in_memory().expect("store");
+        let rows = |host: &str, count| vec![("c:\\a.exe".to_string(), host.to_string(), count)];
+        store.record_dns(&rows("example.com", 3), 100);
+        store.record_dns(&rows("example.com", 2), 900);
+        store.record_dns(&[("c:\\b.exe".to_string(), "example.com".to_string(), 1)], 500);
+        store.record_dns(&[], 999);
+
+        let list = store.list_dns(10);
+        assert_eq!(list.len(), 2);
+        assert_eq!((list[0].app.as_str(), list[0].first_ms, list[0].last_ms, list[0].count), ("c:\\a.exe", 100, 900, 5));
+        assert_eq!(list[1].last_ms, 500);
+        assert_eq!(store.list_dns(1).len(), 1);
+
+        store.prune_dns(600);
+        assert_eq!(store.list_dns(10).len(), 1);
+
+        let many: Vec<_> = (0..super::DNS_KEEP as u64 + 3)
+            .map(|n| ("c:\\a.exe".to_string(), format!("h{n}.example"), 1))
+            .collect();
+        for (n, row) in many.iter().enumerate() {
+            store.record_dns(std::slice::from_ref(row), 1000 + n as u64);
+        }
+        store.prune_dns(0);
+        assert_eq!(store.list_dns(u32::MAX).len(), super::DNS_KEEP as usize);
     }
 
     use super::*;
