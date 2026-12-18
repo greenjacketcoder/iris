@@ -739,6 +739,8 @@ fn sample_forever(
     #[cfg(not(has_platform))]
     let mut tracker = Tracker::new(agg);
     let mut watcher = crate::watch::Watcher::default();
+    let mut suspects = crate::suspect::Suspects::default();
+    let mut heuristics = rules.lock().unwrap_or_else(|e| e.into_inner()).heuristics();
 
     // the capture restart paths reassign this, so mutability lives in a local instead of the signature
     #[cfg(has_platform)]
@@ -771,6 +773,11 @@ fn sample_forever(
         #[cfg_attr(not(target_os = "windows"), allow(unused_variables))]
         let any_online = tick.apps.iter().any(|app| app.online);
         let network = baseline_done.then(|| watcher.probe_network()).flatten();
+        // a busy rule store keeps last tick's switches
+        if let Ok(rules) = rules.try_lock() {
+            heuristics = rules.heuristics();
+        }
+        let suspicious = suspects.observe_tick(&tick, heuristics);
         {
             let mut store = store.lock().unwrap_or_else(|e| e.into_inner());
             let alerting = baseline_done;
@@ -781,6 +788,9 @@ fn sample_forever(
                     let alert = store.insert_alert(&kind, tick.at_ms);
                     engine.publish(ServerMessage::Alert(alert));
                 }
+            }
+            for kind in suspicious {
+                engine.publish(ServerMessage::Alert(store.insert_alert(&kind, tick.at_ms)));
             }
             store.record_host_usage(tick.at_ms, &host_usage);
             baseline_done = true;
@@ -889,7 +899,17 @@ fn sample_forever(
             }
         }
         #[cfg(has_platform)]
-        lookups.extend(agg.lock().unwrap_or_else(|e| e.into_inner()).take_fresh_lookups());
+        {
+            let fresh = agg.lock().unwrap_or_else(|e| e.into_inner()).take_fresh_lookups();
+            let alerts = suspects.observe_lookups(&fresh, now, heuristics);
+            if !alerts.is_empty() {
+                let store = store.lock().unwrap_or_else(|e| e.into_inner());
+                for kind in alerts {
+                    engine.publish(ServerMessage::Alert(store.insert_alert(&kind, now)));
+                }
+            }
+            lookups.extend(fresh);
+        }
         if !lookups.is_empty() {
             let alerts = check_domain_feeds(&rules, &mut lookups, &mut flagged_hosts);
             if !alerts.is_empty() {

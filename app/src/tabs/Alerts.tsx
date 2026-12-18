@@ -195,6 +195,11 @@ export function Alerts() {
     gateway_changed: "Gateway changed",
     quota: "Data quota",
     caps_paused: "Download caps",
+    suspicious_port: "Suspicious: known-bad port",
+    beaconing: "Suspicious: regular check-ins",
+    dns_long_name: "Suspicious: very long DNS name",
+    dns_random_name: "Suspicious: random-looking name",
+    dns_flood: "Suspicious: DNS flood",
   } as const;
 
   const watchRow = (a: Alert, k: Extract<Alert["kind"], { kind: "watch" }>) => (

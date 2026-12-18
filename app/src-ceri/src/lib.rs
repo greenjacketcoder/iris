@@ -130,6 +130,8 @@ const MAIN_COMMANDS: &[&str] = &[
     "feed_set_enabled",
     "feed_set_refresh",
     "feed_exception",
+    "heuristics",
+    "set_heuristics",
     "proposal_accept",
     "get_launch_at_login",
     "set_launch_at_login",
@@ -445,6 +447,11 @@ fn commands(app: ceri::App) -> ceri::App {
         .blocking_json_command(
             "feed_exception",
             ceri::command!(|add: bool, entry: String| wait(rulectl::feed_exception(add, entry))),
+        )
+        .blocking_json_command("heuristics", ceri::command!(|| wait(ipc::heuristics())))
+        .blocking_json_command(
+            "set_heuristics",
+            ceri::command!(|heuristics: iris_core::Heuristics| wait(ipc::set_heuristics(heuristics))),
         )
         .blocking_json_command(
             "proposal_accept",

@@ -20,6 +20,7 @@ mod server;
 #[cfg(windows)]
 mod shaper;
 #[cfg(windows)]
+mod suspect;
 mod svc;
 mod tracker;
 mod watch;

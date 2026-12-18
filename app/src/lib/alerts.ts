@@ -13,7 +13,18 @@ export type AlertKind =
   | { kind: "plugin"; source: string; message: string }
   | {
       kind: "watch";
-      reason: "binary_changed" | "traffic_spike" | "new_host" | "gateway_changed" | "quota" | "caps_paused";
+      reason:
+        | "binary_changed"
+        | "traffic_spike"
+        | "new_host"
+        | "gateway_changed"
+        | "quota"
+        | "caps_paused"
+        | "suspicious_port"
+        | "beaconing"
+        | "dns_long_name"
+        | "dns_random_name"
+        | "dns_flood";
       app: string | null;
       message: string;
     };

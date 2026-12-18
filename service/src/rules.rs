@@ -79,6 +79,7 @@ pub struct RuleStore {
     caps: crate::caps::CapStore,
     quotas: crate::quota::QuotaBook,
     feeds: crate::feeds::FeedBook,
+    heuristics: iris_core::Heuristics,
 }
 
 fn mode_path(rules: &Path) -> PathBuf {
@@ -127,6 +128,18 @@ fn current_network() -> Option<NetworkIdentity> {
 }
 
 /// the saved mode, or the notify default when none was saved or it is unreadable
+fn heuristics_path(rules: &Path) -> PathBuf {
+    rules.with_file_name("heuristics.json")
+}
+
+/// the saved suspicious-behaviour switches, or all on
+fn load_heuristics(rules: &Path) -> iris_core::Heuristics {
+    std::fs::read_to_string(heuristics_path(rules))
+        .ok()
+        .and_then(|json| serde_json::from_str(&json).ok())
+        .unwrap_or_default()
+}
+
 fn load_mode(rules: &Path) -> FirewallMode {
     std::fs::read_to_string(mode_path(rules))
         .ok()
@@ -244,6 +257,7 @@ impl RuleStore {
 
         let mode = load_mode(&path);
         let feeds = crate::feeds::FeedBook::open(path.with_file_name("feeds"));
+        let heuristics = load_heuristics(&path);
         let mut store = RuleStore {
             #[cfg(has_platform)]
             wfp,
@@ -258,6 +272,7 @@ impl RuleStore {
             caps: open_caps(),
             quotas: open_quotas(),
             feeds,
+            heuristics,
         };
         store.sync_throttles(now);
         // the reset above lifted the feed filters with everything else
@@ -298,6 +313,18 @@ impl RuleStore {
         let result = self.enforce_mode(self.mode());
         self.unsettled = result.is_err();
         result
+    }
+
+    pub fn heuristics(&self) -> iris_core::Heuristics {
+        self.heuristics
+    }
+
+    /// switch suspicious-behaviour checks on or off. they only warn, so this
+    /// needs no elevation
+    pub fn set_heuristics(&mut self, heuristics: iris_core::Heuristics) -> anyhow::Result<()> {
+        write_atomic(&heuristics_path(&self.path), &serde_json::to_vec(&heuristics)?)?;
+        self.heuristics = heuristics;
+        Ok(())
     }
 
     pub fn feeds(&self) -> iris_core::FeedState {
@@ -1073,6 +1100,18 @@ pub(crate) mod tests {
         assert_eq!(firewall(&mut store).feed_ranges, 0);
         assert!(!store.feed_hit(&"203.0.113.7".parse().unwrap()));
         drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn suspicious_behaviour_switches_start_on_and_are_saved() {
+        let dir = scratch("heuristics");
+        let mut store = open(&dir);
+        assert_eq!(store.heuristics(), iris_core::Heuristics::default());
+        let off = iris_core::Heuristics { beaconing: false, ..iris_core::Heuristics::default() };
+        store.set_heuristics(off).unwrap();
+        drop(store);
+        assert_eq!(open(&dir).heuristics(), off);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

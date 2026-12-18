@@ -180,6 +180,8 @@ pub enum EngineCmd {
     SetFeedRefresh(bool),
     /// add (true) or remove a feed exception
     FeedException(bool, String),
+    GetHeuristics,
+    SetHeuristics(iris_core::Heuristics),
 }
 pub struct Command {
     cmd: EngineCmd,
@@ -292,6 +294,22 @@ pub async fn list_quotas() -> Result<Vec<iris_core::Quota>, String> {
 pub async fn list_feeds() -> Result<iris_core::FeedState, String> {
     match dispatch(EngineCmd::ListFeeds).await? {
         Reply::Feeds(state) => Ok(state),
+        Reply::Error(error) => Err(error),
+        _ => Err("unexpected reply".into()),
+    }
+}
+
+pub async fn heuristics() -> Result<iris_core::Heuristics, String> {
+    match dispatch(EngineCmd::GetHeuristics).await? {
+        Reply::Heuristics(heuristics) => Ok(heuristics),
+        Reply::Error(error) => Err(error),
+        _ => Err("unexpected reply".into()),
+    }
+}
+
+pub async fn set_heuristics(heuristics: iris_core::Heuristics) -> Result<(), String> {
+    match dispatch(EngineCmd::SetHeuristics(heuristics)).await? {
+        Reply::Ok => Ok(()),
         Reply::Error(error) => Err(error),
         _ => Err("unexpected reply".into()),
     }
@@ -874,6 +892,8 @@ async fn session(app: &AppHandle, rx: &mut mpsc::Receiver<Command>) -> anyhow::R
                     EngineCmd::SetFeedRefresh(enabled) => ClientMessage::SetFeedRefresh { req, enabled },
                     EngineCmd::FeedException(true, entry) => ClientMessage::AddFeedException { req, entry },
                     EngineCmd::FeedException(false, entry) => ClientMessage::RemoveFeedException { req, entry },
+                    EngineCmd::GetHeuristics => ClientMessage::GetHeuristics { req },
+                    EngineCmd::SetHeuristics(heuristics) => ClientMessage::SetHeuristics { req, heuristics },
                 };
                 pending.insert(req, command.resp);
                 if let Err(e) = transport::write_frame(&mut send, &msg).await {
