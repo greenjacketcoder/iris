@@ -1,6 +1,8 @@
 import { createSignal } from "solid-js";
 import { invoke, listen } from "./host";
 import { fileName } from "./path";
+import { engine } from "./engine";
+import type { FirewallMode } from "./rules";
 
 export type AlertKind =
   | {
@@ -140,7 +142,14 @@ export { alerts };
 export const unackedCount = () =>
   alerts().reduce((count, a) => a.acknowledged ? count : count + 1, 0);
 
-export const needsDecision = (alert: Alert): boolean =>
+// the engine's mode, from its ticks; none until the first one lands
+export const firewallMode = (): FirewallMode | undefined => engine.tick()?.mode;
+
+// only Ask holds a connection for an answer; in Notify or Lockdown a first
+// connection is a plain notice. an unknown mode counts as Ask, so nothing that
+// may be held is ever read away unanswered. mirrors decides_in in notify.rs
+export const needsDecision = (alert: Alert, mode: FirewallMode | undefined = firewallMode()): boolean =>
+  (mode === undefined || mode === "ask") &&
   !alert.acknowledged &&
   alert.kind.kind === "new_app" &&
   alert.kind.remote !== null &&
@@ -164,6 +173,24 @@ export const visibleDecisionPrompts = (
     .filter((alert) => needsDecision(alert) && !dismissed.has(alert.id))
     .slice(0, limit)
     .reverse();
+
+export type InfoRank = "new_app" | "normal" | "urgent";
+export type InfoCard = { id: number; title: string; body: string; rank: InfoRank };
+const RANKS: InfoRank[] = ["new_app", "normal", "urgent"];
+
+// the `room` info cards worth showing: higher ranks first, then the newest,
+// kept in arrival order so the stack does not reshuffle
+export const visibleInfoCards = (info: InfoCard[], room: number): InfoCard[] => {
+  if (room <= 0) return [];
+  const chosen = new Set(
+    info
+      .map((card, index) => ({ card, index }))
+      .sort((a, b) => RANKS.indexOf(b.card.rank) - RANKS.indexOf(a.card.rank) || b.index - a.index)
+      .slice(0, room)
+      .map(({ card }) => card.id),
+  );
+  return info.filter((card) => chosen.has(card.id));
+};
 
 // the one host a prompt answer may be limited to; an unspecified address
 // names no host
@@ -202,11 +229,8 @@ export async function ackAlert(id: number): Promise<void> {
 }
 
 export async function ackAll(): Promise<void> {
-  // only Ask mode holds a connection until its prompt is answered; in Notify or
-  // Lockdown nothing waits, so those prompts are plain notices and can be read
-  const asking = await invoke<string>("firewall_mode").then((m) => m === "ask", () => true);
   const ids = alerts()
-    .filter((x) => !x.acknowledged && !(asking && needsDecision(x)))
+    .filter((x) => !x.acknowledged && !needsDecision(x))
     .map((x) => x.id);
   if (ids.length === 0) return;
   const acked = new Set<number>();

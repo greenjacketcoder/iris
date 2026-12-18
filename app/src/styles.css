@@ -609,6 +609,24 @@ html {
 .connection-prompt.info {
   grid-template-rows: 48px auto;
 }
+.connection-prompt.urgent {
+  border-color: var(--danger-line);
+}
+.connection-prompt.urgent .prompt-mark {
+  border-color: var(--danger-line);
+  background: var(--danger-fill);
+  color: var(--danger-ink);
+}
+.connection-prompt.leaving {
+  animation: card-out 160ms ease-in forwards;
+  pointer-events: none;
+}
+@keyframes card-out {
+  to {
+    opacity: 0;
+    transform: translateX(12px);
+  }
+}
 .prompt-body {
   margin: 0;
   padding: var(--s3) var(--s4);
@@ -625,8 +643,36 @@ html {
   background: var(--chrome);
   app-region: drag;
 }
+.connection-prompt > header:has(.prompt-open) {
+  grid-template-columns: 30px 1fr auto 24px;
+}
 .connection-prompt > header button {
+  position: relative;
   app-region: no-drag;
+}
+/* a ~40px target around small controls without growing the card */
+.connection-prompt > header button::after,
+.prompt-options .seg button::after {
+  content: "";
+  position: absolute;
+  inset: -9px;
+  app-region: no-drag;
+}
+.prompt-open::after {
+  inset: -8px -4px;
+}
+.prompt-open {
+  height: 24px;
+  padding: 0 var(--s3);
+  border: 1px solid var(--line2);
+  border-radius: var(--r);
+  background: var(--key);
+  color: var(--text);
+  font: 600 var(--fz-sm) var(--ui);
+  cursor: pointer;
+}
+.prompt-open:hover {
+  background: var(--key-lit);
 }
 .connection-prompt header > span:nth-child(2),
 .prompt-app > span {
@@ -637,6 +683,7 @@ html {
 .connection-prompt header b {
   font-size: var(--fz-ui);
   font-weight: 600;
+  text-wrap: balance;
 }
 .connection-prompt header small {
   color: var(--muted);
@@ -731,12 +778,21 @@ html {
 }
 .prompt-options .seg {
   min-width: 0;
+  /* visible so each button's hit area can reach past the bar */
+  overflow: visible;
+}
+.prompt-options .seg button:first-child {
+  border-radius: var(--r) 0 0 var(--r);
+}
+.prompt-options .seg button:last-child {
+  border-radius: 0 var(--r) var(--r) 0;
 }
 .prompt-options .seg:last-child {
   flex: none;
   margin-left: auto;
 }
 .prompt-options .seg button {
+  position: relative;
   height: 22px;
   padding: 0 var(--s2);
   font-size: var(--fz-cap);
@@ -1474,6 +1530,11 @@ html {
   margin-top: var(--s2);
   font-size: var(--fz-sm);
   color: var(--err);
+}
+.set-confirm {
+  display: flex;
+  flex: none;
+  gap: var(--s2);
 }
 .tool-note {
   margin-top: var(--s2);

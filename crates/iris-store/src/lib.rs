@@ -562,8 +562,14 @@ impl Store {
 
     /// persist one monitor tick and return newly seen apps
     pub fn record_tick(&mut self, tick: &StatsTick) -> Vec<AppId> {
+        self.record_tick_with(tick, |_| false)
+    }
+
+    /// as [`Store::record_tick`], but an unknown app `unseen` picks out is not
+    /// recorded as seen yet, so a later tick can still report it as fresh
+    pub fn record_tick_with(&mut self, tick: &StatsTick, unseen: impl Fn(&iris_core::AppSample) -> bool) -> Vec<AppId> {
         let minute = Granularity::Minute.bucket_start(tick.at_ms) as i64;
-        match self.record_tick_transaction(tick, minute) {
+        match self.record_tick_transaction(tick, minute, &unseen) {
             Ok(apps) => apps,
             Err(error) => {
                 tracing::warn!("could not record monitor tick: {error}");
@@ -582,6 +588,7 @@ impl Store {
         &mut self,
         tick: &StatsTick,
         minute: i64,
+        unseen: &dyn Fn(&iris_core::AppSample) -> bool,
     ) -> rusqlite::Result<Vec<AppId>> {
         let unwritten = self.unwritten.get_mut();
         let ended = unwritten.minute != minute;
@@ -666,7 +673,7 @@ impl Store {
                             continue;
                         };
                         refresh.execute(params![path, name, seen])?;
-                    } else if insert.execute(params![path, tick.at_ms as i64, name])? > 0 {
+                    } else if !unseen(app) && insert.execute(params![path, tick.at_ms as i64, name])? > 0 {
                         fresh.push(app.app.clone());
                     }
                 }

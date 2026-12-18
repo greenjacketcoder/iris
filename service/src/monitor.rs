@@ -782,7 +782,8 @@ fn sample_forever(
         let suspicious = suspects.observe_tick(&tick, heuristics);
         {
             let mut store = store.lock().unwrap_or_else(|e| e.into_inner());
-            let fresh_apps = store.record_tick(&tick);
+            let quiet = heuristics.quiet_localhost;
+            let fresh_apps = store.record_tick_with(&tick, |app| quiet && loopback_only(app));
             let host_usage = tracker.take_host_usage();
             if baseline_done {
                 for kind in watcher.observe(&tick, &host_usage, network, &store) {
@@ -799,11 +800,13 @@ fn sample_forever(
             baseline_done = true;
             for app in &tick.apps {
                 if alerting && app.online && fresh_apps.contains(&app.app) {
-                    let connection = app
-                        .processes
-                        .iter()
-                        .flat_map(|process| &process.conns)
-                        .next();
+                    let mut conns = app.processes.iter().flat_map(|process| &process.conns);
+                    // with localhost apps quiet, name the outside address that made this one count
+                    let connection = if quiet {
+                        conns.clone().find(|conn| !is_loopback(conn.remote.addr)).or_else(|| conns.next())
+                    } else {
+                        conns.next()
+                    };
                     let alert = store.insert_alert(
                         &AlertKind::NewApp {
                             app: app.app.clone(),
@@ -997,5 +1000,109 @@ fn check_quotas(engine: &Engine, rules: &Mutex<RuleStore>, store: &Mutex<Store>,
     for kind in reached {
         let alert = store.insert_alert(&kind, now);
         engine.publish(ServerMessage::Alert(alert));
+    }
+}
+
+/// this PC's own loopback, IPv4-mapped forms included. LAN, link-local and
+/// multicast addresses are elsewhere, so they never count
+fn is_loopback(addr: IpAddr) -> bool {
+    match addr {
+        IpAddr::V4(v4) => v4.is_loopback(),
+        IpAddr::V6(v6) => v6.is_loopback() || v6.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback()),
+    }
+}
+
+/// an app whose every connection goes out to loopback. an inbound one counts
+/// as reachable from outside: a connection row carries no bind address, so a
+/// listener on 0.0.0.0 cannot be told from one on 127.0.0.1
+fn loopback_only(app: &AppSample) -> bool {
+    let mut conns = app.processes.iter().flat_map(|process| &process.conns).peekable();
+    conns.peek().is_some()
+        && conns.all(|conn| conn.direction == iris_core::Direction::Outbound && is_loopback(conn.remote.addr))
+}
+
+#[cfg(test)]
+mod localhost_tests {
+    use super::{is_loopback, loopback_only};
+    use iris_core::{AppId, AppSample, ByteCounts, Conn, ConnState, Direction, Endpoint, ProcSample, Protocol, StatsTick};
+    use iris_store::Store;
+
+    fn app(conns: &[(&str, Direction)]) -> AppSample {
+        AppSample {
+            app: AppId::from_path("c:/tools/relay.exe"),
+            name: None,
+            rate_sent: 0,
+            rate_recv: 0,
+            total: ByteCounts::default(),
+            connections: conns.len() as u32,
+            online: true,
+            hosts: Vec::new(),
+            processes: vec![ProcSample {
+                pid: 1,
+                service: None,
+                rate_sent: 0,
+                rate_recv: 0,
+                total: ByteCounts::default(),
+                online: true,
+                conns: conns
+                    .iter()
+                    .map(|&(addr, direction)| Conn {
+                        remote: Endpoint { addr: addr.parse().unwrap(), port: 8080, protocol: Protocol::Tcp },
+                        host: None,
+                        local_port: 50000,
+                        direction,
+                        state: ConnState::Active,
+                        rate_sent: 0,
+                        rate_recv: 0,
+                    })
+                    .collect(),
+            }],
+        }
+    }
+
+    fn tick(at_ms: u64, app: AppSample) -> StatsTick {
+        StatsTick { at_ms, total_rate_sent: 0, total_rate_recv: 0, apps: vec![app], adapters: Vec::new(), mode: Default::default() }
+    }
+
+    /// what the monitor counts as fresh with the switch at `quiet`
+    fn fresh(store: &mut Store, tick: &StatsTick, quiet: bool) -> usize {
+        store.record_tick_with(tick, |app| quiet && loopback_only(app)).len()
+    }
+
+    #[test]
+    fn treats_every_loopback_form_as_this_pc_and_nothing_else() {
+        for addr in ["127.0.0.1", "127.8.9.10", "::1", "::ffff:127.0.0.1"] {
+            assert!(is_loopback(addr.parse().unwrap()), "{addr}");
+        }
+        for addr in ["192.168.1.10", "169.254.1.1", "224.0.0.251", "fe80::1", "ff02::fb", "8.8.8.8", "::ffff:8.8.8.8"] {
+            assert!(!is_loopback(addr.parse().unwrap()), "{addr}");
+        }
+    }
+
+    #[test]
+    fn a_localhost_only_app_is_quiet_only_with_the_switch_on() {
+        let local = tick(1_000, app(&[("127.0.0.1", Direction::Outbound), ("::1", Direction::Outbound)]));
+        assert_eq!(fresh(&mut Store::open_in_memory().unwrap(), &local, false), 1);
+        assert_eq!(fresh(&mut Store::open_in_memory().unwrap(), &local, true), 0);
+    }
+
+    #[test]
+    fn a_quiet_app_still_alerts_when_it_first_reaches_outside() {
+        let mut store = Store::open_in_memory().unwrap();
+        let local = tick(1_000, app(&[("127.0.0.1", Direction::Outbound)]));
+        assert_eq!(fresh(&mut store, &local, true), 0);
+        assert!(store.list_apps().is_empty(), "not counted as seen");
+        let outside = tick(2_000, app(&[("127.0.0.1", Direction::Outbound), ("203.0.113.7", Direction::Outbound)]));
+        assert_eq!(fresh(&mut store, &outside, true), 1);
+        assert_eq!(fresh(&mut store, &outside, true), 0, "and only once");
+    }
+
+    #[test]
+    fn a_listener_reached_from_loopback_still_alerts() {
+        // the peer is local, but the bind may be 0.0.0.0, reachable from the LAN
+        let inbound = tick(1_000, app(&[("127.0.0.1", Direction::Inbound)]));
+        assert_eq!(fresh(&mut Store::open_in_memory().unwrap(), &inbound, true), 1);
+        let lan = tick(1_000, app(&[("192.168.1.20", Direction::Outbound)]));
+        assert_eq!(fresh(&mut Store::open_in_memory().unwrap(), &lan, true), 1);
     }
 }

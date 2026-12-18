@@ -1,5 +1,5 @@
 import { createEffect, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
-import { invoke } from "./lib/host";
+import { invoke, listen } from "./lib/host";
 import { Titlebar } from "./components/Titlebar";
 import { Icon } from "./components/Icon";
 import { createTheme } from "./lib/theme";
@@ -86,6 +86,11 @@ export function App() {
     initEngine();
     initAlerts();
     initQuota();
+    // a card's Open lands here, whether this page was open or just loaded
+    const openAlerts = () =>
+      void invoke<boolean>("take_open_alerts").then((open) => open && setTab("alerts"), () => undefined);
+    openAlerts();
+    void listen("open-alerts", openAlerts);
   });
 
   // the tab list depends on the plugin catalog, so load it with the engine
