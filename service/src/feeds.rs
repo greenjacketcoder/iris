@@ -203,6 +203,11 @@ pub fn download(feed: &FeedSource) -> Result<String, String> {
         .build()
         .into();
     let mut response = agent.get(feed.url).call().map_err(|error| format!("download failed: {error}"))?;
+    // with redirects off ureq hands back a 3xx as success, and its empty body
+    // would parse as an empty list and silently unblock the feed
+    if response.status() != 200 {
+        return Err(format!("download failed: the server answered {}", response.status()));
+    }
     response
         .body_mut()
         .with_config()
