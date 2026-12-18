@@ -18,10 +18,10 @@ path = "src/main.rs"
 devtools = []
 
 [build-dependencies]
-ceri-build = { git = "https://github.com/zeo/ceri", rev = "93620368cafa3bcec0ac39868359a8ffe3be38ca" }
+ceri-build = { git = "https://github.com/zeo/ceri", rev = "a6c3ae2f66b29b2d633bf91751f13ddcbfc6e6a6" }
 
 [dependencies]
-ceri = { git = "https://github.com/zeo/ceri", rev = "93620368cafa3bcec0ac39868359a8ffe3be38ca" }
+ceri = { git = "https://github.com/zeo/ceri", rev = "a6c3ae2f66b29b2d633bf91751f13ddcbfc6e6a6" }
 iris-core = { workspace = true }
 iris-ipc = { workspace = true, features = ["transport"] }
 tokio = { workspace = true }
@@ -35,7 +35,7 @@ tracing-subscriber = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 png = "0.18"
-windows = { version = "0.62", features = [
+windows = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Storage_FileSystem",
     "Win32_System_Registry",
