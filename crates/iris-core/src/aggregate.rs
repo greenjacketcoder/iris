@@ -53,8 +53,14 @@ pub struct Aggregator {
     /// this window's bytes per app path, then per (remote address, local
     /// port); emptied every flush
     remotes: HashMap<String, HashMap<(IpAddr, u16), ByteCounts>>,
+    /// DNS lookups per (app path, host) since the last [`Aggregator::take_lookups`]
+    lookups: HashMap<(String, String), u64>,
     window_start: Instant,
 }
+
+/// most distinct (app, host) pairs held between drains; a lookup storm past
+/// this is dropped rather than growing memory
+const LOOKUPS_CAP: usize = 4096;
 
 struct PidAccum {
     path: String,
@@ -75,6 +81,7 @@ impl Aggregator {
             procs: HashMap::new(),
             adapters: BTreeMap::new(),
             remotes: HashMap::new(),
+            lookups: HashMap::new(),
             window_start: now,
         }
     }
@@ -137,6 +144,25 @@ impl Aggregator {
         } else {
             self.remotes.insert(path.to_string(), HashMap::from([(key, delta)]));
         }
+    }
+
+    /// count one DNS lookup of `host` by the app at `path`; repeats fold into
+    /// a count and the host is lowercased without its trailing dot
+    pub fn record_lookup(&mut self, path: &str, host: &str) {
+        let host = host.trim().trim_end_matches('.').to_ascii_lowercase();
+        if host.is_empty() {
+            return;
+        }
+        let key = (path.to_string(), host);
+        if self.lookups.len() >= LOOKUPS_CAP && !self.lookups.contains_key(&key) {
+            return;
+        }
+        *self.lookups.entry(key).or_default() += 1;
+    }
+
+    /// the lookups counted since the last call, as (app path, host, count)
+    pub fn take_lookups(&mut self) -> Vec<(String, String, u64)> {
+        self.lookups.drain().map(|((path, host), count)| (path, host, count)).collect()
     }
 
     /// ensure a process is tracked even with no bytes yet (it only holds open
@@ -411,5 +437,36 @@ mod tests {
         assert_eq!(agg.flush(at(t0, 1000)).procs[0].rate_sent, 1000);
         agg.record(1, "c:/x.exe", None, ETH, 1000, 0);
         assert_eq!(agg.flush(at(t0, 2000)).procs[0].rate_sent, 1000);
+    }
+
+    #[test]
+    fn repeated_lookups_fold_into_one_counted_row_and_drain_once() {
+        let mut agg = Aggregator::new(Instant::now());
+        agg.record_lookup("c:/x.exe", "Example.COM.");
+        agg.record_lookup("c:/x.exe", "example.com");
+        agg.record_lookup("c:/y.exe", "example.com");
+        agg.record_lookup("c:/x.exe", "  ");
+        let mut rows = agg.take_lookups();
+        rows.sort();
+        assert_eq!(
+            rows,
+            vec![
+                ("c:/x.exe".to_string(), "example.com".to_string(), 2),
+                ("c:/y.exe".to_string(), "example.com".to_string(), 1),
+            ]
+        );
+        assert!(agg.take_lookups().is_empty());
+    }
+
+    #[test]
+    fn a_lookup_storm_stops_growing_at_the_cap_but_known_pairs_still_count() {
+        let mut agg = Aggregator::new(Instant::now());
+        for i in 0..LOOKUPS_CAP + 10 {
+            agg.record_lookup("c:/x.exe", &format!("h{i}.example"));
+        }
+        agg.record_lookup("c:/x.exe", "h0.example");
+        let rows = agg.take_lookups();
+        assert_eq!(rows.len(), LOOKUPS_CAP);
+        assert_eq!(rows.iter().find(|r| r.1 == "h0.example").unwrap().2, 2);
     }
 }

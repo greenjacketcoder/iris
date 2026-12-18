@@ -71,7 +71,9 @@ impl Monitor {
         let last_event_ms = Arc::new(AtomicU64::new(now_ms()));
 
         // byte counts, required
-        let net_agg = agg;
+        let net_agg = agg.clone();
+        let dns_agg = agg;
+        let dns_cache = cache.clone();
         let net_cache = cache.clone();
         let net_adapters = adapters.clone();
         let net_stamp = last_event_ms.clone();
@@ -98,7 +100,7 @@ impl Monitor {
 
         // DNS names, best effort; the connection view still works on raw ip
         let dns_cb = move |record: &EventRecord, locator: &SchemaLocator| {
-            on_dns_event(record, locator, &dns_map);
+            on_dns_event(record, locator, &dns_map, &dns_agg, &dns_cache);
         };
         let dns_provider = Provider::by_guid(DNS_CLIENT_GUID)
             .add_callback(dns_cb)
@@ -246,7 +248,13 @@ fn on_net_event(
     }
 }
 
-fn on_dns_event(record: &EventRecord, locator: &SchemaLocator, map: &DnsMap) {
+fn on_dns_event(
+    record: &EventRecord,
+    locator: &SchemaLocator,
+    map: &DnsMap,
+    agg: &Arc<Mutex<Aggregator>>,
+    cache: &Arc<Mutex<PidCache>>,
+) {
     if record.event_id() != DNS_QUERY_COMPLETE {
         return;
     }
@@ -260,4 +268,9 @@ fn on_dns_event(record: &EventRecord, locator: &SchemaLocator, map: &DnsMap) {
     };
     let results: String = parser.try_parse("QueryResults").unwrap_or_default();
     dns::record_results(map, &host, &results);
+    // the event is written by the asking process, so its pid names the app
+    let path = cache.lock().ok().and_then(|mut c| c.resolve(record.process_id()));
+    if let (Some(path), Ok(mut a)) = (path, agg.lock()) {
+        a.record_lookup(&path, &host);
+    }
 }
