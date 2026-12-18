@@ -93,8 +93,9 @@ export function dayRange(from: string, to: string): [number | null, number | nul
     const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
     if (!m) return null;
     const [y, mo, d] = [Number(m[1]), Number(m[2]) - 1, Number(m[3])];
-    const date = new Date(y, mo, d + plus);
-    return date.getMonth() === mo || plus ? date.getTime() : null;
+    // reject overflow dates like 2026-13-40, which Date silently rolls over
+    if (new Date(y, mo, d).getMonth() !== mo) return null;
+    return new Date(y, mo, d + plus).getTime();
   };
   return [day(from, 0), day(to, 1)];
 }
