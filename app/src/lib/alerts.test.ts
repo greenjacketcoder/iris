@@ -8,6 +8,7 @@ import {
   decisionAlreadySettled,
   needsDecision,
   needsNativeNotification,
+  visibleInfoCards,
   promptHost,
   visibleDecisionPrompts,
   type Alert,
@@ -40,6 +41,21 @@ describe("needsDecision", () => {
         kind: { ...pending.kind, remote: null },
       }),
     ).toBe(false);
+  });
+
+  it("asks only in Ask mode, and treats an unknown mode as Ask", () => {
+    expect(needsDecision(pending, "ask")).toBe(true);
+    expect(needsDecision(pending, undefined)).toBe(true);
+    expect(needsDecision(pending, "notify")).toBe(false);
+    expect(needsDecision(pending, "lockdown")).toBe(false);
+  });
+
+  it("shows suspicious cards ahead of new-app cards, in arrival order", () => {
+    const card = (id: number, rank: "new_app" | "normal" | "urgent") => ({ id, title: "", body: "", rank });
+    const info = [card(1, "urgent"), card(2, "new_app"), card(3, "normal"), card(4, "new_app"), card(5, "urgent")];
+    expect(visibleInfoCards(info, 2).map((c) => c.id)).toEqual([1, 5]);
+    expect(visibleInfoCards(info, 4).map((c) => c.id)).toEqual([1, 3, 4, 5]);
+    expect(visibleInfoCards(info, 0)).toEqual([]);
   });
 
   it("uses the actionable prompt without also raising a generic notification", () => {

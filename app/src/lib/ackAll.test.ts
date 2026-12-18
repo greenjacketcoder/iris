@@ -3,6 +3,8 @@ import { invoke } from "./host";
 import { ackAll, alerts, refreshAlerts, type Alert } from "./alerts";
 
 vi.mock("./host", () => ({ invoke: vi.fn(), listen: vi.fn() }));
+let mode: string | undefined;
+vi.mock("./engine", () => ({ engine: { tick: () => (mode ? { mode } : null) } }));
 
 const prompt = {
   id: 1,
@@ -16,10 +18,10 @@ const prompt = {
   },
 } satisfies Alert;
 
-async function withMode(mode: string) {
+async function withMode(next: string | undefined) {
+  mode = next;
   vi.mocked(invoke).mockReset().mockImplementation(async (name) => {
     if (name === "list_alerts") return [prompt];
-    if (name === "firewall_mode") return mode;
     return undefined;
   });
   await refreshAlerts();
@@ -38,4 +40,9 @@ it("leaves held connection prompts for an answer in ask mode", async () => {
   await withMode("ask");
   expect(invoke).not.toHaveBeenCalledWith("ack_alert", { id: 1 });
   expect(alerts()[0].acknowledged).toBe(false);
+});
+
+it("leaves prompts unread while the mode is not yet known", async () => {
+  await withMode(undefined);
+  expect(invoke).not.toHaveBeenCalledWith("ack_alert", { id: 1 });
 });

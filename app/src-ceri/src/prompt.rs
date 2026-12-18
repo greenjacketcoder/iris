@@ -19,8 +19,8 @@ const CARD_GAP: f64 = 10.0;
 const EDGE_MARGIN: i32 = 18;
 /// cards in the stack at once; keep in sync with the page
 const MAX_CARDS: usize = 3;
-/// info cards held for the host; older ones give way to newer
-const MAX_INFO: usize = 3;
+/// info cards held for the host; the oldest of the lowest rank gives way
+const MAX_INFO: usize = 6;
 /// a host whose page has not reported its cards by now failed to load
 const LOAD_TIMEOUT: Duration = Duration::from_secs(5);
 const WATCH_POLL: Duration = Duration::from_secs(1);
@@ -55,6 +55,7 @@ pub struct InfoCard {
     id: u64,
     title: String,
     body: String,
+    rank: crate::notify::Rank,
 }
 
 /// everything the host page shows, in one read
@@ -114,35 +115,82 @@ pub fn show(app: &ceri::AppHandle, alert: &Alert) {
 }
 
 /// pending decisions came back with a reconnect; cards the user set aside
-/// stay aside until the app asks again
+/// stay aside until the app asks again. only Ask holds anything to decide,
+/// so any other mode, or one not yet known, restores nothing
 pub fn restore(app: &ceri::AppHandle, prompts: &[Alert]) {
     let set_aside = STATE.set_aside.lock().unwrap_or_else(|error| error.into_inner());
-    let waiting = any_waiting(prompts.to_vec(), &set_aside);
+    let waiting = any_waiting(crate::notify::mode(), prompts.to_vec(), &set_aside);
     drop(set_aside);
     if waiting {
         request_host(app);
     }
 }
 
-fn any_waiting(prompts: Vec<Alert>, set_aside: &HashSet<i64>) -> bool {
-    newest_per_app(prompts).iter().any(|alert| !set_aside.contains(&alert.id))
+fn any_waiting(mode: Option<iris_core::FirewallMode>, prompts: Vec<Alert>, set_aside: &HashSet<i64>) -> bool {
+    mode == Some(iris_core::FirewallMode::Ask)
+        && newest_per_app(prompts).iter().any(|alert| !set_aside.contains(&alert.id))
 }
 
-/// queue a short-lived card that needs no answer
-pub fn push_info(app: &ceri::AppHandle, title: String, body: String) {
+/// the firewall mode changed: a live host re-reads which decisions it shows
+pub fn mode_changed(app: &ceri::AppHandle) {
+    if STATE.open.load(Ordering::Acquire) {
+        app.emit("connection-prompts-refresh", ());
+    }
+}
+
+/// queue a short-lived card that needs no answer; its id, unless snoozed
+pub fn push_info(app: &ceri::AppHandle, title: String, body: String, rank: crate::notify::Rank) -> Option<u64> {
     let state = &*STATE;
     if state.snoozed.load(Ordering::Acquire) {
-        return;
+        return None;
     }
     let id = state.next_info.fetch_add(1, Ordering::Relaxed);
     {
         let mut info = state.info.lock().unwrap_or_else(|error| error.into_inner());
-        info.push_back(InfoCard { id, title, body });
-        while info.len() > MAX_INFO {
-            info.pop_front();
-        }
+        info.push_back(InfoCard { id, title, body, rank });
+        evict(&mut info);
     }
     request_host(app);
+    Some(id)
+}
+
+/// drop the oldest of the lowest-ranked cards until the queue fits
+fn evict(info: &mut VecDeque<InfoCard>) {
+    while info.len() > MAX_INFO {
+        let lowest = info.iter().map(|card| card.rank).min();
+        let Some(index) = info.iter().position(|card| Some(card.rank) == lowest) else {
+            return;
+        };
+        info.remove(index);
+    }
+}
+
+/// whether an info card is still queued or on screen
+pub fn has_info(id: u64) -> bool {
+    STATE
+        .info
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .iter()
+        .any(|card| card.id == id)
+}
+
+/// rewrite a queued card in place, so a growing batch stays one card
+pub fn update_info(app: &ceri::AppHandle, id: u64, title: String, body: String) {
+    let updated = STATE
+        .info
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .iter_mut()
+        .find(|card| card.id == id)
+        .map(|card| {
+            card.title = title;
+            card.body = body;
+        })
+        .is_some();
+    if updated {
+        request_host(app);
+    }
 }
 
 fn request_host(app: &ceri::AppHandle) {
@@ -303,6 +351,8 @@ pub async fn prompt_cards() -> PromptCards {
         Err(error) => (Vec::new(), Some(error)),
     };
     let state = &*STATE;
+    // outside Ask nothing waits on an answer, so no decision card shows
+    let decisions = if crate::notify::mode() == Some(iris_core::FirewallMode::Ask) { decisions } else { Vec::new() };
     let set_aside = state.set_aside.lock().unwrap_or_else(|error| error.into_inner());
     let decisions = newest_per_app(decisions)
         .into_iter()
@@ -326,7 +376,7 @@ pub async fn prompt_cards() -> PromptCards {
 /// one card per app and direction, the newest: answering it decides what that
 /// app is waiting on, and an answer limited to one host lets the rest ask again
 fn newest_per_app(mut alerts: Vec<Alert>) -> Vec<Alert> {
-    alerts.retain(crate::notify::needs_decision);
+    alerts.retain(crate::notify::is_prompt);
     alerts.sort_by_key(|alert| std::cmp::Reverse(alert.id));
     let mut seen = HashSet::new();
     alerts.retain(|alert| match &alert.kind {
@@ -665,8 +715,12 @@ fn trailing_edge(origin: i32, available: u32, extent: f64, margin: i32) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::{
-        any_waiting, corner_position, host_size, newest_per_app, physical_rects, stack_height, trailing_edge, HitRect,
+        any_waiting, corner_position, evict, host_size, newest_per_app, physical_rects, stack_height, trailing_edge,
+        HitRect, InfoCard, MAX_INFO,
     };
+    use crate::notify::Rank;
+    use iris_core::FirewallMode;
+    use std::collections::VecDeque;
     use iris_core::{Alert, AlertKind, AppId, Direction, Endpoint, Protocol};
     use std::collections::HashSet;
 
@@ -703,11 +757,37 @@ mod tests {
             prompt(3, "chat.exe", Direction::Outbound),
             prompt(2, "game.exe", Direction::Outbound),
         ];
+        let ask = Some(FirewallMode::Ask);
         let everything: HashSet<i64> = [3, 2].into_iter().collect();
-        assert!(!any_waiting(prompts.clone(), &everything));
+        assert!(!any_waiting(ask, prompts.clone(), &everything));
         let one: HashSet<i64> = [3].into_iter().collect();
-        assert!(any_waiting(prompts.clone(), &one));
-        assert!(!any_waiting(Vec::new(), &HashSet::new()));
+        assert!(any_waiting(ask, prompts.clone(), &one));
+        assert!(!any_waiting(ask, Vec::new(), &HashSet::new()));
+    }
+
+    #[test]
+    fn a_reconnect_restores_decisions_only_in_ask_mode() {
+        let prompts = vec![prompt(1, "chat.exe", Direction::Outbound)];
+        assert!(any_waiting(Some(FirewallMode::Ask), prompts.clone(), &HashSet::new()));
+        assert!(!any_waiting(Some(FirewallMode::Notify), prompts.clone(), &HashSet::new()));
+        assert!(!any_waiting(Some(FirewallMode::Lockdown), prompts.clone(), &HashSet::new()));
+        // the mode arrives with the engine; until it does, nothing is asked
+        assert!(!any_waiting(None, prompts, &HashSet::new()));
+    }
+
+    #[test]
+    fn a_full_queue_drops_new_apps_before_urgent_cards() {
+        let card = |id: u64, rank| InfoCard { id, title: String::new(), body: String::new(), rank };
+        let mut info: VecDeque<InfoCard> = (0..MAX_INFO as u64).map(|id| card(id, Rank::Normal)).collect();
+        info[2].rank = Rank::NewApp;
+        info.push_back(card(90, Rank::Urgent));
+        evict(&mut info);
+        assert_eq!(info.len(), MAX_INFO);
+        assert!(info.iter().all(|card| card.id != 2), "the new-app card went first");
+        info.push_back(card(91, Rank::Normal));
+        evict(&mut info);
+        assert!(info.iter().all(|card| card.id != 0), "then the oldest normal one");
+        assert!(info.iter().any(|card| card.id == 90));
     }
 
     #[test]
