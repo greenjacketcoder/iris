@@ -192,11 +192,12 @@ impl FeedBook {
         }
     }
 
-    /// never block or alert on `entry` (an address or network) again
-    pub fn add_exception(&mut self, entry: &str) -> anyhow::Result<()> {
+    /// never block or alert on `entry` (an address, network or domain) again.
+    /// false if it already was an exception
+    pub fn add_exception(&mut self, entry: &str) -> anyhow::Result<bool> {
         let entry = parse_exception(entry).map_err(anyhow::Error::msg)?.to_string();
         if self.saved.exceptions.contains(&entry) {
-            return Ok(());
+            return Ok(false);
         }
         if self.saved.exceptions.len() >= EXCEPTIONS_MAX {
             anyhow::bail!("there are already {EXCEPTIONS_MAX} exceptions");
@@ -204,7 +205,7 @@ impl FeedBook {
         self.saved.exceptions.push(entry);
         self.save()?;
         self.merge();
-        Ok(())
+        Ok(true)
     }
 
     /// let the feeds block `entry` again. true if it was an exception
@@ -372,8 +373,8 @@ mod tests {
         let mut book = FeedBook::open(dir.clone());
         book.import("feodo", "198.51.100.7\n198.51.100.8\n", 0).unwrap();
         book.import("cins", "198.51.100.7\n203.0.113.7\n", 0).unwrap();
-        book.add_exception("198.51.100.7").unwrap();
-        book.add_exception("198.51.100.7/32").unwrap();
+        assert!(book.add_exception("198.51.100.7").unwrap());
+        assert!(!book.add_exception("198.51.100.7/32").unwrap());
         assert!(book.add_exception("not an address").is_err());
         assert!(!book.contains(&"198.51.100.7".parse().unwrap()));
         assert!(book.contains(&"198.51.100.8".parse().unwrap()));
