@@ -21,7 +21,6 @@ authors = ["rot <96458554+zeo@users.noreply.github.com>"]
 iris-core = { path = "crates/iris-core" }
 iris-ipc = { path = "crates/iris-ipc" }
 iris-platform-win = { path = "crates/iris-platform-win" }
-iris-plugin = { path = "crates/iris-plugin" }
 iris-store = { path = "crates/iris-store" }
 
 serde = { version = "1", features = ["derive"] }

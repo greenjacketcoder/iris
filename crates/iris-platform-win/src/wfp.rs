@@ -985,8 +985,10 @@ mod tests {
 
     #[test]
     fn threat_feeds_outrank_user_rules_but_not_lockdown() {
-        assert!(WEIGHT_THREAT_FEED > WEIGHT_SCOPED_RULE && WEIGHT_THREAT_FEED > WEIGHT_APP_RULE);
-        assert!(WEIGHT_LOCKDOWN > WEIGHT_THREAT_FEED);
+        const {
+            assert!(WEIGHT_THREAT_FEED > WEIGHT_SCOPED_RULE && WEIGHT_THREAT_FEED > WEIGHT_APP_RULE);
+            assert!(WEIGHT_LOCKDOWN > WEIGHT_THREAT_FEED);
+        }
     }
 
     #[test]
