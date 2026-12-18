@@ -14,7 +14,6 @@ mod rulectl;
 mod startup;
 mod svcctl;
 mod traygraph;
-mod updater;
 
 use ceri::{MenuItem, Monitor, TrayConfig, TrayEvent, WindowAction, WindowConfig};
 use iris_core::FirewallMode;
@@ -83,6 +82,7 @@ const MAIN_COMMANDS: &[&str] = &[
     "forget_app",
     "list_alerts",
     "list_blocked",
+    "list_dns",
     "firewall_mode",
     "get_host_usage",
     "get_host_summary",
@@ -125,13 +125,15 @@ const MAIN_COMMANDS: &[&str] = &[
     "rule_remove",
     "rule_set_enabled",
     "rule_import",
+    "list_feeds",
+    "feed_import",
+    "feed_set_enabled",
+    "feed_set_refresh",
     "proposal_accept",
     "get_launch_at_login",
     "set_launch_at_login",
     "save_download",
     "app_icon",
-    "check_installer_update",
-    "install_installer_update",
 ];
 
 /// network decision prompt access
@@ -232,7 +234,6 @@ pub fn run() {
             if !std::env::args().any(|a| a == "--tray") {
                 reveal(app);
             }
-            updater::schedule(app);
         });
     // a debug build loads the pages from `pnpm dev` so edits show up live
     #[cfg(debug_assertions)]
@@ -278,6 +279,7 @@ fn commands(app: ceri::App) -> ceri::App {
             ceri::command!(|unacked_only: bool| wait(ipc::list_alerts(unacked_only))),
         )
         .blocking_json_command("list_blocked", ceri::command!(|limit: u32| wait(ipc::list_blocked(limit))))
+        .blocking_json_command("list_dns", ceri::command!(|limit: u32| wait(ipc::list_dns(limit))))
         .blocking_json_command(
             "resize_connection_prompts",
             ceri::command!(|count: usize| prompt::resize_connection_prompts(handle(), count)),
@@ -429,6 +431,16 @@ fn commands(app: ceri::App) -> ceri::App {
             ceri::command!(|id: i64, enabled: bool| wait(rulectl::rule_set_enabled(id, enabled))),
         )
         .blocking_json_command("rule_import", ceri::command!(|| wait(rulectl::rule_import())))
+        .blocking_json_command("list_feeds", ceri::command!(|| wait(ipc::list_feeds())))
+        .blocking_json_command("feed_import", ceri::command!(|id: String| wait(rulectl::feed_import(id))))
+        .blocking_json_command(
+            "feed_set_enabled",
+            ceri::command!(|id: String, enabled: bool| wait(rulectl::feed_set_enabled(id, enabled))),
+        )
+        .blocking_json_command(
+            "feed_set_refresh",
+            ceri::command!(|enabled: bool| wait(rulectl::feed_set_refresh(enabled))),
+        )
         .blocking_json_command(
             "proposal_accept",
             ceri::command!(|id: i64| wait(rulectl::proposal_accept(id))),
@@ -443,14 +455,6 @@ fn commands(app: ceri::App) -> ceri::App {
             ceri::command!(|name: String, contents: String| report::save_download(name, contents)),
         )
         .blocking_json_command("app_icon", ceri::command!(|path: String| icon::app_icon(path)))
-        .blocking_json_command(
-            "check_installer_update",
-            ceri::command!(|| wait(updater::check_installer_update())),
-        )
-        .blocking_json_command(
-            "install_installer_update",
-            ceri::command!(|| updater::install_installer_update(handle())),
-        )
 }
 
 /// the page reports its real device-pixel-ratio once it loads; re-fit the

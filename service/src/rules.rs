@@ -78,10 +78,7 @@ pub struct RuleStore {
     unsettled: bool,
     caps: crate::caps::CapStore,
     quotas: crate::quota::QuotaBook,
-    /// woken once the verdict workers have stayed gone, so the engine exits
-    /// and its host restarts it
-    #[cfg(target_os = "linux")]
-    enforcement_lost: std::sync::Arc<tokio::sync::Notify>,
+    feeds: crate::feeds::FeedBook,
 }
 
 fn mode_path(rules: &Path) -> PathBuf {
@@ -246,6 +243,7 @@ impl RuleStore {
         }
 
         let mode = load_mode(&path);
+        let feeds = crate::feeds::FeedBook::open(path.with_file_name("feeds"));
         let mut store = RuleStore {
             #[cfg(has_platform)]
             wfp,
@@ -259,16 +257,13 @@ impl RuleStore {
             unsettled: false,
             caps: open_caps(),
             quotas: open_quotas(),
-            #[cfg(target_os = "linux")]
-            enforcement_lost: Default::default(),
+            feeds,
         };
-        #[cfg(target_os = "linux")]
-        if let Some(wfp) = store.wfp.as_ref() {
-            for (app, mark) in store.caps.marks() {
-                wfp.set_cap_mark(app.as_str(), Some(mark));
-            }
-        }
         store.sync_throttles(now);
+        // the reset above lifted the feed filters with everything else
+        if let Err(error) = store.apply_feeds() {
+            tracing::error!("threat feeds are not enforced: {error}");
+        }
         // persist the drops above so a session rule cannot return on a crash.
         // only then: rewriting after a corrupt file would replace the fail-safe
         // with an empty rule set
@@ -305,6 +300,60 @@ impl RuleStore {
         result
     }
 
+    pub fn feeds(&self) -> iris_core::FeedState {
+        self.feeds.state()
+    }
+
+    /// whether an enabled threat feed lists `ip`
+    pub fn feed_hit(&self, ip: &std::net::IpAddr) -> bool {
+        self.feeds.contains(ip)
+    }
+
+    // shortcut: a list saved but refused by the firewall stays saved and is
+    // applied at the next start; the caller shows the error. stage the apply
+    // first if that ever proves confusing
+    pub fn import_feed(&mut self, id: &str, text: &str, now_ms: u64) -> anyhow::Result<()> {
+        self.feeds.import(id, text, now_ms)?;
+        self.apply_feeds()
+    }
+
+    /// a switch the firewall could not apply is put back, so Settings never
+    /// shows a feed off while its filters still block
+    pub fn set_feed_enabled(&mut self, id: &str, enabled: bool) -> anyhow::Result<()> {
+        self.feeds.set_enabled(id, enabled)?;
+        self.apply_feeds().inspect_err(|_| {
+            let _ = self.feeds.set_enabled(id, !enabled);
+        })
+    }
+
+    pub fn set_feed_refresh(&mut self, enabled: bool) -> anyhow::Result<()> {
+        self.feeds.set_auto_refresh(enabled)
+    }
+
+    pub fn feeds_due(&self, now_ms: u64) -> Vec<&'static iris_core::FeedSource> {
+        self.feeds.due(now_ms)
+    }
+
+    /// take in a download the caller made outside the lock
+    pub fn feed_refreshed(&mut self, id: &str, downloaded: Result<String, String>, now_ms: u64) -> anyhow::Result<()> {
+        self.feeds.refreshed(id, downloaded, now_ms)?;
+        self.apply_feeds()
+    }
+
+    #[cfg(windows)]
+    fn apply_feeds(&mut self) -> anyhow::Result<()> {
+        let Some(wfp) = self.wfp.as_mut() else {
+            anyhow::bail!("firewall enforcement is unavailable");
+        };
+        wfp.set_feed_blocks(self.feeds.ranges())?;
+        Ok(())
+    }
+
+    #[cfg(not(windows))]
+    fn apply_feeds(&mut self) -> anyhow::Result<()> {
+        Ok(())
+    }
+
     pub fn caps(&self) -> Vec<iris_core::RateCap> {
         self.caps.list()
     }
@@ -315,13 +364,7 @@ impl RuleStore {
         up_bytes_per_sec: Option<u64>,
         down_bytes_per_sec: Option<u64>,
     ) -> anyhow::Result<()> {
-        #[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
-        let mark = self.caps.set(app.clone(), up_bytes_per_sec, down_bytes_per_sec)?;
-        #[cfg(target_os = "linux")]
-        if let Some(wfp) = self.wfp.as_ref() {
-            wfp.set_cap_mark(app.as_str(), mark);
-        }
-        Ok(())
+        self.caps.set(app, up_bytes_per_sec, down_bytes_per_sec)
     }
 
     pub fn quotas(&self, now_ms: u64) -> Vec<Quota> {
@@ -362,14 +405,7 @@ impl RuleStore {
     /// and lift the ones whose quota changed or whose period ended
     fn sync_throttles(&mut self, now_ms: u64) {
         let wanted = self.quotas.throttles(now_ms, crate::quota::utc_offset_ms);
-        #[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
-        let changed = self.caps.throttle(wanted);
-        #[cfg(target_os = "linux")]
-        if let Some(wfp) = self.wfp.as_ref() {
-            for (app, mark) in changed {
-                wfp.set_cap_mark(app.as_str(), mark);
-            }
-        }
+        self.caps.throttle(wanted);
     }
 
     /// block an app both ways until its quota period ends. the full port range
@@ -528,17 +564,6 @@ impl RuleStore {
         Ok(())
     }
 
-    #[cfg(target_os = "linux")]
-    fn enforce_mode(&mut self, mode: FirewallMode) -> anyhow::Result<()> {
-        match self.wfp.as_ref() {
-            Some(wfp) => {
-                wfp.set_mode(mode);
-                Ok(())
-            }
-            None => anyhow::bail!("firewall enforcement is unavailable"),
-        }
-    }
-
     #[cfg(not(has_platform))]
     fn enforce_mode(&mut self, _mode: FirewallMode) -> anyhow::Result<()> {
         Ok(())
@@ -618,38 +643,16 @@ impl RuleStore {
         }
     }
 
-    #[cfg(target_os = "linux")]
-    pub fn enforcement_healthy(&self) -> bool {
-        self.wfp
-            .as_ref()
-            .is_some_and(Wfp::is_healthy)
-    }
-
-    #[cfg(target_os = "linux")]
-    pub fn enforcement_lost(&self) -> std::sync::Arc<tokio::sync::Notify> {
-        self.enforcement_lost.clone()
-    }
-
-    /// the stream of connections held or denied pending a user decision. on
-    /// Linux the nfqueue verdict threads produce it; on Windows it is the
-    /// classify-drop subscription behind ask mode. either way the service turns
-    /// each one into a prompt.
+    /// the stream of connections held or denied pending a user decision: the
+    /// classify-drop subscription behind ask mode. the service turns each one
+    /// into a prompt.
     #[cfg(has_platform)]
     pub fn take_pending_receiver(
         &mut self,
     ) -> Option<std::sync::mpsc::Receiver<crate::platform::PendingConnection>> {
-        #[cfg(target_os = "linux")]
-        {
-            self.wfp
-                .as_mut()
-                .and_then(Wfp::take_pending_receiver)
-        }
-        #[cfg(windows)]
-        {
-            self.wfp
-                .as_mut()
-                .and_then(Wfp::take_denied_receiver)
-        }
+        self.wfp
+            .as_mut()
+            .and_then(Wfp::take_denied_receiver)
     }
 
     /// every connection an iris filter dropped, for the blocked log
@@ -664,43 +667,18 @@ impl RuleStore {
     /// answers, rather than allowed and reported afterwards
     #[cfg(has_platform)]
     pub fn ask_mode(&self) -> bool {
-        #[cfg(target_os = "linux")]
-        {
-            // the nfqueue hook holds undecided flows unless notify lets them by
-            self.wfp
-                .as_ref()
-                .is_some_and(|wfp| wfp.mode() != FirewallMode::Notify)
-        }
-        #[cfg(windows)]
-        {
-            self.wfp
-                .as_ref()
-                .is_some_and(Wfp::ask_mode_active)
-        }
+        self.wfp
+            .as_ref()
+            .is_some_and(Wfp::ask_mode_active)
     }
 
     /// carry forward the applications the user already accepted, so enabling
     /// ask-before-connect does not retroactively deny a machine's worth of
-    /// software. Linux keeps them in the verdict map; Windows seeds permits
-    /// underneath the user's own rules.
-    #[cfg(target_os = "linux")]
-    pub fn trust_apps(&self, paths: &[String]) {
-        if let Some(wfp) = &self.wfp {
-            wfp.trust_apps(paths);
-        }
-    }
-
+    /// software, by seeding permits underneath the user's own rules.
     #[cfg(windows)]
     pub fn trust_apps(&mut self, paths: &[String]) {
         if let Some(wfp) = self.wfp.as_mut() {
             wfp.trust_apps(paths);
-        }
-    }
-
-    #[cfg(target_os = "linux")]
-    pub fn forget_trusted_app(&self, path: &str) {
-        if let Some(wfp) = &self.wfp {
-            wfp.forget_app(path);
         }
     }
 
@@ -887,8 +865,9 @@ mod fake {
         pub fail_mode: bool,
         #[cfg(windows)]
         ask: bool,
-        #[cfg(target_os = "linux")]
-        mode: std::cell::Cell<iris_core::FirewallMode>,
+        /// how many merged ranges the threat-feed filters carry
+        #[cfg(windows)]
+        pub feed_ranges: usize,
     }
 
     impl Wfp {
@@ -955,6 +934,12 @@ mod fake {
         }
 
         #[cfg(windows)]
+        pub fn set_feed_blocks(&mut self, ranges: &iris_core::ThreatRanges) -> EngineResult<()> {
+            self.feed_ranges = ranges.len();
+            Ok(())
+        }
+
+        #[cfg(windows)]
         pub fn take_denied_receiver(
             &mut self,
         ) -> Option<std::sync::mpsc::Receiver<crate::platform::PendingConnection>> {
@@ -971,36 +956,6 @@ mod fake {
         #[cfg(windows)]
         pub fn trust_apps(&mut self, _paths: &[String]) {}
 
-        #[cfg(target_os = "linux")]
-        pub fn set_mode(&self, mode: iris_core::FirewallMode) {
-            self.mode.set(mode);
-        }
-
-        #[cfg(target_os = "linux")]
-        pub fn mode(&self) -> iris_core::FirewallMode {
-            self.mode.get()
-        }
-
-        #[cfg(target_os = "linux")]
-        pub fn is_healthy(&self) -> bool {
-            true
-        }
-
-        #[cfg(target_os = "linux")]
-        pub fn take_pending_receiver(
-            &mut self,
-        ) -> Option<std::sync::mpsc::Receiver<crate::platform::PendingConnection>> {
-            None
-        }
-
-        #[cfg(target_os = "linux")]
-        pub fn set_cap_mark(&self, _path: &str, _mark: Option<u32>) {}
-
-        #[cfg(target_os = "linux")]
-        pub fn trust_apps(&self, _paths: &[String]) {}
-
-        #[cfg(target_os = "linux")]
-        pub fn forget_app(&self, _path: &str) {}
     }
 }
 
@@ -1067,6 +1022,26 @@ pub(crate) mod tests {
         assert_eq!(rules.len(), 1);
         assert_eq!(rules[0].id, stored.id);
         assert!(rules[0].enabled);
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn threat_feeds_are_enforced_and_re_applied_after_a_restart() {
+        let dir = scratch("feeds");
+        let mut store = open(&dir);
+        assert_eq!(firewall(&mut store).feed_ranges, 0);
+        store.import_feed("et-compromised", "198.51.100.1\n198.51.100.2\n203.0.113.7\n", 0).unwrap();
+        assert_eq!(firewall(&mut store).feed_ranges, 2);
+        assert!(store.feed_hit(&"203.0.113.7".parse().unwrap()));
+        assert!(!store.feeds().auto_refresh);
+        drop(store);
+        let mut store = open(&dir);
+        assert_eq!(firewall(&mut store).feed_ranges, 2);
+        store.set_feed_enabled("et-compromised", false).unwrap();
+        assert_eq!(firewall(&mut store).feed_ranges, 0);
+        assert!(!store.feed_hit(&"203.0.113.7".parse().unwrap()));
         drop(store);
         std::fs::remove_dir_all(&dir).unwrap();
     }

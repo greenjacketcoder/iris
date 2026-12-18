@@ -231,4 +231,27 @@ mod tests {
         write_frame(&mut buffer, &listed).unwrap();
         assert_eq!(read_frame::<_, ServerMessage>(&mut Cursor::new(buffer)).unwrap(), Some(listed));
     }
+
+    #[test]
+    fn threat_feeds_survive_a_binary_frame() {
+        use crate::message::Reply;
+        use iris_core::{FeedInfo, FeedState};
+        let import = ClientMessage::ImportFeed { req: 1, id: "feodo".into(), text: "# list\n198.51.100.7\n".into() };
+        let mut buffer = Vec::new();
+        write_frame(&mut buffer, &import).unwrap();
+        assert_eq!(read_frame::<_, ClientMessage>(&mut Cursor::new(buffer)).unwrap(), Some(import));
+        let feed = FeedInfo {
+            id: "feodo".into(),
+            name: "abuse.ch Feodo Tracker".into(),
+            url: "https://feodotracker.abuse.ch/downloads/ipblocklist.txt".into(),
+            enabled: true,
+            entries: 5,
+            updated_ms: Some(1),
+            error: None,
+        };
+        let listed = ServerMessage::Reply { req: 2, result: Reply::Feeds(FeedState { feeds: vec![feed], auto_refresh: false }) };
+        let mut buffer = Vec::new();
+        write_frame(&mut buffer, &listed).unwrap();
+        assert_eq!(read_frame::<_, ServerMessage>(&mut Cursor::new(buffer)).unwrap(), Some(listed));
+    }
 }

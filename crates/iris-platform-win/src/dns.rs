@@ -53,10 +53,6 @@ pub fn record_results(map: &DnsMap, host: &str, results: &str) {
     }
 }
 
-pub fn lookup(map: &DnsMap, ip: &IpAddr) -> Option<String> {
-    map.lock().ok()?.get(ip).cloned()
-}
-
 /// every address currently mapped to `host`, so a name the views show can be
 /// acted on by address. a linear scan, as the map is bounded
 pub fn addresses_of(map: &DnsMap, host: &str) -> Vec<IpAddr> {
@@ -74,7 +70,7 @@ pub fn addresses_of(map: &DnsMap, host: &str) -> Vec<IpAddr> {
 
 #[cfg(test)]
 mod tests {
-    use super::{addresses_of, lookup, new_map, record_results};
+    use super::{addresses_of, new_map, record_results, IpAddr};
 
     #[test]
     fn a_full_map_keeps_the_newest_names() {
@@ -85,7 +81,7 @@ mod tests {
         }
         record_results(&map, "new.example", "198.51.100.7");
         assert_eq!(
-            lookup(&map, &"198.51.100.7".parse().unwrap()),
+            map.lock().unwrap().get(&"198.51.100.7".parse::<IpAddr>().unwrap()).cloned(),
             Some("new.example".to_string())
         );
         let len = map.lock().unwrap().len();
@@ -109,7 +105,7 @@ mod tests {
         let map = new_map();
         record_results(&map, "cdn.example", "type: 5 cname;::ffff:203.0.113.9;");
         assert_eq!(
-            lookup(&map, &"203.0.113.9".parse().unwrap()),
+            map.lock().unwrap().get(&"203.0.113.9".parse::<IpAddr>().unwrap()).cloned(),
             Some("cdn.example".to_string())
         );
     }

@@ -1,6 +1,6 @@
 //! install / uninstall the engine service from the UI. the service binary ships
 //! alongside the app as a bundled resource; these commands run it elevated (a UAC
-//! prompt on Windows, a polkit prompt on Linux) with `--install` / `--uninstall`,
+//! prompt) with `--install` / `--uninstall`,
 //! so a freshly-installed app can bring its own background engine up with one
 //! click.
 

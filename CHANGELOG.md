@@ -6,6 +6,22 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+Windows-only, privacy-first fork of [zeo/iris](https://github.com/zeo/iris); everything below 0.3.0 is the original project's history.
+
+### Removed
+- Linux support: the platform crate, the systemd host, and the Linux CI and release jobs.
+- The automatic update check and install, which ran the original project's installer against its release feed. Out of the box Iris makes no network requests; the only one is the threat-feed refresh, off unless you turn it on. Settings, Check for updates opens this repository's Releases page.
+
+### Added
+- Threat-feed blocklists: abuse.ch Feodo Tracker, abuse.ch SSLBL and Emerging Threats compromised IPs, blocked for every app in both directions through a few merged WFP filters. Lists are imported from a file; a daily refresh from the feeds' fixed URLs is available and off by default. Blocked contacts raise a Threat feed alert.
+- A DNS log of which app looked up which host name, written once a minute, kept 30 days and capped at 5000 rows, with its own view in Alerts.
+- Text search and a date range for alerts, blocked connections and DNS lookups.
+- A changed-on-disk alert is confirmed by SHA-256 before it fires, so a file whose timestamp moved but whose bytes did not stays quiet.
+
+### Changed
+- The connection sampler locks the DNS map once per tick instead of once per socket.
+- The data-cap poll pauses while the window is hidden.
+
 ## [0.3.0] - 2026-12-17
 
 ### Changed
@@ -248,7 +264,8 @@ First public release.
 
 Initial tagged build.
 
-[Unreleased]: https://github.com/zeo/iris/compare/v0.2.5...HEAD
+[Unreleased]: https://github.com/greenjacketcoder/iris/commits/main
+[0.3.0]: https://github.com/zeo/iris/compare/v0.2.5...v0.3.0
 [0.2.5]: https://github.com/zeo/iris/compare/v0.2.4...v0.2.5
 [0.2.4]: https://github.com/zeo/iris/compare/v0.2.3...v0.2.4
 [0.2.3]: https://github.com/zeo/iris/compare/v0.2.2...v0.2.3

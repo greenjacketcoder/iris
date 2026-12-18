@@ -3,7 +3,7 @@
 //! when the ETW byte monitor could not start. reports active TCP connections
 //! (anything past LISTEN) plus UDP endpoints with their remote address.
 
-use crate::dns::{self, DnsMap};
+use crate::dns::DnsMap;
 use crate::proc::PidCache;
 use iris_core::{Conn, ConnState, Direction, Endpoint, Protocol};
 use std::collections::HashMap;
@@ -117,17 +117,22 @@ impl ConnCounter {
             };
             let entry = out.entry(r.pid).or_insert_with(|| (path.to_string(), Vec::new()));
             if entry.1.len() < MAX_CONNS_PER_PROC {
-                let host = dns::lookup(&self.dns, &r.remote.addr);
                 let dir = direction(r.local_port, r.remote.port);
                 entry.1.push(Conn {
                     remote: r.remote,
-                    host,
+                    host: None,
                     local_port: r.local_port,
                     direction: dir,
                     state: r.state,
                     rate_sent: 0,
                     rate_recv: 0,
                 });
+            }
+        }
+        // one DnsMap lock per tick instead of one per socket
+        if let Ok(names) = self.dns.lock() {
+            for conn in out.values_mut().flat_map(|(_, conns)| conns) {
+                conn.host = names.get(&conn.remote.addr).cloned();
             }
         }
         out
