@@ -202,8 +202,11 @@ export async function ackAlert(id: number): Promise<void> {
 }
 
 export async function ackAll(): Promise<void> {
+  // only Ask mode holds a connection until its prompt is answered; in Notify or
+  // Lockdown nothing waits, so those prompts are plain notices and can be read
+  const asking = await invoke<string>("firewall_mode").then((m) => m === "ask", () => true);
   const ids = alerts()
-    .filter((x) => !x.acknowledged && !needsDecision(x))
+    .filter((x) => !x.acknowledged && !(asking && needsDecision(x)))
     .map((x) => x.id);
   if (ids.length === 0) return;
   const acked = new Set<number>();
