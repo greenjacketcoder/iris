@@ -1,5 +1,5 @@
 use iris_core::{
-    AdapterKind, Alert, AlertTriage, Annotation, AppId, BlockedConnection, ByteCounts, DnsLookup, EnrichTarget, FeedState, FirewallMode, Heuristics, HostUsage, KnownApp, Profile, ProfileState, RateCap,
+    AdapterKind, Alert, AlertTriage, Annotation, AppId, BlockedConnection, ByteCounts, DnsLookup, EnrichTarget, FeedKind, FeedState, FirewallMode, Heuristics, HostUsage, KnownApp, Profile, ProfileState, RateCap,
     Panel, Quota, QuotaLimit, Rule, RuleAction, RuleLifetime, RuleProposal, RuleScope, StatsTick, StoredRule, UsageBucket,
     UsageQuery,
 };
@@ -34,7 +34,7 @@ use std::net::IpAddr;
 /// v19 adds the threat-feed blocklists.
 /// v20 adds feed exceptions, domain feeds, the feed lookup, suspicious
 /// behaviour switches, and alert triage.
-pub const PROTOCOL_VERSION: u32 = 20;
+pub const PROTOCOL_VERSION: u32 = 21;
 
 /// conditions that quietly undermine the engine, for the UI to surface
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -326,6 +326,24 @@ pub enum ClientMessage {
         id: i64,
         triage: AlertTriage,
     },
+    /// look up many addresses, networks, domains, URLs or file hashes at
+    /// once, each saved list parsed once for the batch. read-only
+    LookupFeedsBatch {
+        req: u64,
+        queries: Vec<String>,
+    },
+    /// add an address or domain list by its https URL, downloaded only by the
+    /// opt-in daily refresh. privileged
+    AddCustomFeed {
+        req: u64,
+        url: String,
+        kind: FeedKind,
+    },
+    /// remove a list added by URL, and its blocks. privileged
+    RemoveCustomFeed {
+        req: u64,
+        id: String,
+    },
 }
 
 /// a service -> UI message: either an unsolicited push (`Tick`, `Alert`,
@@ -404,4 +422,7 @@ pub enum Reply {
     FeedLookup(iris_core::FeedLookup),
     /// text, one entry per line
     Text(String),
+    /// one answer per batch lookup entry, in order: what the feeds say, or
+    /// why the entry could not be checked
+    FeedLookups(Vec<Result<iris_core::FeedLookup, String>>),
 }

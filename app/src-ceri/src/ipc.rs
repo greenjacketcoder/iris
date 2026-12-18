@@ -185,6 +185,9 @@ pub enum EngineCmd {
     LookupFeeds(String),
     FeedRanges,
     SetAlertTriage(i64, iris_core::AlertTriage),
+    LookupFeedsBatch(Vec<String>),
+    AddCustomFeed(String, iris_core::FeedKind),
+    RemoveCustomFeed(String),
 }
 pub struct Command {
     cmd: EngineCmd,
@@ -313,6 +316,14 @@ pub async fn heuristics() -> Result<iris_core::Heuristics, String> {
 pub async fn feed_lookup(query: String) -> Result<iris_core::FeedLookup, String> {
     match dispatch(EngineCmd::LookupFeeds(query)).await? {
         Reply::FeedLookup(found) => Ok(found),
+        Reply::Error(error) => Err(error),
+        _ => Err("unexpected reply".into()),
+    }
+}
+
+pub async fn feed_lookup_many(queries: Vec<String>) -> Result<Vec<Result<iris_core::FeedLookup, String>>, String> {
+    match dispatch(EngineCmd::LookupFeedsBatch(queries)).await? {
+        Reply::FeedLookups(found) => Ok(found),
         Reply::Error(error) => Err(error),
         _ => Err("unexpected reply".into()),
     }
@@ -916,6 +927,9 @@ async fn session(app: &AppHandle, rx: &mut mpsc::Receiver<Command>) -> anyhow::R
                     EngineCmd::LookupFeeds(query) => ClientMessage::LookupFeeds { req, query },
                     EngineCmd::FeedRanges => ClientMessage::FeedRanges { req },
                     EngineCmd::SetAlertTriage(id, triage) => ClientMessage::SetAlertTriage { req, id, triage },
+                    EngineCmd::LookupFeedsBatch(queries) => ClientMessage::LookupFeedsBatch { req, queries },
+                    EngineCmd::AddCustomFeed(url, kind) => ClientMessage::AddCustomFeed { req, url, kind },
+                    EngineCmd::RemoveCustomFeed(id) => ClientMessage::RemoveCustomFeed { req, id },
                 };
                 pending.insert(req, command.resp);
                 if let Err(e) = transport::write_frame(&mut send, &msg).await {
