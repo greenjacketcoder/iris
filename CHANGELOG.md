@@ -25,6 +25,9 @@ Windows-only, privacy-first fork of [zeo/iris](https://github.com/zeo/iris); eve
 - Alert triage: new, resolved or ignored, with a filter in Alerts. Reading an alert resolves it.
 - A Settings switch, off by default, that skips the first-seen alert for apps that only connect to this PC (localhost). Such an app is not counted as seen, so its first connection anywhere else still alerts. Turning it on shows a warning and needs the same elevation as turning a suspicious check off.
 - An Open button on info cards that shows the Alerts tab.
+- Bulk lookup in the Threats tab: up to 500 lines of addresses, networks, domains or URLs checked at once, each list read once for the batch, with a verdict per line.
+- File-hash lookup (MD5, SHA-1, SHA-256) against hash lists you import, starting with abuse.ch MalwareBazaar, import-only since its exports need a personal key. A hash with no hash list loaded says so instead of reading as not listed.
+- Custom threat lists: up to 10 address or domain lists added by their https URL, parsed and capped like the built-in feeds, downloaded only by the opt-in daily refresh, and privileged to add or remove.
 
 ### Fixed
 - Opening Iris no longer re-raises cards for alerts already seen. Pending decisions come back only in Ask mode, and the startup summary counts only alerts newer than the last one announced.
@@ -36,8 +39,9 @@ Windows-only, privacy-first fork of [zeo/iris](https://github.com/zeo/iris); eve
 - The data-cap poll pauses while the window is hidden.
 - Notifications: Allow and Block cards appear only in Ask mode; in Notify and Lockdown a first connection is a plain notice that says it already happened. Apps seen for the first time within a few seconds share one card ("5 apps connected for the first time"), at most one new card a minute, updated in place while it shows. Suspicious and threat-feed cards rank above others, keep a slot, and carry a red mark; up to six cards queue. Cards name apps without the path or ".exe", fade out before they close, and have larger hit areas.
 - New app icon: an aperture of six blades on a dark tile, with a 16-pixel variant for small sizes. The source SVGs sit beside the icons.
-- The engine protocol is now version 21; the app and the engine must be updated together.
+- The engine protocol is now version 22; the app and the engine must be updated together.
 - Dependencies updated to their latest releases: windows 0.62 to 0.101, rusqlite 0.41 to 0.44, maxminddb 0.32 to 0.34, TypeScript 5 to 7, ceri to its latest main. Held back: solid-js 2 and @solid-primitives/keyed 3 (Solid 2 rewrite), ureq 3.6 (ceri pins 3.4.0), serde 1.0.230 (ceri pins the yanked 1.0.229).
+- Threat feeds, lookup, exceptions and suspicious-behaviour checks moved from Settings to their own Threats tab.
 
 ## [0.3.0] - 2026-12-17
 

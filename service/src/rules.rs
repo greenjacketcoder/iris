@@ -339,12 +339,29 @@ impl RuleStore {
 
     /// the listed name and feed when an enabled domain feed lists `host` or a
     /// parent of it
-    pub fn feed_domain_hit(&self, host: &str) -> Option<(String, &'static str)> {
+    pub fn feed_domain_hit(&self, host: &str) -> Option<(String, String)> {
         self.feeds.domain_hit(host)
     }
 
     pub fn feed_lookup(&self, query: &str) -> anyhow::Result<iris_core::FeedLookup> {
         self.feeds.lookup(query)
+    }
+
+    pub fn feed_lookup_many(&self, queries: &[String]) -> anyhow::Result<Vec<Result<iris_core::FeedLookup, String>>> {
+        self.feeds.lookup_many(queries)
+    }
+
+    /// add a list by URL. nothing is downloaded until the user imports it or
+    /// the opt-in refresh runs, so there is nothing to apply yet
+    pub fn add_custom_feed(&mut self, url: &str, kind: iris_core::FeedKind) -> anyhow::Result<()> {
+        self.feeds.add_custom(url, kind).map(drop)
+    }
+
+    // shortcut: like import_feed, a removal the firewall then refuses stays
+    // removed and its blocks lift at the next start; the caller shows the error
+    pub fn remove_custom_feed(&mut self, id: &str) -> anyhow::Result<()> {
+        self.feeds.remove_custom(id)?;
+        self.apply_feeds()
     }
 
     /// the merged threat-feed blocks in force, as CIDR lines
@@ -402,7 +419,7 @@ impl RuleStore {
         self.feeds.set_auto_refresh(enabled)
     }
 
-    pub fn feeds_due(&self, now_ms: u64) -> Vec<&'static iris_core::FeedSource> {
+    pub fn feeds_due(&self, now_ms: u64) -> Vec<crate::feeds::Source> {
         self.feeds.due(now_ms)
     }
 

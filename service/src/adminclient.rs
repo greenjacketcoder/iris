@@ -41,6 +41,7 @@ pub const FLAGS: &[&str] = &[
     "--feed-enable",
     "--feed-refresh",
     "--feed-exception",
+    "--feed-custom",
     "--heuristics-json",
 ];
 
@@ -183,6 +184,15 @@ fn build_op(args: &[String]) -> anyhow::Result<Op> {
                 _ => bail!("feed-exception: expected add or remove"),
             }
         }
+        Some("--feed-custom") => match (args.get(1).map(String::as_str), args.get(2)) {
+            (Some("add"), Some(kind)) => {
+                let kind = serde_json::from_value(serde_json::Value::String(kind.clone())).context("feed-custom: kind must be ip or domain")?;
+                let url = args.get(3).context("feed-custom: missing list address")?.clone();
+                Ok(Op::Single(ClientMessage::AddCustomFeed { req: 1, url, kind }))
+            }
+            (Some("remove"), Some(id)) => Ok(Op::Single(ClientMessage::RemoveCustomFeed { req: 1, id: id.clone() })),
+            _ => bail!("feed-custom: expected add <kind> <url> or remove <id>"),
+        },
         Some("--heuristics-json") => {
             let json = args.get(1).context("heuristics-json: missing switches")?;
             let heuristics = serde_json::from_str(json).context("heuristics-json: not a set of switches")?;
@@ -373,6 +383,26 @@ mod tests {
             _ => panic!("expected heuristics"),
         }
         assert!(build_op(&["--heuristics-json", "off"].map(String::from)).is_err());
+    }
+
+    #[test]
+    fn a_custom_feed_flag_carries_its_kind_and_url_or_id() {
+        use iris_ipc::message::ClientMessage;
+        let add = ["--feed-custom", "add", "domain", "https://lists.example.com/x.txt"].map(String::from);
+        match build_op(&add) {
+            Ok(super::Op::Single(ClientMessage::AddCustomFeed { url, kind, .. })) => {
+                assert_eq!((url.as_str(), kind), ("https://lists.example.com/x.txt", iris_core::FeedKind::Domain));
+            }
+            _ => panic!("expected a custom feed"),
+        }
+        assert!(matches!(
+            build_op(&["--feed-custom", "remove", "custom-1"].map(String::from)),
+            Ok(super::Op::Single(ClientMessage::RemoveCustomFeed { .. }))
+        ));
+        assert!(build_op(&["--feed-custom", "add", "files", "https://a.example.com/x"].map(String::from)).is_err());
+        assert!(build_op(&["--feed-custom", "add", "ip"].map(String::from)).is_err());
+        assert!(build_op(&["--feed-custom".to_string()]).is_err());
+        assert!(super::FLAGS.contains(&"--feed-custom"));
     }
 
     #[test]
