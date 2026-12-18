@@ -17,6 +17,12 @@ Windows-only, privacy-first fork of [zeo/iris](https://github.com/zeo/iris); eve
 - A DNS log of which app looked up which host name, written once a minute, kept 30 days and capped at 5000 rows, with its own view in Alerts.
 - Text search and a date range for alerts, blocked connections and DNS lookups.
 - A changed-on-disk alert is confirmed by SHA-256 before it fires, so a file whose timestamp moved but whose bytes did not stays quiet.
+- CINS Score and Botvrij.eu IP lists as threat feeds.
+- Threat-feed exceptions: an address, network or domain no list may block or flag, added in Settings or from a Threat feed alert. Privileged like other feed changes.
+- Domain feeds (abuse.ch URLhaus, import only; OpenPhish; Botvrij.eu domains): each DNS lookup of a listed host or its subdomain raises one alert per host per run. They warn; nothing is blocked.
+- Suspicious-behaviour alerts, each with its own Settings switch: outbound connections to known-bad ports, beaconing, very long DNS labels, random-looking DNS names, and DNS floods.
+- A threat-feed lookup for an address or domain, an export of the blocked ranges as CIDR lines, and a Stale mark on old lists.
+- Alert triage: new, resolved or ignored, with a filter in Alerts. Reading an alert resolves it.
 
 ### Changed
 - A fresh install starts in Notify mode instead of Ask. Ask held every connection on the machine, DNS included, until each app was answered, which cut off the network on first start.

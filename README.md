@@ -49,11 +49,14 @@ Based on upstream Iris 0.3.0. This fork adds, on top:
 - **No calls home.** The automatic updater that installed upstream's builds is
   removed; Check for updates opens this repository's Releases page.
 - **Threat-feed blocklists** (abuse.ch Feodo Tracker, abuse.ch SSLBL, Emerging
-  Threats), a **DNS lookup log**, **search** across alerts, and **SHA-256
-  confirmation** before a "this app changed" alert.
+  Threats, CINS Score, Botvrij.eu) with exceptions, a lookup and an export,
+  **domain feeds** (URLhaus, OpenPhish, Botvrij.eu) that warn on lookups,
+  **suspicious-behaviour alerts**, alert **triage**, a **DNS lookup log**,
+  **search** across alerts, and **SHA-256 confirmation** before a "this app
+  changed" alert.
 
-Still to do: test the threat-feed blocks and the DNS log's per-app attribution
-with the engine running in a VM, and publish this fork's first release. Open
+Still to do: test the threat-feed blocks, the domain-feed and DNS checks, and
+the DNS log's per-app attribution with the engine running in a VM, and publish this fork's first release. Open
 work is in [GitHub issues](https://github.com/greenjacketcoder/iris/issues).
 
 ## Quick start
@@ -101,9 +104,25 @@ iris-engine.exe --clear-firewall
   address being contacted, a decided app whose file changed on disk, a minute
   of traffic far above an app's usual, an established app reaching a new
   domain, and a gateway answering from a new hardware address.
-- **Threat feeds**: the abuse.ch and Emerging Threats IP lists, blocked for
-  every app in both directions and merged into a handful of firewall filters.
-  A blocked contact raises a Threat feed alert.
+- **Threat feeds**: the abuse.ch, Emerging Threats, CINS Score and Botvrij.eu
+  IP lists, blocked for every app in both directions and merged into a handful
+  of firewall filters. A blocked contact raises a Threat feed alert. Domain
+  lists (abuse.ch URLhaus, OpenPhish, Botvrij.eu) are checked against every
+  DNS lookup and raise an alert on a listed host or its subdomains; they warn
+  but do not block, since those hosts often share addresses with other sites.
+  Exceptions (an address, network or domain) override every list, from
+  Settings or straight from an alert. Settings can look up an address or
+  domain, export the blocked ranges as CIDR lines, and marks a list Stale
+  when it is more than 3 days old (7 for lists you import by hand).
+- **Suspicious behaviour**: alerts, labelled Suspicious, when an app connects
+  out to a port malware is known for (1337, 4444, 5555, 6667, 12345, 31337),
+  checks in with one server like clockwork (six or more contacts 10 seconds to
+  an hour apart, within 10%), or looks up DNS names with a part over 50
+  characters, names that look randomly made up, or 60 different names under
+  one domain in a minute. They are guesses and say so; each check has its own
+  switch in Settings, on by default.
+- **Triage**: mark alerts new, resolved or ignored, and filter by state.
+  Reading an alert resolves it.
 - **DNS log**: which app looked up which host name, when, and how often, kept
   30 days.
 - **Search**: filter alerts, blocked connections and DNS lookups by text and
@@ -118,7 +137,10 @@ IP or CIDR per line (with `#` comments) in `%ProgramData%\Iris\watchlist.txt`.
 |---|---|
 | Rules, modes, profiles, caps | From upstream 0.3.0, unchanged apart from removing Linux |
 | Activity, Graph, Usage, alerts | From upstream 0.3.0 |
-| Threat feeds | **Built, not yet run on a live engine.** Parsing, merging and filter chunking are unit-tested; entries touching private, Tailscale, loopback or multicast space are refused |
+| Threat feeds | **Built, not yet run on a live engine.** Parsing, merging, exceptions and filter chunking are unit-tested; entries touching private, Tailscale, loopback or multicast space are refused |
+| Domain feeds | **Built, not yet run on a live engine.** Alert only, no blocking. URLhaus is import-only: abuse.ch exports need a personal Auth-Key since October 2026 |
+| Suspicious behaviour | **Built, not yet run on a live engine.** Heuristics unit-tested with sample traffic; false-positive rate on real traffic unknown |
+| Alert triage, feed lookup, range export | **Built, not yet run on a live engine** |
 | DNS log | **Built, not yet run on a live engine.** Unverified that Windows reports the asking app rather than its DNS service |
 | SSLBL feed | Retired by abuse.ch in January 2025; it currently has 0 entries |
 | Updates | Manual only: Check for updates opens the Releases page |
@@ -146,6 +168,13 @@ refused):
 - `https://feodotracker.abuse.ch/downloads/ipblocklist.txt`
 - `https://sslbl.abuse.ch/blacklist/sslipblacklist.txt`
 - `https://rules.emergingthreats.net/blockrules/compromised-ips.txt`
+- `https://cinsscore.com/list/ci-badguys.txt`
+- `https://www.botvrij.eu/data/ioclist.ip-dst.raw`
+- `https://raw.githubusercontent.com/openphish/public_feed/refs/heads/main/feed.txt`
+- `https://www.botvrij.eu/data/ioclist.domain.raw`
+
+abuse.ch URLhaus is never downloaded: it needs a personal key, so you import
+it by hand.
 
 Leave it off and import the same files by hand; Iris then makes no network
 requests at all.
