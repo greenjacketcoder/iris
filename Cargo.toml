@@ -33,7 +33,7 @@ tracing-subscriber = "0.3"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-util", "net", "time", "sync", "signal"] }
 interprocess = { version = "2.2", features = ["tokio"] }
 windows-service = "0.8"
-maxminddb = "0.32"
+maxminddb = "0.34"
 
 [profile.release]
 lto = true
