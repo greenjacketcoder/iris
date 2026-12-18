@@ -32,3 +32,6 @@ export function rate(bytesPerSec: number): string {
   if (bytesPerSec < 1) return "0 B/s";
   return `${scale(bytesPerSec, 1024, LN_1024, BYTE_UNITS)}/s`;
 }
+
+// option words are stored lowercase; show them in sentence case
+export const sentence = (word: string): string => word.charAt(0).toUpperCase() + word.slice(1);

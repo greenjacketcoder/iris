@@ -184,7 +184,7 @@ describe("Usage selection", () => {
 
     rows()[1].click();
     expect(root.textContent).not.toContain("first.test");
-    expect(root.textContent).toContain("loading hosts");
+    expect(root.textContent).toContain("Loading hosts");
     expect(root.textContent).not.toContain("and 1 more");
     next.resolve({ rows: [{ host: "second.test", bytes }], hidden: 0, peak: 15 });
     await vi.waitFor(() => expect(root.textContent).toContain("second.test"));

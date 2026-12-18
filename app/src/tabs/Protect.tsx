@@ -5,7 +5,7 @@ import { AppIcon } from "../components/AppIcon";
 import { Icon } from "../components/Icon";
 import { forgetKnownApp, forgetKnownApps, knownApps, refreshKnownApps } from "../lib/apps";
 import { engine, type AppSample } from "../lib/engine";
-import { bytes, rate } from "../lib/format";
+import { bytes, rate, sentence } from "../lib/format";
 import { acceptProposal, pendingProposals, refreshProposals, rejectProposal } from "../lib/proposals";
 import { activeProfile, profileState, refreshProfiles } from "../lib/profiles";
 import {
@@ -48,10 +48,10 @@ const wholeAppRules = (row: AppRow, direction: Direction) =>
   row.rules.filter((stored) => stored.rule.direction === direction && !isSpecial(stored));
 
 const DURATIONS: Array<{ label: string; minutes?: number }> = [
-  { label: "permanent" },
+  { label: "Permanent" },
   { label: "1 hour", minutes: 60 },
   { label: "1 day", minutes: 1440 },
-  { label: "until restart", minutes: 0 },
+  { label: "Until restart", minutes: 0 },
 ];
 
 function decisionFor(row: AppRow, direction: Direction): Decision {
@@ -77,7 +77,7 @@ export function isDormantRule(row: AppRow, direction: Direction, active: string 
 
 const DAY_MS = 86_400_000;
 const INACTIVE_AFTER_MS = 30 * DAY_MS;
-export const PROTECT_ROW_HEIGHT = 49;
+export const PROTECT_ROW_HEIGHT = 48;
 export const PROTECT_OVERSCAN = 7;
 
 export interface RowWindow {
@@ -646,20 +646,20 @@ export function Protect() {
     <section class="protect-console" ref={sectionEl}>
       <div class="protect-deck">
         <div class="protect-gauge">
-          <span class="label">Enforcement</span>
+          <span class="label">Engine</span>
           <div class="protect-state">
             <span class="lamp" classList={{ live: engine.online(), off: !engine.online() }} />
-            <strong>{engine.online() ? "ON LINE" : "OFF LINE"}</strong>
+            <strong>{engine.online() ? "Running" : "Not running"}</strong>
           </div>
           <span class="protect-caption">engine {engine.version() ?? "unavailable"}</span>
         </div>
         <div class="protect-gauge">
-          <span class="label">Live field</span>
-          <div class="protect-readout"><b>{activeCount()}</b> apps <i>{connectionCount()} links</i></div>
+          <span class="label">Active apps</span>
+          <div class="protect-readout"><b>{activeCount()}</b> apps <i>{connectionCount()} connections</i></div>
           <span class="protect-caption">{rate(engine.down())} down · {rate(engine.up())} up</span>
         </div>
         <div class="protect-gauge">
-          <span class="label">Rule bank</span>
+          <span class="label">Rules</span>
           <div class="protect-readout"><b>{rules().length}</b> rules <i>{blockedCount()} blocked</i></div>
           <span class="protect-caption">inbound and outbound decisions</span>
         </div>
@@ -668,22 +668,22 @@ export function Protect() {
             <Icon name="search" />
             <input
               aria-label="Search apps, paths, or endpoints"
-              placeholder="search app, path, or endpoint"
+              placeholder="Search apps, paths or hosts"
               value={query()}
               onInput={(event) => setQuery(event.currentTarget.value)}
             />
           </label>
           <div class="seg" role="group" aria-label="application filter">
             <For each={["all", "active", "ruled"] as const}>
-              {(mode) => <button classList={{ on: filter() === mode }} aria-pressed={filter() === mode} onClick={() => setFilter(mode)}>{mode}</button>}
+              {(mode) => <button classList={{ on: filter() === mode }} aria-pressed={filter() === mode} onClick={() => setFilter(mode)}>{sentence(mode)}</button>}
             </For>
           </div>
         </div>
       </div>
 
       <div class="protect-command">
-        <span class="label">Application control</span>
-        <span class="protect-legend"><i class="open" /> open <i class="allow" /> allow rule <i class="block" /> blocked</span>
+        <span class="label">Apps</span>
+        <span class="protect-legend"><i class="open" /> Open <i class="allow" /> Allow rule <i class="block" /> Blocked</span>
         <span class="grow" />
         <Show when={pendingProposals().length > 0}>
           <button class="btn proposal-count" onClick={() => setAdding(false)}>{pendingProposals().length} proposed</button>
@@ -715,16 +715,16 @@ export function Protect() {
       <Show when={adding()}>
         <div class="panel picker protect-picker">
           <div class="picker-head">
-            <span class="label">new rule from a live application</span>
+            <span class="label">New rule from a running app</span>
             <div class="picker-opts">
               <div class="seg" role="group" aria-label="action">
-                <button classList={{ on: action() === "block" }} aria-pressed={action() === "block"} onClick={() => setAction("block")}>block</button>
-                <button classList={{ on: action() === "allow" }} aria-pressed={action() === "allow"} onClick={() => setAction("allow")}>allow</button>
-                <button classList={{ on: action() === "limit" }} aria-pressed={action() === "limit"} onClick={() => { setAction("limit"); }} title="Cap how fast the app can upload or download">limit</button>
+                <button classList={{ on: action() === "block" }} aria-pressed={action() === "block"} onClick={() => setAction("block")}>Block</button>
+                <button classList={{ on: action() === "allow" }} aria-pressed={action() === "allow"} onClick={() => setAction("allow")}>Allow</button>
+                <button classList={{ on: action() === "limit" }} aria-pressed={action() === "limit"} onClick={() => { setAction("limit"); }} title="Cap how fast the app can upload or download">Limit</button>
               </div>
               <div class="seg" role="group" aria-label="direction">
-                <button classList={{ on: direction() === "outbound" }} aria-pressed={direction() === "outbound"} onClick={() => setDirection("outbound")}>out</button>
-                <button classList={{ on: direction() === "inbound" }} aria-pressed={direction() === "inbound"} onClick={() => setDirection("inbound")}>in</button>
+                <button classList={{ on: direction() === "outbound" }} aria-pressed={direction() === "outbound"} onClick={() => setDirection("outbound")}>Out</button>
+                <button classList={{ on: direction() === "inbound" }} aria-pressed={direction() === "inbound"} onClick={() => setDirection("inbound")}>In</button>
               </div>
             </div>
             <button class="iconbtn" onClick={() => setAdding(false)} aria-label="close"><Icon name="x" /></button>
@@ -742,16 +742,16 @@ export function Protect() {
           </Show>
           <div class="picker-scope" classList={{ hidden: action() === "limit" }}>
             <label class="field">
-              <input aria-label="Remote address or network" placeholder="any host, or 203.0.113.0/24" value={remote()} onInput={(event) => setRemote(event.currentTarget.value)} />
+              <input aria-label="Remote address or network" placeholder="Any host, or 203.0.113.0/24" value={remote()} onInput={(event) => setRemote(event.currentTarget.value)} />
             </label>
             <label class="field">
-              <input aria-label="Remote port" placeholder="any port, or 443, 8000-8100" value={ports()} onInput={(event) => setPorts(event.currentTarget.value)} />
+              <input aria-label="Remote port" placeholder="Any port, or 443, 8000-8100" value={ports()} onInput={(event) => setPorts(event.currentTarget.value)} />
             </label>
             <div class="seg" role="group" aria-label="protocol">
               <For each={["", "tcp", "udp"] as const}>
                 {(value) => (
                   <button classList={{ on: protocol() === value }} aria-pressed={protocol() === value} onClick={() => setProtocol(value)}>
-                    {value || "any"}
+                    {value ? value.toUpperCase() : "Any"}
                   </button>
                 )}
               </For>
@@ -759,7 +759,7 @@ export function Protect() {
             <Show when={(profileState()?.profiles.length ?? 0) > 0}>
               <div class="seg" role="group" aria-label="profile">
                 <button classList={{ on: ruleProfile() === "" }} aria-pressed={ruleProfile() === ""} onClick={() => setRuleProfile("")}>
-                  every network
+                  Every network
                 </button>
                 <For each={profileState()?.profiles ?? []}>
                   {(profile) => (
@@ -785,7 +785,7 @@ export function Protect() {
             </div>
           </div>
           <div class="picker-list">
-            <For each={candidateView().keys} fallback={<div class="picker-empty">no uncovered live applications</div>}>
+            <For each={candidateView().keys} fallback={<div class="picker-empty">Every running app already has a rule</div>}>
               {(key) => {
                 const app = untrack(() => candidateView().byKey.get(key)!.app);
                 const name = untrack(() => candidateView().byKey.get(key)!.name);
@@ -830,7 +830,7 @@ export function Protect() {
 
       <Show when={caps().length > 0}>
         <div class="panel scoped-rules">
-          <span class="label">speed limits</span>
+          <span class="label">Speed limits</span>
           <For each={caps()}>
             {(cap) => (
               <div class="scoped-rule">
@@ -861,7 +861,7 @@ export function Protect() {
 
       <Show when={specialRules().length > 0}>
         <div class="panel scoped-rules">
-          <span class="label">scoped and temporary rules</span>
+          <span class="label">Scoped and temporary rules</span>
           <For each={specialRules()}>
             {(stored) => (
               <div class="scoped-rule" classList={{ paused: !stored.enabled || !appliesIn(stored.rule, activeProfile()) }}>
@@ -907,10 +907,10 @@ export function Protect() {
                 <th class="access-heading">Internet</th>
                 <th>Inbound</th>
                 <th>Outbound</th>
-                <th>Remote field</th>
-                <SortHeader label="↓ rate" value="down" numeric sort={sort()} direction={sortDirection()} choose={chooseSort} />
-                <SortHeader label="↑ rate" value="up" numeric sort={sort()} direction={sortDirection()} choose={chooseSort} />
-                <SortHeader label="session" value="session" numeric sort={sort()} direction={sortDirection()} choose={chooseSort} />
+                <th>Hosts</th>
+                <SortHeader label="↓ Rate" value="down" numeric sort={sort()} direction={sortDirection()} choose={chooseSort} />
+                <SortHeader label="↑ Rate" value="up" numeric sort={sort()} direction={sortDirection()} choose={chooseSort} />
+                <SortHeader label="Session" value="session" numeric sort={sort()} direction={sortDirection()} choose={chooseSort} />
               </tr>
             </thead>
             <tbody ref={setTbodyEl}>
@@ -1160,10 +1160,10 @@ function DecisionSelect(props: {
         aria-label={label()}
         onChange={(event) => props.choose(props.row, props.direction, event.currentTarget.value as Decision)}
       >
-        <option value="open">open</option>
-        <Show when={value() === "paused"}><option value="paused" disabled>paused</option></Show>
-        <option value="allow">allow</option>
-        <option value="block">block</option>
+        <option value="open">Open</option>
+        <Show when={value() === "paused"}><option value="paused" disabled>Paused</option></Show>
+        <option value="allow">Allow</option>
+        <option value="block">Block</option>
       </select>
       <Show when={dormant()}>
         <span class="decision-dormant" aria-hidden="true">!</span>
