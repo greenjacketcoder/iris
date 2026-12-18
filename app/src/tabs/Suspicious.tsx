@@ -37,7 +37,7 @@ const CHECKS: { id: keyof Heuristics; name: string; desc: string }[] = [
   },
 ];
 
-// Settings > Suspicious behaviour: one switch per heuristic, all on unless
+// Threats > Suspicious behaviour: one switch per heuristic, all on unless
 // turned off. turning one off could hide malware, so the engine asks for
 // elevation then, like a feed change; turning one on never does
 export function Suspicious() {

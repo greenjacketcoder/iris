@@ -2,7 +2,7 @@
 //! is known for, an app checking in with one server like clockwork
 //! (beaconing), and DNS names that look like data smuggled out or a made-up
 //! controller address. these are guesses, so every alert says "may be", each
-//! one is rate limited, and each can be switched off in Settings.
+//! one is rate limited, and each can be switched off in the Threats tab.
 
 use crate::watch::registrable;
 use iris_core::{AlertKind, AppId, Direction, Heuristics, StatsTick, WatchReason};
