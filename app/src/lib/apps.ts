@@ -1,5 +1,6 @@
 import { createSignal } from "solid-js";
 import { invoke } from "./host";
+import { fileName, pathKey } from "./path";
 
 export interface KnownApp {
   app: string;
@@ -12,6 +13,12 @@ export interface KnownApp {
 const [knownApps, setKnownApps] = createSignal<KnownApp[]>([]);
 export { knownApps };
 
+/// the name an app shows under, from its version info when the engine has seen it
+export function appName(path: string): string {
+  const key = pathKey(path);
+  return knownApps().find((app) => pathKey(app.app) === key)?.name ?? fileName(path);
+}
+
 // A newer read supersedes the old one. Remember successful removals only
 // until this read settles, since a later connection may see the app again.
 let pendingRemovals: Set<string> | undefined;
@@ -21,6 +28,7 @@ export async function refreshKnownApps(): Promise<void> {
   try {
     const next = await invoke<KnownApp[]>("list_apps");
     if (pendingRemovals !== removed) return;
+    if (!Array.isArray(next)) return;
     setKnownApps(removed.size ? next.filter((app) => !removed.has(app.app)) : next);
   } catch {
     /* engine offline */
