@@ -29,11 +29,31 @@ export type AlertKind =
       message: string;
     };
 
+export type Triage = "new" | "resolved" | "ignored";
+
 export interface Alert {
   id: number;
   at_ms: number;
   kind: AlertKind;
   acknowledged: boolean;
+  // older engines send none; treat that as new unless read
+  triage?: Triage;
+}
+
+export const triageOf = (alert: Alert): Triage => alert.triage ?? (alert.acknowledged ? "resolved" : "new");
+
+// what reading an alert does to its triage: a new one counts as resolved
+const read = (alert: Alert): Alert => ({
+  ...alert,
+  acknowledged: true,
+  triage: triageOf(alert) === "new" ? "resolved" : triageOf(alert),
+});
+
+export async function setTriage(id: number, triage: Triage): Promise<void> {
+  await invoke("set_alert_triage", { id, triage });
+  setAlerts((current) =>
+    current.map((x) => (x.id === id ? { ...x, triage, acknowledged: x.acknowledged || triage !== "new" } : x)),
+  );
 }
 
 // repeated drops of one connection by an iris filter, folded into one row
@@ -175,7 +195,7 @@ export async function refreshAlerts(): Promise<void> {
 export async function ackAlert(id: number): Promise<void> {
   try {
     await invoke("ack_alert", { id });
-    setAlerts((a) => a.map((x) => (x.id === id ? { ...x, acknowledged: true } : x)));
+    setAlerts((a) => a.map((x) => (x.id === id ? read(x) : x)));
   } catch {
     /* offline */
   }
@@ -194,12 +214,12 @@ export async function ackAll(): Promise<void> {
         .catch(() => {}),
     ),
   );
-  setAlerts((current) => current.map((x) => (acked.has(x.id) ? { ...x, acknowledged: true } : x)));
+  setAlerts((current) => current.map((x) => (acked.has(x.id) ? read(x) : x)));
 }
 
 export async function decideAlert(id: number, action: "allow" | "block"): Promise<void> {
   await invoke("decide_alert", { id, action });
   setAlerts((current) =>
-    current.map((alert) => (alert.id === id ? { ...alert, acknowledged: true } : alert)),
+    current.map((alert) => (alert.id === id ? read(alert) : alert)),
   );
 }

@@ -128,6 +128,15 @@ pub struct FeedState {
     pub exceptions: Vec<String>,
 }
 
+/// what the feeds say about one address or domain
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FeedLookup {
+    /// the ids of the feeds whose saved list names it, enabled or not
+    pub feeds: Vec<String>,
+    /// the exception that keeps those feeds from acting on it, if any
+    pub exception: Option<String>,
+}
+
 /// one exception: an address or network the address feeds may not block, or a
 /// domain (and its subdomains) the domain feeds may not flag
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -298,6 +307,23 @@ impl ThreatRanges {
         ThreatRanges { v4: cut(&self.v4, &holes.v4), v6: cut(&self.v6, &holes.v6) }
     }
 
+    /// every range as the fewest CIDR prefixes that cover it exactly, one
+    /// per line, v4 first
+    pub fn to_cidr_lines(&self) -> String {
+        let mut out = String::new();
+        for &(low, high) in &self.v4 {
+            for (start, prefix) in split_cidrs(u128::from(low), u128::from(high), 32) {
+                out.push_str(&format!("{}/{prefix}\n", std::net::Ipv4Addr::from(start as u32)));
+            }
+        }
+        for &(low, high) in &self.v6 {
+            for (start, prefix) in split_cidrs(low, high, 128) {
+                out.push_str(&format!("{}/{prefix}\n", std::net::Ipv6Addr::from(start)));
+            }
+        }
+        out
+    }
+
     pub fn contains(&self, ip: &IpAddr) -> bool {
         fn hit<T: Ord + Copy>(ranges: &[(T, T)], x: T) -> bool {
             let after = ranges.partition_point(|(low, _)| *low <= x);
@@ -331,6 +357,29 @@ impl Next for u128 {
     fn prev(self) -> Option<Self> {
         self.checked_sub(1)
     }
+}
+
+/// the inclusive range `low..=high` of a `bits`-wide address space as aligned
+/// prefixes, largest first
+fn split_cidrs(low: u128, high: u128, bits: u32) -> Vec<(u128, u32)> {
+    // the last offset in a block of 2^size addresses
+    let span = |size: u32| u128::MAX.checked_shr(128 - size).unwrap_or(0);
+    let mut out = Vec::new();
+    let mut start = low;
+    loop {
+        // the widest block that starts at `start` (alignment) and stays in range
+        let mut size = start.trailing_zeros().min(bits);
+        while size > 0 && start.checked_add(span(size)).is_none_or(|end| end > high) {
+            size -= 1;
+        }
+        out.push((start, bits - size));
+        let end = start + span(size);
+        if end >= high {
+            break;
+        }
+        start = end + 1;
+    }
+    out
 }
 
 /// sorted, merged `ranges` minus sorted, merged `holes`
@@ -481,6 +530,18 @@ mod tests {
         assert_eq!(parse_exception("Phish.Example.com.").unwrap(), Exception::Domain("phish.example.com".into()));
         assert!(parse_exception("not an address").is_err());
         assert_eq!(parse_exception(" 10.1.2.3/8 ").unwrap().to_string(), "10.0.0.0/8");
+    }
+
+    #[test]
+    fn ranges_export_as_exact_cidr_prefixes() {
+        let ranges = ThreatRanges::from_cidrs(&parse_feed("198.51.100.0/25\n198.51.100.128/26\n203.0.113.7\n2001:db8::/32\n").unwrap());
+        assert_eq!(ranges.to_cidr_lines(), "198.51.100.0/25\n198.51.100.128/26\n203.0.113.7/32\n2001:db8::/32\n");
+        // 10.0.0.1 to 10.0.0.6 is not one prefix
+        assert_eq!(split_cidrs(0x0a00_0001, 0x0a00_0006, 32), [(0x0a00_0001, 32), (0x0a00_0002, 31), (0x0a00_0004, 31), (0x0a00_0006, 32)]);
+        assert_eq!(split_cidrs(0, u128::from(u32::MAX), 32), [(0, 0)]);
+        assert_eq!(split_cidrs(0, u128::MAX, 128), [(0, 0)]);
+        assert_eq!(split_cidrs(u128::MAX, u128::MAX, 128), [(u128::MAX, 128)]);
+        assert_eq!(ThreatRanges::default().to_cidr_lines(), "");
     }
 
     #[test]

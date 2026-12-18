@@ -337,6 +337,15 @@ impl RuleStore {
         self.feeds.domain_hit(host)
     }
 
+    pub fn feed_lookup(&self, query: &str) -> anyhow::Result<iris_core::FeedLookup> {
+        self.feeds.lookup(query)
+    }
+
+    /// the merged threat-feed blocks in force, as CIDR lines
+    pub fn feed_ranges_text(&self) -> String {
+        self.feeds.ranges().to_cidr_lines()
+    }
+
     /// whether an enabled threat feed lists `ip`
     pub fn feed_hit(&self, ip: &std::net::IpAddr) -> bool {
         self.feeds.contains(ip)

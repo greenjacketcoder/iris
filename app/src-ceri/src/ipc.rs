@@ -182,6 +182,9 @@ pub enum EngineCmd {
     FeedException(bool, String),
     GetHeuristics,
     SetHeuristics(iris_core::Heuristics),
+    LookupFeeds(String),
+    FeedRanges,
+    SetAlertTriage(i64, iris_core::AlertTriage),
 }
 pub struct Command {
     cmd: EngineCmd,
@@ -309,6 +312,30 @@ pub async fn heuristics() -> Result<iris_core::Heuristics, String> {
 
 pub async fn set_heuristics(heuristics: iris_core::Heuristics) -> Result<(), String> {
     match dispatch(EngineCmd::SetHeuristics(heuristics)).await? {
+        Reply::Ok => Ok(()),
+        Reply::Error(error) => Err(error),
+        _ => Err("unexpected reply".into()),
+    }
+}
+
+pub async fn feed_lookup(query: String) -> Result<iris_core::FeedLookup, String> {
+    match dispatch(EngineCmd::LookupFeeds(query)).await? {
+        Reply::FeedLookup(found) => Ok(found),
+        Reply::Error(error) => Err(error),
+        _ => Err("unexpected reply".into()),
+    }
+}
+
+pub async fn feed_ranges() -> Result<String, String> {
+    match dispatch(EngineCmd::FeedRanges).await? {
+        Reply::Text(text) => Ok(text),
+        Reply::Error(error) => Err(error),
+        _ => Err("unexpected reply".into()),
+    }
+}
+
+pub async fn set_alert_triage(id: i64, triage: iris_core::AlertTriage) -> Result<(), String> {
+    match dispatch(EngineCmd::SetAlertTriage(id, triage)).await? {
         Reply::Ok => Ok(()),
         Reply::Error(error) => Err(error),
         _ => Err("unexpected reply".into()),
@@ -894,6 +921,9 @@ async fn session(app: &AppHandle, rx: &mut mpsc::Receiver<Command>) -> anyhow::R
                     EngineCmd::FeedException(false, entry) => ClientMessage::RemoveFeedException { req, entry },
                     EngineCmd::GetHeuristics => ClientMessage::GetHeuristics { req },
                     EngineCmd::SetHeuristics(heuristics) => ClientMessage::SetHeuristics { req, heuristics },
+                    EngineCmd::LookupFeeds(query) => ClientMessage::LookupFeeds { req, query },
+                    EngineCmd::FeedRanges => ClientMessage::FeedRanges { req },
+                    EngineCmd::SetAlertTriage(id, triage) => ClientMessage::SetAlertTriage { req, id, triage },
                 };
                 pending.insert(req, command.resp);
                 if let Err(e) = transport::write_frame(&mut send, &msg).await {

@@ -312,6 +312,28 @@ async fn handle(
                         let result = change_feeds(&rules, move |rules| rules.remove_feed_exception(&entry)).await;
                         reply(&mut send, req, result).await?;
                     }
+                    ClientMessage::LookupFeeds { req, query } => {
+                        let rules = rules.clone();
+                        let result = tokio::task::spawn_blocking(move || {
+                            rules.lock().unwrap_or_else(|error| error.into_inner()).feed_lookup(&query)
+                        })
+                        .await
+                        .map_or_else(|_| rules_unavailable(), |found| found.map_or_else(|error| Reply::Error(error.to_string()), Reply::FeedLookup));
+                        reply(&mut send, req, result).await?;
+                    }
+                    ClientMessage::FeedRanges { req } => {
+                        let result = read_rules(&rules, RuleStore::feed_ranges_text)
+                            .await
+                            .map_or_else(rules_unavailable, |text| {
+                                // stay well inside one frame
+                                if text.len() > iris_ipc::codec::MAX_FRAME_LEN as usize / 2 {
+                                    Reply::Error("too many blocked ranges to export at once".into())
+                                } else {
+                                    Reply::Text(text)
+                                }
+                            });
+                        reply(&mut send, req, result).await?;
+                    }
                     ClientMessage::GetHeuristics { req } => {
                         let result = read_rules(&rules, RuleStore::heuristics)
                             .await
@@ -496,6 +518,22 @@ async fn handle(
                         })
                         .await;
                         reply(&mut send, req, Reply::Ok).await?;
+                    }
+                    ClientMessage::SetAlertTriage { req, id, triage } => {
+                        let store = store.clone();
+                        let result = tokio::task::spawn_blocking(move || {
+                            let store = store.lock().unwrap_or_else(|e| e.into_inner());
+                            if store.list_prompt_alerts().iter().any(|alert| alert.id == id) {
+                                Reply::Error("answer this connection decision with Allow or Block".into())
+                            } else if store.set_alert_triage(id, triage) {
+                                Reply::Ok
+                            } else {
+                                Reply::Error("no alert with that id".into())
+                            }
+                        })
+                        .await
+                        .unwrap_or_else(|_| Reply::Error("the alert change failed".into()));
+                        reply(&mut send, req, result).await?;
                     }
                     ClientMessage::DecideAlert { req, id, action, scope, lifetime } => {
                         let store = store.clone();
@@ -1159,6 +1197,9 @@ fn req_of(m: &ClientMessage) -> Option<u64> {
         | ClientMessage::AddFeedException { req, .. }
         | ClientMessage::RemoveFeedException { req, .. }
         | ClientMessage::GetHeuristics { req }
+        | ClientMessage::LookupFeeds { req, .. }
+        | ClientMessage::FeedRanges { req }
+        | ClientMessage::SetAlertTriage { req, .. }
         | ClientMessage::SetHeuristics { req, .. }
         | ClientMessage::Ping { req } => Some(*req),
         ClientMessage::Hello { .. }
@@ -1298,6 +1339,7 @@ mod feed_tests {
                 direction: Some(Direction::Outbound),
             },
             acknowledged: false,
+            triage: iris_core::AlertTriage::New,
         });
         assert_eq!(outbound_frame(Feed::Off, Arc::new(tick())), None);
         let alert = Arc::new(alert);

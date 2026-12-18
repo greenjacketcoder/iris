@@ -1,5 +1,5 @@
 use iris_core::{
-    AdapterKind, Alert, Annotation, AppId, BlockedConnection, ByteCounts, DnsLookup, EnrichTarget, FeedState, FirewallMode, Heuristics, HostUsage, KnownApp, Profile, ProfileState, RateCap,
+    AdapterKind, Alert, AlertTriage, Annotation, AppId, BlockedConnection, ByteCounts, DnsLookup, EnrichTarget, FeedState, FirewallMode, Heuristics, HostUsage, KnownApp, Profile, ProfileState, RateCap,
     Panel, Quota, QuotaLimit, Rule, RuleAction, RuleLifetime, RuleProposal, RuleScope, StatsTick, StoredRule, UsageBucket,
     UsageQuery,
 };
@@ -309,6 +309,23 @@ pub enum ClientMessage {
         req: u64,
         heuristics: Heuristics,
     },
+    /// which feeds list an address or domain, and which exception lets it
+    /// through. read-only
+    LookupFeeds {
+        req: u64,
+        query: String,
+    },
+    /// the merged threat-feed blocks in force, as CIDR lines. read-only
+    FeedRanges {
+        req: u64,
+    },
+    /// mark an alert new, resolved, or ignored. a pending connection
+    /// decision is refused: it is settled by answering it
+    SetAlertTriage {
+        req: u64,
+        id: i64,
+        triage: AlertTriage,
+    },
 }
 
 /// a service -> UI message: either an unsolicited push (`Tick`, `Alert`,
@@ -384,4 +401,7 @@ pub enum Reply {
     Dns(Vec<DnsLookup>),
     Feeds(FeedState),
     Heuristics(Heuristics),
+    FeedLookup(iris_core::FeedLookup),
+    /// text, one entry per line
+    Text(String),
 }

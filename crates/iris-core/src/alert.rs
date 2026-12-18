@@ -189,7 +189,43 @@ pub struct Alert {
     /// milliseconds since unix epoch
     pub at_ms: u64,
     pub kind: AlertKind,
+    /// read: a resolved or ignored alert is always acknowledged, and acking an
+    /// alert resolves it
     pub acknowledged: bool,
+    #[serde(default)]
+    pub triage: AlertTriage,
+}
+
+/// where the user is with an alert
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AlertTriage {
+    /// not dealt with yet
+    #[default]
+    New,
+    /// looked at and handled
+    Resolved,
+    /// looked at and judged not worth acting on
+    Ignored,
+}
+
+impl AlertTriage {
+    /// the value kept in the store's triage column
+    pub fn code(self) -> i64 {
+        match self {
+            AlertTriage::New => 0,
+            AlertTriage::Resolved => 1,
+            AlertTriage::Ignored => 2,
+        }
+    }
+
+    pub fn from_code(code: i64) -> AlertTriage {
+        match code {
+            1 => AlertTriage::Resolved,
+            2 => AlertTriage::Ignored,
+            _ => AlertTriage::New,
+        }
+    }
 }
 
 #[cfg(test)]
