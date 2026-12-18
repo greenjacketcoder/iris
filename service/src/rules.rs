@@ -128,6 +128,12 @@ fn current_network() -> Option<NetworkIdentity> {
 }
 
 /// the saved mode, or the notify default when none was saved or it is unreadable
+/// whether a feed exception is an address or network. only those change the
+/// firewall's feed filters; a domain exception only quiets domain-feed alerts
+fn is_range_exception(entry: &str) -> bool {
+    matches!(iris_core::feed::parse_exception(entry), Ok(iris_core::feed::Exception::Range(_)))
+}
+
 fn heuristics_path(rules: &Path) -> PathBuf {
     rules.with_file_name("heuristics.json")
 }
@@ -368,10 +374,13 @@ impl RuleStore {
         })
     }
 
-    /// stop blocking an address or network whatever the feeds say. undone if
-    /// the firewall refuses the rebuilt filters
+    /// stop blocking an address, network or domain whatever the feeds say.
+    /// undone if the firewall refuses the rebuilt filters, unless it was
+    /// already an exception
     pub fn add_feed_exception(&mut self, entry: &str) -> anyhow::Result<()> {
-        self.feeds.add_exception(entry)?;
+        if !self.feeds.add_exception(entry)? || !is_range_exception(entry) {
+            return Ok(());
+        }
         self.apply_feeds().inspect_err(|_| {
             let _ = self.feeds.remove_exception(entry);
         })
@@ -380,6 +389,9 @@ impl RuleStore {
     pub fn remove_feed_exception(&mut self, entry: &str) -> anyhow::Result<()> {
         if !self.feeds.remove_exception(entry)? {
             anyhow::bail!("{} is not an exception", entry.trim());
+        }
+        if !is_range_exception(entry) {
+            return Ok(());
         }
         self.apply_feeds().inspect_err(|_| {
             let _ = self.feeds.add_exception(entry);
@@ -928,6 +940,9 @@ mod fake {
         /// how many merged ranges the threat-feed filters carry
         #[cfg(windows)]
         pub feed_ranges: usize,
+        /// make the next set_feed_blocks fail, then work again
+        #[cfg(windows)]
+        pub fail_next_feed_blocks: bool,
     }
 
     impl Wfp {
@@ -995,6 +1010,9 @@ mod fake {
 
         #[cfg(windows)]
         pub fn set_feed_blocks(&mut self, ranges: &iris_core::ThreatRanges) -> EngineResult<()> {
+            if std::mem::take(&mut self.fail_next_feed_blocks) {
+                return Err(EngineError::Os("feed blocks refused".into()));
+            }
             self.feed_ranges = ranges.len();
             Ok(())
         }
@@ -1108,6 +1126,28 @@ pub(crate) mod tests {
         store.set_feed_enabled("et-compromised", false).unwrap();
         assert_eq!(firewall(&mut store).feed_ranges, 0);
         assert!(!store.feed_hit(&"203.0.113.7".parse().unwrap()));
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn an_existing_feed_exception_survives_a_failed_re_add() {
+        let dir = scratch("feed-exception-rollback");
+        let mut store = open(&dir);
+        store.import_feed("et-compromised", "198.51.100.1\n203.0.113.7\n", 0).unwrap();
+        store.add_feed_exception("203.0.113.7").unwrap();
+        firewall(&mut store).fail_next_feed_blocks = true;
+        store.add_feed_exception("203.0.113.7").unwrap();
+        assert!(!store.feed_hit(&"203.0.113.7".parse().unwrap()));
+        // a new exception the firewall refuses is taken back
+        firewall(&mut store).fail_next_feed_blocks = true;
+        assert!(store.add_feed_exception("198.51.100.1").is_err());
+        assert!(store.feed_hit(&"198.51.100.1".parse().unwrap()));
+        // a domain never touches the firewall filters
+        firewall(&mut store).fail_next_feed_blocks = true;
+        store.add_feed_exception("example.com").unwrap();
+        assert!(firewall(&mut store).fail_next_feed_blocks);
         drop(store);
         std::fs::remove_dir_all(&dir).unwrap();
     }
