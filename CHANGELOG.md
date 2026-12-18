@@ -19,6 +19,7 @@ Windows-only, privacy-first fork of [zeo/iris](https://github.com/zeo/iris); eve
 - A changed-on-disk alert is confirmed by SHA-256 before it fires, so a file whose timestamp moved but whose bytes did not stays quiet.
 
 ### Changed
+- A fresh install starts in Notify mode instead of Ask. Ask held every connection on the machine, DNS included, until each app was answered, which cut off the network on first start.
 - The connection sampler locks the DNS map once per tick instead of once per socket.
 - The data-cap poll pauses while the window is hidden.
 

@@ -7,9 +7,11 @@ use std::net::IpAddr;
 #[serde(rename_all = "lowercase")]
 pub enum FirewallMode {
     /// deny the connection until the user answers its prompt
-    #[default]
     Ask,
-    /// let it connect and raise the prompt afterwards
+    /// let it connect and raise the prompt afterwards. the first-run default:
+    /// a fresh install knows no apps, so ask would hold every connection on
+    /// the machine (DNS included) until each one was answered
+    #[default]
     Notify,
     /// deny every non-loopback connection, whatever the rules say
     Lockdown,
