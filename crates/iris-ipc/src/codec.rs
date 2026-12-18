@@ -265,10 +265,31 @@ mod tests {
             entries: 5,
             updated_ms: Some(1),
             error: None,
+            custom: false,
         };
         let listed = ServerMessage::Reply { req: 2, result: Reply::Feeds(FeedState { feeds: vec![feed], auto_refresh: false, exceptions: vec!["203.0.113.0/24".into()] }) };
         let mut buffer = Vec::new();
         write_frame(&mut buffer, &listed).unwrap();
         assert_eq!(read_frame::<_, ServerMessage>(&mut Cursor::new(buffer)).unwrap(), Some(listed));
+    }
+
+    #[test]
+    fn batch_lookups_and_custom_feeds_survive_a_binary_frame() {
+        use crate::message::Reply;
+        let messages = [
+            ClientMessage::LookupFeedsBatch { req: 1, queries: vec!["198.51.100.7".into(), "https://evil.example.com/x".into()] },
+            ClientMessage::AddCustomFeed { req: 2, url: "https://lists.example.com/bad.txt".into(), kind: iris_core::FeedKind::Domain },
+            ClientMessage::RemoveCustomFeed { req: 3, id: "custom-1".into() },
+        ];
+        for message in messages {
+            let mut buffer = Vec::new();
+            write_frame(&mut buffer, &message).unwrap();
+            assert_eq!(read_frame::<_, ClientMessage>(&mut Cursor::new(buffer)).unwrap(), Some(message));
+        }
+        let hit = iris_core::FeedLookup { feeds: vec!["feodo".into()], exception: None };
+        let found = ServerMessage::Reply { req: 1, result: Reply::FeedLookups(vec![Ok(hit), Err("not an address".into())]) };
+        let mut buffer = Vec::new();
+        write_frame(&mut buffer, &found).unwrap();
+        assert_eq!(read_frame::<_, ServerMessage>(&mut Cursor::new(buffer)).unwrap(), Some(found));
     }
 }

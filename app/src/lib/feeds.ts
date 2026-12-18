@@ -4,13 +4,15 @@ import type { Alert } from "./alerts";
 export type Feed = {
   id: string;
   name: string;
-  kind: "ip" | "domain";
+  kind: "ip" | "domain" | "hash";
   // null for a list that can only be imported from a file
   url: string | null;
   enabled: boolean;
   entries: number;
   updated_ms: number | null;
   error: string | null;
+  // added by the user by URL, so it can be removed
+  custom: boolean;
 };
 export type FeedState = { feeds: Feed[]; auto_refresh: boolean; exceptions: string[] };
 
@@ -47,6 +49,48 @@ export function describeLookup(query: string, found: FeedLookup, feeds: Feed[]):
   const listed = `${query} is on ${found.feeds.map(name).join(", ")}.`;
   return found.exception ? `${listed} The exception ${found.exception} lets it through.` : listed;
 }
+
+// the most entries one bulk lookup may carry; the engine enforces it too
+export const LOOKUP_BATCH_MAX = 500;
+
+// the entries of a bulk lookup box: one per line, blank lines and # comments
+// skipped. a string when there are too many
+export function batchEntries(text: string): string[] | string {
+  const entries = text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line && !line.startsWith("#"));
+  return entries.length > LOOKUP_BATCH_MAX
+    ? `${entries.length} entries; at most ${LOOKUP_BATCH_MAX} can be checked at once.`
+    : entries;
+}
+
+// the engine answers each entry with its result or why it could not be checked
+export type BatchAnswer = { Ok: FeedLookup } | { Err: string };
+export const lookupMany = (queries: string[]) => invoke<BatchAnswer[]>("feed_lookup_many", { queries });
+
+export type LookupRow = { entry: string; verdict: "listed" | "not listed" | "invalid" | "not checked"; detail: string };
+
+const isHash = (entry: string) => /^([0-9a-f]{32}|[0-9a-f]{40}|[0-9a-f]{64})$/i.test(entry);
+
+// one table row per bulk lookup entry
+export function lookupRows(entries: string[], answers: BatchAnswer[], feeds: Feed[]): LookupRow[] {
+  const name = (id: string) => feeds.find((f) => f.id === id)?.name ?? id;
+  return entries.map((entry, index) => {
+    const answer = answers[index];
+    if (!answer || "Err" in answer) {
+      const why = answer ? answer.Err : "no answer from the engine";
+      return { entry, verdict: isHash(entry) ? "not checked" : "invalid", detail: why };
+    }
+    const found = answer.Ok;
+    if (found.feeds.length === 0) return { entry, verdict: "not listed", detail: "" };
+    const lists = found.feeds.map(name).join(", ");
+    return { entry, verdict: "listed", detail: found.exception ? `${lists}; the exception ${found.exception} lets it through` : lists };
+  });
+}
+
+export const addCustomFeed = (url: string, kind: "ip" | "domain") => invoke("feed_add_custom", { url, kind });
+export const removeCustomFeed = (id: string) => invoke("feed_remove_custom", { id });
 
 // the merged blocks in force as a text file in Downloads; returns its path
 export async function exportRanges(): Promise<string> {

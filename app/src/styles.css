@@ -2602,6 +2602,34 @@ html {
 .set-row.sub {
   padding-left: var(--s4);
 }
+/* the Threats tab's bulk lookup box and its results */
+.field.area {
+  display: flex;
+  height: auto;
+  padding: var(--s2) var(--s3);
+  margin-bottom: var(--s2);
+}
+.field textarea {
+  flex: 1;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: var(--fz-ui);
+  outline: none;
+  resize: vertical;
+  user-select: text;
+}
+.field textarea::placeholder {
+  color: var(--faint);
+}
+.tbl.lookup-results th {
+  cursor: default;
+}
+.tbl.lookup-results td {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .set-meta {
   display: flex;
   flex-direction: column;

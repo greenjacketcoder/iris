@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ageText, describeLookup, feedAlertTarget, isAddress, isStale, type Feed } from "./feeds";
+import { ageText, batchEntries, describeLookup, feedAlertTarget, isAddress, isStale, LOOKUP_BATCH_MAX, lookupRows, type Feed } from "./feeds";
 import type { Alert } from "./alerts";
 
 const plugin = (source: string, message: string): Alert => ({
@@ -19,6 +19,7 @@ const feed = (over: Partial<Feed>): Feed => ({
   entries: 10,
   updated_ms: 0,
   error: null,
+  custom: false,
   ...over,
 });
 
@@ -78,5 +79,33 @@ describe("feedAlertTarget", () => {
   it("ignores other plugin alerts and unknown wording", () => {
     expect(feedAlertTarget(plugin("Watchlist", "Blocked bot.exe from reaching 198.51.100.7, an address on a threat feed"))).toBeNull();
     expect(feedAlertTarget(plugin("Threat feed", "something else"))).toBeNull();
+  });
+});
+
+describe("bulk lookup", () => {
+  it("skips blank lines and comments and refuses more than the engine takes", () => {
+    expect(batchEntries("  198.51.100.7 \r\n\n# notes\nhttps://evil.example.com/x\n")).toEqual(["198.51.100.7", "https://evil.example.com/x"]);
+    expect(batchEntries("")).toEqual([]);
+    expect(batchEntries(Array(LOOKUP_BATCH_MAX).fill("a.example.com").join("\n"))).toHaveLength(LOOKUP_BATCH_MAX);
+    expect(batchEntries(Array(LOOKUP_BATCH_MAX + 1).fill("a.example.com").join("\n"))).toBe("501 entries; at most 500 can be checked at once.");
+  });
+
+  it("gives each entry a verdict and names its lists", () => {
+    const sha = "a".repeat(64);
+    const rows = lookupRows(
+      ["198.51.100.7", "203.0.113.7", "nope", sha, "198.51.100.8"],
+      [
+        { Ok: { feeds: ["cins", "custom-1"], exception: null } },
+        { Ok: { feeds: [], exception: null } },
+        { Err: "nope is not an IP address, network, domain or file hash" },
+        { Err: "no hash list is loaded" },
+        { Ok: { feeds: ["cins"], exception: "198.51.100.0/24" } },
+      ],
+      [feed({})],
+    );
+    expect(rows.map((row) => row.verdict)).toEqual(["listed", "not listed", "invalid", "not checked", "listed"]);
+    expect(rows[0].detail).toBe("CINS Score bad guys, custom-1");
+    expect(rows[3].detail).toBe("no hash list is loaded");
+    expect(rows[4].detail).toContain("the exception 198.51.100.0/24 lets it through");
   });
 });

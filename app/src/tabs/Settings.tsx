@@ -1,8 +1,6 @@
 import { createEffect, createSignal, For, onMount, Show } from "solid-js";
 import { invoke } from "../lib/host";
 import { Icon } from "../components/Icon";
-import { ThreatFeeds } from "./ThreatFeeds";
-import { Suspicious } from "./Suspicious";
 import { QuietLocalhost } from "./QuietLocalhost";
 import { engine } from "../lib/engine";
 import { checkNow } from "../lib/updater";
@@ -304,10 +302,6 @@ export function Settings() {
           </div>
         </div>
       </div>
-
-      <ThreatFeeds />
-
-      <Suspicious />
 
       <div class="set-group">
         <div class="set-section">Network profiles</div>

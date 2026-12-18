@@ -218,7 +218,7 @@ const DOMAIN_CHECK_CAP: usize = 4096;
 /// unrelated sites, so blocking those addresses would cut off innocent ones
 fn domain_alerts(
     lookups: &[(String, String)],
-    listed: impl Fn(&str) -> Option<(String, &'static str)>,
+    listed: impl Fn(&str) -> Option<(String, String)>,
     flagged: &mut HashSet<String>,
 ) -> Vec<AlertKind> {
     if flagged.len() > DOMAIN_CHECK_CAP {
@@ -504,7 +504,7 @@ mod tests {
         let listed = |host: &str| {
             iris_core::domainfeed::domain_and_parents(host)
                 .find(|name| *name == "evil.example.com")
-                .map(|name| (name.to_string(), "Botvrij.eu domains"))
+                .map(|name| (name.to_string(), "Botvrij.eu domains".to_string()))
         };
         let lookup = |host: &str| (r"C:\Apps\bot.exe".to_string(), host.to_string());
         let mut flagged = HashSet::new();

@@ -181,7 +181,7 @@ pub async fn proposal_accept(id: i64) -> Result<(), String> {
 /// pick a downloaded threat-feed file and load it into feed `id`. the text is
 /// checked here first so a wrong file fails before any elevation prompt.
 /// returns the entry count, or None if the picker was cancelled
-pub async fn feed_import(id: String) -> Result<Option<usize>, String> {
+pub async fn feed_import(id: String, kind: iris_core::FeedKind) -> Result<Option<usize>, String> {
     let picked = crate::runtime()
         .spawn_blocking(|| {
             ceri::FileDialog {
@@ -200,7 +200,7 @@ pub async fn feed_import(id: String) -> Result<Option<usize>, String> {
         return Err("that file is too large to be a threat feed".into());
     }
     let text = std::fs::read_to_string(&path).map_err(|e| format!("cannot read the file: {e}"))?;
-    let count = iris_core::feed::count_list(&id, &text)?;
+    let count = iris_core::feed::parse_list(kind, &text)?.len();
 
     let args = vec!["--feed-import".into(), id.clone(), path.to_string_lossy().into_owned()];
     mutate(EngineCmd::ImportFeed(id, text), args).await?;
@@ -215,6 +215,20 @@ pub async fn feed_set_enabled(id: String, enabled: bool) -> Result<(), String> {
 pub async fn feed_set_refresh(enabled: bool) -> Result<(), String> {
     let args = vec!["--feed-refresh".into(), enabled.to_string()];
     mutate(EngineCmd::SetFeedRefresh(enabled), args).await
+}
+
+/// add an address or domain list by its https URL. checked here so a typo
+/// fails before any elevation prompt
+pub async fn feed_add_custom(url: String, kind: iris_core::FeedKind) -> Result<(), String> {
+    let url = iris_core::feed::parse_feed_url(&url)?;
+    let kind_arg = serde_json::to_value(kind).ok().and_then(|value| value.as_str().map(str::to_string)).unwrap_or_default();
+    let args = vec!["--feed-custom".into(), "add".into(), kind_arg, url.clone()];
+    mutate(EngineCmd::AddCustomFeed(url, kind), args).await
+}
+
+pub async fn feed_remove_custom(id: String) -> Result<(), String> {
+    let args = vec!["--feed-custom".into(), "remove".into(), id.clone()];
+    mutate(EngineCmd::RemoveCustomFeed(id), args).await
 }
 
 /// allow an address, network, or domain past every threat feed, or take that back.

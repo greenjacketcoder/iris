@@ -122,16 +122,22 @@ iris-engine.exe --clear-firewall
   DNS lookup and raise an alert on a listed host or its subdomains; they warn
   but do not block, since those hosts often share addresses with other sites.
   Exceptions (an address, network or domain) override every list, from
-  Settings or straight from an alert. Settings can look up an address or
-  domain, export the blocked ranges as CIDR lines, and marks a list Stale
-  when it is more than 3 days old (7 for lists you import by hand).
+  the Threats tab or straight from an alert. The Threats tab holds the feeds,
+  the lookup of an address or domain against every list, the exceptions and
+  the export of the blocked ranges as CIDR lines, and marks a list Stale
+  when it is more than 3 days old (7 for lists you import by hand). The
+  lookup also checks up to 500 pasted lines at once (addresses, networks,
+  domains, URLs) and MD5, SHA-1 or SHA-256 file hashes against hash lists you
+  import (abuse.ch MalwareBazaar exports need a personal key, so there is no
+  download for them). You can add up to 10 address or domain lists of your
+  own by their https URL.
 - **Suspicious behaviour**: alerts, labelled Suspicious, when an app connects
   out to a port malware is known for (1337, 4444, 5555, 6667, 12345, 31337),
   checks in with one server like clockwork (six or more contacts 10 seconds to
   an hour apart, within 10%), or looks up DNS names with a part over 50
   characters, names that look randomly made up, or 60 different names under
   one domain in a minute. They are guesses and say so; each check has its own
-  switch in Settings, on by default.
+  switch in the Threats tab, on by default.
 - **Triage**: mark alerts new, resolved or ignored, and filter by state.
   Reading an alert resolves it.
 - **DNS log**: which app looked up which host name, when, and how often, kept
@@ -171,7 +177,7 @@ Iris never phones home.
   engine. Host names come from the lookups Windows already made; Iris sends no
   DNS queries of its own.
 
-**Threat-feed refresh (off by default).** If you turn on Settings, Threat
+**Threat-feed refresh (off by default).** If you turn on Threats, Threat
 feeds, Refresh the lists daily, the engine downloads only these lists, about
 once a day, with a plain HTTPS GET (no cookies, no identifiers, redirects
 refused):
@@ -184,8 +190,12 @@ refused):
 - `https://raw.githubusercontent.com/openphish/public_feed/refs/heads/main/feed.txt`
 - `https://www.botvrij.eu/data/ioclist.domain.raw`
 
-abuse.ch URLhaus is never downloaded: it needs a personal key, so you import
-it by hand.
+abuse.ch URLhaus and MalwareBazaar are never downloaded: they need a personal
+key, so you import them by hand.
+
+**Lists you add by URL.** A list you add yourself under Threats, Threat feeds,
+Add a list by URL is contacted only while that same refresh switch is on, with
+the same plain GET, and never otherwise. Adding one sends nothing.
 
 Leave it off and import the same files by hand; Iris then makes no network
 requests at all.
