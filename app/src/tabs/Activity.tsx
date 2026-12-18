@@ -8,7 +8,7 @@ import { engine, setActivityExpanded, type AppSample, type Conn } from "../lib/e
 import { blockApp, capFor, isBlocked, setCap, unblockApp } from "../lib/rules";
 import { formatGb, GB, quota, setQuota, throttleRate, type QuotaPeriod } from "../lib/quota";
 import { persisted } from "../lib/persist";
-import { bytes, rate } from "../lib/format";
+import { bytes, rate, sentence } from "../lib/format";
 import { fileName } from "../lib/path";
 
 const compareName =
@@ -178,17 +178,16 @@ export function Activity() {
       <div class="head">
         <div class="titles">
           <h2>Activity</h2>
-          <span class="sub">live per-app traffic</span>
         </div>
         <div class="actions">
           <label class="field">
             <Icon name="search" />
-            <input aria-label="Filter apps" placeholder="filter apps…" value={q()} onInput={(e) => setQ(e.currentTarget.value)} />
+            <input aria-label="Filter apps" placeholder="Filter apps" value={q()} onInput={(e) => setQ(e.currentTarget.value)} />
           </label>
           <div class="seg" role="group" aria-label="status">
             <For each={["all", "online", "offline"] as Filter[]}>
               {(f) => (
-                <button classList={{ on: filter() === f }} aria-pressed={filter() === f} onClick={() => setFilter(f)}>{f}</button>
+                <button classList={{ on: filter() === f }} aria-pressed={filter() === f} onClick={() => setFilter(f)}>{sentence(f)}</button>
               )}
             </For>
           </div>
@@ -196,10 +195,10 @@ export function Activity() {
       </div>
 
       <div class="tiles">
-        <div class="tile"><div class="k">online apps</div><div class="v">{onlineCount()}</div></div>
-        <div class="tile"><div class="k">connections</div><div class="v">{connTotal().toLocaleString()}</div></div>
-        <div class="tile"><div class="k">download</div><div class="v">{rate(engine.down())}</div></div>
-        <div class="tile"><div class="k">upload</div><div class="v">{rate(engine.up())}</div></div>
+        <div class="tile"><div class="k">Online apps</div><div class="v">{onlineCount()}</div></div>
+        <div class="tile"><div class="k">Connections</div><div class="v">{connTotal().toLocaleString()}</div></div>
+        <div class="tile"><div class="k">Download</div><div class="v">{rate(engine.down())}</div></div>
+        <div class="tile"><div class="k">Upload</div><div class="v">{rate(engine.up())}</div></div>
       </div>
 
       <Show when={ruleError()}>
@@ -224,13 +223,13 @@ export function Activity() {
             <thead>
               <tr>
                 {th("name", "", "Application")}
-                {th("down", "num", "↓ rate")}
-                {th("up", "num", "↑ rate")}
-                <th class="num">↓ limit</th>
-                <th class="num">↑ limit</th>
-                <th class="num">quota</th>
-                {th("conns", "num", "conns")}
-                <th class="num">session</th>
+                {th("down", "num", "↓ Rate")}
+                {th("up", "num", "↑ Rate")}
+                <th class="num">↓ Limit</th>
+                <th class="num">↑ Limit</th>
+                <th class="num">Quota</th>
+                {th("conns", "num", "Conns")}
+                <th class="num">Session</th>
               </tr>
             </thead>
             <tbody>

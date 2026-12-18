@@ -4,7 +4,7 @@ import { Icon } from "../components/Icon";
 import { AppIcon } from "../components/AppIcon";
 import { adapterLabel, engine, type AdapterKind } from "../lib/engine";
 import { persisted } from "../lib/persist";
-import { bytes } from "../lib/format";
+import { bytes, sentence } from "../lib/format";
 import { fileName } from "../lib/path";
 import { formatGb, quota } from "../lib/quota";
 import { blockHosts, blocksHosts, refreshRules } from "../lib/rules";
@@ -179,7 +179,6 @@ export function Usage() {
       <div class="head">
         <div class="titles">
           <h2>Usage</h2>
-          <span class="sub">history by app and period</span>
         </div>
         <div class="actions">
           <div class="seg" role="group" aria-label="period">
@@ -190,7 +189,7 @@ export function Usage() {
                   aria-pressed={span() === s}
                   onClick={() => setSpan(s)}
                 >
-                  {s}
+                  {sentence(s)}
                 </button>
               )}
             </For>
@@ -211,7 +210,7 @@ export function Usage() {
         {(plan) => (
         <div class="quota" classList={{ warn: quota.fraction() >= 0.8, over: quota.fraction() >= 1 }}>
           <div class="quota-head">
-            <span class="label">data plan this period</span>
+            <span class="label">Data plan this period</span>
             <span class="quota-nums">{formatGb(plan().used)} <span class="of">of</span> {formatGb(plan().limit.bytes)}</span>
           </div>
           <div class="meter quota-bar">
@@ -225,10 +224,10 @@ export function Usage() {
       </Show>
 
       <div class="tiles">
-        <div class="tile"><div class="k">downloaded</div><div class="v">{bytes(totalDown())}</div></div>
-        <div class="tile"><div class="k">uploaded</div><div class="v">{bytes(totalUp())}</div></div>
+        <div class="tile"><div class="k">Downloaded</div><div class="v">{bytes(totalDown())}</div></div>
+        <div class="tile"><div class="k">Uploaded</div><div class="v">{bytes(totalUp())}</div></div>
         <div class="tile">
-          <div class="k">top app</div>
+          <div class="k">Top app</div>
           <div class="v" style={{ "font-size": "var(--fz-h)" }}>{list()[0] ? fileName(list()[0].app) : "–"}</div>
         </div>
       </div>
@@ -289,7 +288,7 @@ export function Usage() {
                 <div class="usage-hosts">
                   <Show
                     when={hostSummary().rows.length > 0}
-                    fallback={<span class="usage-hosts-empty">{hosts.loading ? "loading hosts…" : "no per-host history for this period yet"}</span>}
+                    fallback={<span class="usage-hosts-empty">{hosts.loading ? "Loading hosts…" : "No per-host history for this period yet"}</span>}
                   >
                     <For each={hostSummary().rows}>
                       {(h) => (
