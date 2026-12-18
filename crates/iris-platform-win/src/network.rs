@@ -41,7 +41,7 @@ fn default_route() -> Option<(u32, Option<Ipv4Addr>)> {
         );
         let best = rows
             .iter()
-            .filter(|row| row.DestinationPrefix.PrefixLength == 0 && !row.Loopback)
+            .filter(|row| row.DestinationPrefix.PrefixLength == 0 && row.Loopback == 0)
             .min_by_key(|row| row.Metric)
             .map(|row| {
                 let hop = Ipv4Addr::from(row.NextHop.Ipv4.sin_addr.S_un.S_addr.to_ne_bytes());
