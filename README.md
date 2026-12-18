@@ -2,31 +2,64 @@
   <img src="docs/banner.png" alt="iris" width="360">
 </p>
 
-A firewall and network monitor for Windows and Linux. Iris watches application
-network traffic and puts you in control of what is allowed to
+A privacy-first firewall and network monitor for **Windows**. Iris watches
+application network traffic and puts you in control of what is allowed to
 connect: per-app allow and block rules, a live view of what every process is
 talking to, and a running history of how much each one uses.
+
+This is a Windows-only fork of [zeo/iris](https://github.com/zeo/iris). Linux
+support has been removed so the code, the builds and the docs cover one
+platform.
 
 <p align="center">
   <img src="docs/activity.png" alt="Activity: live per-app traffic" width="820"><br>
   <img src="docs/graph.png" alt="Graph: bandwidth over time, per adapter" width="820">
 </p>
 
-Built native: a small privileged engine (a Windows service, or a systemd unit on
-Linux) does the real work with the OS filtering layer and kernel network events,
-and an unprivileged ceri UI drives it over a local, access-controlled socket.
+## Privacy
+
+Iris never phones home.
+
+- **No telemetry.** No analytics, usage statistics, crash reports or
+  identifiers are collected or sent anywhere.
+- **No automatic network requests.** Neither the engine nor the app contacts
+  any server on its own: no update checks, no license checks, no online
+  lookups.
+- **Everything stays on your machine.** Traffic history, alerts, DNS lookups
+  and rules live in a local SQLite database under `%ProgramData%\Iris`.
+- **Lookups are local.** Country data comes from a database bundled with the
+  engine. Host names come from the lookups Windows already made (read from the
+  DNS client's event log); Iris sends no DNS queries of its own.
+
+Iris opens a web page in your browser only when you click one of these:
+
+| You click | What opens |
+|---|---|
+| Settings, Check for updates | this fork's latest release on GitHub |
+| A connection's whois link | who.is, with that remote IP in the address |
+| A connection's VirusTotal link | virustotal.com, with that host or IP |
+| A link a plugin added to a connection | the link the plugin supplied |
+
+Plugins are the one way to give Iris-launched code network access. None is
+installed by default, and a plugin can reach only the exact hosts you approve
+in the Plugins tab (see [Plugins](#plugins)).
+
+## How it works
+
+A small privileged engine (a Windows service) does the real work with the
+Windows Filtering Platform (WFP) and kernel network events (ETW), and an
+unprivileged ceri UI drives it over a local, access-controlled named pipe.
 Monitoring and rules keep running with the window closed. A rule change goes
-through a separate admin-only channel with an elevation prompt (UAC on Windows,
-polkit on Linux). A desktop account can be authorized once, under Settings,
-Rule changes. After that the engine takes rule changes from that account in the
-active desktop session without a prompt. A live connection prompt can decide
-only its own pending alert through the active desktop session.
+through a separate admin-only channel with a UAC prompt. A desktop account can
+be authorized once, under Settings, Rule changes. After that the engine takes
+rule changes from that account in the active desktop session without a prompt.
+A live connection prompt can decide only its own pending alert through the
+active desktop session.
 
 ## What it does
 
-- **Protect**: per-app allow and block rules, so a blocked app stays blocked
-  whether or not the UI is open. Windows enforces them at the Filtering Platform;
-  Linux decides each new connection in the engine behind an nftables queue.
+- **Protect**: per-app allow and block rules, enforced by the Windows Filtering
+  Platform, so a blocked app stays blocked whether or not the UI is open.
   Decisions made from a live connection prompt apply immediately. Other rule
   changes ask for elevation unless the account is authorized. Rules can be
   narrowed to a remote address or network, a port range, or TCP or UDP, and can
@@ -35,12 +68,11 @@ only its own pending alert through the active desktop session.
   machine is blocked (lockdown).
 - **Profiles**: rule sets and a firewall mode that switch with the network,
   recognized by the gateway's hardware address.
-- **Limits**: per-app upload caps, through QoS policies on Windows and an htb
-  class per app on Linux, keyed by a mark the engine puts on each new flow.
-  Download caps are Windows only: the engine paces the app's inbound packets
-  through the bundled WinDivert driver, which loads only while a download cap
-  exists and steps aside while a known game anti-cheat (Vanguard, Easy
-  Anti-Cheat, BattlEye, FACEIT) runs.
+- **Limits**: per-app upload caps through Windows QoS policies, and download
+  caps that pace the app's inbound packets through the bundled WinDivert
+  driver. WinDivert loads only while a download cap exists and steps aside
+  while a known game anti-cheat (Vanguard, Easy Anti-Cheat, BattlEye, FACEIT)
+  runs.
 - **Activity**: a live table of every app's up and down rate, open connections,
   and the remote endpoints it is talking to. Open a connection for its host name,
   network scope, country, and a one-click kill.
@@ -58,6 +90,7 @@ only its own pending alert through the active desktop session.
   domain, and a gateway answering from a new hardware address. Prompts take
   input only on their own cards, wait out exclusive fullscreen, and can be
   paused from the tray.
+<!-- FORK-FEATURES -->
 - **Plugins**: optional extensions run out of process in a restricted sandbox,
   with capabilities limited to the powers you approve. A plugin can annotate endpoints, raise
   alerts, suggest firewall rules for your review, and show its own panel tab.
@@ -71,35 +104,29 @@ is resolved in the engine and shown on the connection detail drawer.
 
 Rules can be backed up to a JSON file and restored from one. A restore always
 runs elevated, one prompt for the whole file, even on an authorized account. To
-watch addresses, put one IP or CIDR per line (with `#` comments) in the
-watchlist file (`%ProgramData%\Iris\watchlist.txt` on Windows,
-`/var/lib/iris/watchlist.txt` on Linux); matching endpoints get a danger badge
-and an alert on first contact.
+watch addresses, put one IP or CIDR per line (with `#` comments) in
+`%ProgramData%\Iris\watchlist.txt`; matching endpoints get a danger badge and
+an alert on first contact.
 
 ## Plugins
 
 Iris extends through out-of-process plugins rather than code in the engine. A
-plugin is a normal executable installed under the plugins directory
-(`%ProgramData%\Iris\plugins\<id>\` on Windows, `/var/lib/iris/plugins/<id>/` on
-Linux) with a `plugin.json` manifest declaring what it wants: capabilities (observe
+plugin is a normal executable installed under `%ProgramData%\Iris\plugins\<id>\`
+with a `plugin.json` manifest declaring what it wants: capabilities (observe
 traffic, annotate endpoints, raise alerts, suggest rules, show a panel) and the
 exact hosts it needs to reach. Nothing runs until the user reviews that
 declaration in the Plugins tab and enables it. Approving or enabling a plugin
 takes the same authority as a rule change: an elevation prompt, or none on an
 authorized account. Turning a plugin off needs neither.
 
-The sandbox is enforced by the service, not trusted to the plugin. On Windows
-each child runs under a restricted low-integrity token with every privilege
-stripped; on Linux it runs as a dedicated unprivileged account with no new
-privileges and capped resources. Its network access is pinned to consented
-endpoints through the Filtering Platform on Windows and a private cgroup-v2
-nftables boundary on Linux. Linux plugins share one sandbox account while
-retaining separate network grants; an empty egress list means no network at all.
-A plugin cannot change firewall rules. The strongest thing it can do is file a
-rule proposal, which sits in Protect until the user accepts it through the same
-route as a manual rule. Panels are declarative: a plugin returns data widgets
-and the UI renders them with its own primitives, so no plugin code ever runs in
-the interface.
+The sandbox is enforced by the service, not trusted to the plugin. Each child
+runs under a restricted low-integrity token with every privilege stripped, and
+its network access is pinned to the consented endpoints through the Filtering
+Platform; an empty egress list means no network at all. A plugin cannot change
+firewall rules. The strongest thing it can do is file a rule proposal, which
+sits in Protect until the user accepts it through the same route as a manual
+rule. Panels are declarative: a plugin returns data widgets and the UI renders
+them with its own primitives, so no plugin code ever runs in the interface.
 
 Plugin authors implement one trait from the `iris-plugin` crate and call
 `run()`; the SDK handles the pipe, the handshake, and delivery.
@@ -107,28 +134,26 @@ Plugin authors implement one trait from the `iris-plugin` crate and call
 ## Layout
 
 ```
-crates/iris-core          platform-neutral models, engine traits, aggregation
+crates/iris-core          models, engine traits, aggregation
 crates/iris-ipc           framed wire protocol shared by the service and UI
 crates/iris-platform-win  Windows backend: ETW capture, WFP filters, connections
-crates/iris-platform-linux Linux backend: sock_diag, NFQUEUE, nftables, systemd
 crates/iris-plugin        the SDK plugin authors build against
 crates/iris-store         SQLite history, usage rollups, and alerts
-service                   the privileged Windows/systemd engine host
+service                   the privileged Windows service (iris-engine)
 app                       the ceri + SolidJS desktop UI
 ```
 
-The engine is written against traits in `iris-core`; Windows and Linux provide
-platform implementations behind the same service surface.
-
 ## Installing
 
-Download the latest release from the repository's Releases page. On Windows or
-Linux, run the online or offline setup. It installs the app and the background
-engine together. If the engine is not running, the app offers to install it.
+Download the latest release from this fork's
+[Releases page](https://github.com/greenjacketcoder/iris/releases), or build
+from source (below). Updates are manual: Settings, Check for updates opens the
+Releases page.
 
 ## Building
 
-Requires a recent stable Rust toolchain, Node 22, and pnpm 9.
+Requires Windows 10 or 11, a recent stable Rust toolchain (MSVC), Node 22, and
+pnpm 9.
 
 ```
 cd app
@@ -141,6 +166,14 @@ A debug build loads the pages from the Vite dev server instead, so run
 `pnpm dev` next to `cargo run -p iris-app` and page edits apply without a
 rebuild.
 
+**Develop in a VM.** Iris's WFP filters stay in place after the engine stops or
+crashes, so a bad rule can cut off the network. To recover, run from an
+elevated prompt:
+
+```
+iris-engine.exe --clear-firewall
+```
+
 ## Contributing
 
 Build steps, the checks to run, and how to send a change are in
@@ -149,21 +182,14 @@ see [SECURITY.md](SECURITY.md).
 
 ## Credits
 
+Iris was created by rot ([zeo/iris](https://github.com/zeo/iris)). This fork is
+maintained by [greenjacketcoder](https://github.com/greenjacketcoder).
+
 IP-to-country data is DB-IP's [IP to Country Lite](https://db-ip.com/db/download/ip-to-country-lite),
-licensed under CC-BY-4.0.
+licensed under CC-BY-4.0. WinDivert is used under the LGPLv3; see [NOTICE](NOTICE).
 
 ## License
 
 Dual-licensed under either [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at
-your option. Bundled third-party data is credited in [NOTICE](NOTICE).
-
-## Status
-
-Working: the instrument shell, live per-app/per-process Activity with connection
-drill-down, host names, and endpoint enrichment; the scrolling bandwidth graph
-over live and historical ranges with a per-adapter split; allow/block rules
-enforced through WFP on Windows and an nftables queue on Linux, with JSON backup
-and restore; usage history with per-adapter totals and CSV export; first-seen,
-watchlist, and watcher alerts as cards; the sandboxed plugin runtime with
-consent, egress pinning, rule proposals, and panel tabs; a settings surface; and
-the self-installing background service with signed auto-updates.
+your option. Bundled third-party data and software are credited in
+[NOTICE](NOTICE).
