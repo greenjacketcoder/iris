@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { feedAlertTarget, isAddress } from "./feeds";
+import { ageText, describeLookup, feedAlertTarget, isAddress, isStale, type Feed } from "./feeds";
 import type { Alert } from "./alerts";
 
 const plugin = (source: string, message: string): Alert => ({
@@ -7,6 +7,53 @@ const plugin = (source: string, message: string): Alert => ({
   at_ms: 1,
   acknowledged: false,
   kind: { kind: "plugin", source, message },
+});
+
+const DAY = 86_400_000;
+const feed = (over: Partial<Feed>): Feed => ({
+  id: "cins",
+  name: "CINS Score bad guys",
+  kind: "ip",
+  url: "https://cinsscore.com/list/ci-badguys.txt",
+  enabled: true,
+  entries: 10,
+  updated_ms: 0,
+  error: null,
+  ...over,
+});
+
+describe("isStale", () => {
+  it("allows a refreshed list three days and an imported one a week", () => {
+    expect(isStale(feed({}), true, 3 * DAY)).toBe(false);
+    expect(isStale(feed({}), true, 3 * DAY + 1)).toBe(true);
+    expect(isStale(feed({}), false, 6 * DAY)).toBe(false);
+    expect(isStale(feed({}), false, 7 * DAY + 1)).toBe(true);
+    expect(isStale(feed({ url: null }), true, 5 * DAY)).toBe(false);
+  });
+
+  it("never calls a switched-off or unloaded list stale", () => {
+    expect(isStale(feed({ enabled: false }), true, 30 * DAY)).toBe(false);
+    expect(isStale(feed({ updated_ms: null }), true, 30 * DAY)).toBe(false);
+  });
+
+  it("states the age in days", () => {
+    expect(ageText(0, DAY - 1)).toBe("today");
+    expect(ageText(0, DAY)).toBe("1 day ago");
+    expect(ageText(0, 12 * DAY)).toBe("12 days ago");
+  });
+});
+
+describe("describeLookup", () => {
+  const feeds = [feed({}), feed({ id: "feodo", name: "abuse.ch Feodo Tracker", enabled: false })];
+  it("names the lists, marks switched-off ones, and the exception", () => {
+    expect(describeLookup("1.2.3.4", { feeds: [], exception: null }, feeds)).toBe("1.2.3.4 is not on any loaded list.");
+    expect(describeLookup("1.2.3.4", { feeds: ["cins", "feodo"], exception: null }, feeds)).toBe(
+      "1.2.3.4 is on CINS Score bad guys, abuse.ch Feodo Tracker (switched off).",
+    );
+    expect(describeLookup("1.2.3.4", { feeds: ["cins"], exception: "1.2.3.0/24" }, feeds)).toBe(
+      "1.2.3.4 is on CINS Score bad guys. The exception 1.2.3.0/24 lets it through.",
+    );
+  });
 });
 
 describe("feedAlertTarget", () => {

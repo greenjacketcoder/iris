@@ -5,7 +5,7 @@
 //! download always leaves the previous list enforcing.
 
 use iris_core::feed::{parse_exception, Exception, EXCEPTIONS_MAX};
-use iris_core::{feed_source, parse_domain_feed, parse_feed, DomainSet, FeedInfo, FeedKind, FeedSource, FeedState, ThreatRanges, FEEDS};
+use iris_core::{feed_source, parse_domain, parse_domain_feed, parse_feed, DomainSet, FeedInfo, FeedLookup, FeedKind, FeedSource, FeedState, ThreatRanges, FEEDS};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::net::IpAddr;
@@ -125,6 +125,40 @@ impl FeedBook {
             return None;
         }
         self.domains.find(host).map(|(listed, feed)| (listed.to_string(), feed))
+    }
+
+    /// which saved lists name `query` (an address or a domain, a domain also
+    /// through a parent) and which exception lets it through. lists are read
+    /// from disk, since only the merged ranges stay in memory; this runs when
+    /// the user asks, not per packet
+    pub fn lookup(&self, query: &str) -> anyhow::Result<FeedLookup> {
+        let query = query.trim();
+        let ip = query.parse::<IpAddr>().ok();
+        let host = if ip.is_some() { None } else { parse_domain(query) };
+        if ip.is_none() && host.is_none() {
+            anyhow::bail!("{query} is not an IP address or domain");
+        }
+        let mut found = FeedLookup::default();
+        for feed in FEEDS {
+            let Ok(text) = std::fs::read_to_string(self.list_path(feed.id)) else { continue };
+            let listed = match (feed.kind, ip, &host) {
+                (FeedKind::Ip, Some(ip), _) => parse_feed(&text).is_ok_and(|list| list.iter().any(|cidr| cidr.contains(ip))),
+                (FeedKind::Domain, _, Some(host)) => parse_domain_feed(&text).is_ok_and(|list| {
+                    let names: std::collections::HashSet<&str> = list.iter().map(String::as_str).collect();
+                    iris_core::domainfeed::domain_and_parents(host).any(|name| names.contains(name))
+                }),
+                _ => false,
+            };
+            if listed {
+                found.feeds.push(feed.id.to_string());
+            }
+        }
+        found.exception = self.saved.exceptions.iter().find(|entry| match (parse_exception(entry), ip, &host) {
+            (Ok(Exception::Range(cidr)), Some(ip), _) => cidr.contains(ip),
+            (Ok(Exception::Domain(allowed)), _, Some(host)) => iris_core::domainfeed::domain_and_parents(host).any(|name| name == allowed),
+            _ => false,
+        }).cloned();
+        Ok(found)
     }
 
     pub fn ranges(&self) -> &ThreatRanges {
@@ -375,6 +409,26 @@ mod tests {
         assert_eq!(book.domain_hit("evil.example.net"), None);
         book.set_enabled("openphish", false).unwrap();
         assert_eq!(book.domain_hit("login.phish.example.com"), None);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_lookup_names_every_list_holding_the_query_and_its_exception() {
+        let dir = temp_dir("lookup");
+        let mut book = FeedBook::open(dir.clone());
+        book.import("feodo", "198.51.100.0/24\n", 0).unwrap();
+        book.import("cins", "198.51.100.7\n", 0).unwrap();
+        book.import("botvrij-domain", "evil.example.com\n", 0).unwrap();
+        book.set_enabled("cins", false).unwrap();
+        let hit = book.lookup(" 198.51.100.7 ").unwrap();
+        assert_eq!((hit.feeds, hit.exception), (vec!["feodo".to_string(), "cins".to_string()], None));
+        assert!(book.lookup("203.0.113.1").unwrap().feeds.is_empty());
+        book.add_exception("198.51.100.0/28").unwrap();
+        book.add_exception("example.com").unwrap();
+        assert_eq!(book.lookup("198.51.100.7").unwrap().exception.as_deref(), Some("198.51.100.0/28"));
+        let host = book.lookup("CDN.Evil.Example.com").unwrap();
+        assert_eq!((host.feeds, host.exception.as_deref()), (vec!["botvrij-domain".to_string()], Some("example.com")));
+        assert!(book.lookup("not a thing").is_err());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

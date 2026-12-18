@@ -1,7 +1,18 @@
 import { createSignal, For, onMount, Show } from "solid-js";
 import { invoke } from "../lib/host";
 import { Icon } from "../components/Icon";
-import { addException, listFeeds, removeException, type Feed, type FeedState } from "../lib/feeds";
+import {
+  addException,
+  ageText,
+  describeLookup,
+  exportRanges,
+  isStale,
+  listFeeds,
+  lookupFeeds,
+  removeException,
+  type Feed,
+  type FeedState,
+} from "../lib/feeds";
 
 const noun = (feed: Feed) => (feed.kind === "domain" ? "domains" : "addresses");
 
@@ -19,6 +30,18 @@ export function ThreatFeeds() {
   const [feedMsg, setFeedMsg] = createSignal("");
   const [busy, setBusy] = createSignal(false);
   const [entry, setEntry] = createSignal("");
+  const [query, setQuery] = createSignal("");
+  const [found, setFound] = createSignal("");
+  const check = async () => {
+    const value = query().trim();
+    if (!value) return;
+    try {
+      setFound(describeLookup(value, await lookupFeeds(value), feeds()?.feeds ?? []));
+    } catch (error) {
+      setFound(String(error));
+    }
+  };
+  const stale = (feed: Feed) => isStale(feed, feeds()?.auto_refresh ?? false, Date.now());
   const readFeeds = async () => {
     try {
       setFeeds(await listFeeds());
@@ -73,8 +96,15 @@ export function ThreatFeeds() {
         {(feed) => (
           <div class="set-row sub">
             <div class="set-meta">
-              <span class="set-name">{feed.name}</span>
-              <span class="set-desc">{feedStatus(feed)}</span>
+              <span class="set-name">
+                {feed.name}
+                <Show when={stale(feed)}> · Stale</Show>
+              </span>
+              <span class="set-desc">
+                {feedStatus(feed)}
+                <Show when={feed.updated_ms !== null}> ({ageText(feed.updated_ms!, Date.now())})</Show>
+                <Show when={stale(feed)}> This list is old, so it may miss current threats; refresh or import it again.</Show>
+              </span>
               <Show when={feed.error}><span class="set-desc">Last refresh failed, the previous list stays: {feed.error}</span></Show>
             </div>
             <button class="btn" disabled={busy()} onClick={() => void importFeed(feed)}>
@@ -148,6 +178,38 @@ export function ThreatFeeds() {
           </div>
         )}
       </For>
+      <div class="set-row">
+        <div class="set-meta">
+          <span class="set-name">Look up an address or domain</span>
+          <span class="set-desc">Checks every loaded list, switched on or off, and the exceptions.</span>
+          <Show when={found()}><span class="set-desc">{found()}</span></Show>
+        </div>
+        <label class="field">
+          <input
+            aria-label="Address or domain to look up"
+            placeholder="198.51.100.7 or example.com"
+            value={query()}
+            onInput={(event) => setQuery(event.currentTarget.value)}
+            onKeyDown={(event) => event.key === "Enter" && void check()}
+          />
+        </label>
+        <button class="btn" disabled={!query().trim()} onClick={() => void check()}>
+          <Icon name="search" /> Check
+        </button>
+      </div>
+      <div class="set-row">
+        <div class="set-meta">
+          <span class="set-name">Export blocked ranges</span>
+          <span class="set-desc">Saves every address range the feeds block now, less the exceptions, as a text file.</span>
+        </div>
+        <button
+          class="btn"
+          disabled={busy()}
+          onClick={() => void changeFeeds(async () => `Saved ${await exportRanges()}.`)}
+        >
+          <Icon name="download" /> Export
+        </button>
+      </div>
     </div>
   );
 }

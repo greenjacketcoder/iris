@@ -2705,6 +2705,24 @@ html {
   cursor: wait;
   opacity: 0.55;
 }
+.alert-triage {
+  display: flex;
+  gap: var(--s1);
+  flex: none;
+}
+.alert-triage-btn {
+  height: 24px;
+  padding: 0 var(--s2);
+  border: 1px solid var(--line2);
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--faint);
+  font: 500 var(--fz-sm) var(--ui);
+  cursor: pointer;
+}
+.alert-triage-btn:hover {
+  color: var(--text-2);
+}
 .alert-decision-error {
   margin-top: var(--s2);
   color: var(--err);

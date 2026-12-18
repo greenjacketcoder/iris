@@ -5,7 +5,7 @@
 //! occasional query.
 
 use iris_core::{
-    AdapterKind, Alert, AlertKind, AppId, BlockedConnection, DnsLookup, Direction, Endpoint, Granularity,
+    AdapterKind, Alert, AlertKind, AlertTriage, AppId, BlockedConnection, DnsLookup, Direction, Endpoint, Granularity,
     HostUsage, KnownApp, ProposalState, Protocol, Rule, RuleAction, RuleProposal, StatsTick,
     UsageBucket, UsageQuery,
 };
@@ -163,6 +163,13 @@ const SCHEMA_V12_FINGERPRINT_HASH: &str = "
 ALTER TABLE app_fingerprint ADD COLUMN sha256 TEXT;
 ";
 
+/// v13: alert triage (0 new, 1 resolved, 2 ignored). alerts already read
+/// count as resolved
+const SCHEMA_V13_ALERT_TRIAGE: &str = "
+ALTER TABLE alerts ADD COLUMN triage INTEGER NOT NULL DEFAULT 0;
+UPDATE alerts SET triage = 1 WHERE acknowledged = 1;
+";
+
 /// most rows a host breakdown returns, biggest first
 const HOST_USAGE_LIMIT: i64 = 500;
 
@@ -170,7 +177,7 @@ const HOST_USAGE_LIMIT: i64 = 500;
 const BLOCKED_KEEP: i64 = 5000;
 
 /// bump when the schema changes; drives the migration ladder in [`Store::migrate`]
-const SCHEMA_VERSION: i64 = 12;
+const SCHEMA_VERSION: i64 = 13;
 
 /// most DNS lookup rows kept, newest first
 const DNS_KEEP: i64 = 5000;
@@ -442,6 +449,9 @@ impl Store {
         }
         if version < 12 {
             self.conn.execute_batch(SCHEMA_V12_FINGERPRINT_HASH)?;
+        }
+        if version < 13 {
+            self.conn.execute_batch(SCHEMA_V13_ALERT_TRIAGE)?;
         }
         if version < SCHEMA_VERSION {
             self.conn
@@ -1205,6 +1215,7 @@ impl Store {
             at_ms,
             kind: kind.clone(),
             acknowledged: false,
+            triage: AlertTriage::New,
         }
     }
 
@@ -1229,7 +1240,7 @@ impl Store {
 
     fn list_alerts_where(&self, condition: &str, promptable_only: bool) -> Vec<Alert> {
         let sql = format!(
-            "SELECT id, at_ms, kind, acknowledged FROM alerts WHERE {condition} ORDER BY id DESC LIMIT 500"
+            "SELECT id, at_ms, kind, acknowledged, triage FROM alerts WHERE {condition} ORDER BY id DESC LIMIT 500"
         );
         let mut stmt = match self.conn.prepare(&sql) {
             Ok(s) => s,
@@ -1245,6 +1256,7 @@ impl Store {
             let at_ms: i64 = r.get(1).ok()?;
             let json = r.get_ref(2).ok()?.as_str().ok()?;
             let acknowledged: i64 = r.get(3).ok()?;
+            let triage: i64 = r.get(4).ok()?;
             let kind = serde_json::from_str::<AlertKind>(json).ok()?;
             if promptable_only
                 && !matches!(
@@ -1263,6 +1275,7 @@ impl Store {
                 at_ms: at_ms as u64,
                 kind,
                 acknowledged: acknowledged != 0,
+                triage: AlertTriage::from_code(triage),
             })
         };
         let mut out = Vec::new();
@@ -1274,13 +1287,26 @@ impl Store {
         out
     }
 
+    /// mark an alert read, which resolves it unless it was already triaged
     pub fn ack_alert(&self, id: i64) {
         if let Err(e) = self.conn.execute(
-            "UPDATE alerts SET acknowledged = 1 WHERE id = ?1",
+            "UPDATE alerts SET acknowledged = 1, triage = CASE triage WHEN 0 THEN 1 ELSE triage END WHERE id = ?1",
             params![id],
         ) {
             tracing::warn!("could not ack alert {id}: {e}");
         }
+    }
+
+    /// set an alert's triage. resolving or ignoring also marks it read;
+    /// reopening it as new leaves it read, so it never toasts again or comes
+    /// back as a prompt. false when no alert has that id
+    pub fn set_alert_triage(&self, id: i64, triage: AlertTriage) -> bool {
+        self.conn
+            .execute(
+                "UPDATE alerts SET triage = ?2, acknowledged = CASE WHEN ?2 = 0 THEN acknowledged ELSE 1 END WHERE id = ?1",
+                params![id, triage.code()],
+            )
+            .is_ok_and(|rows| rows > 0)
     }
 
     /// drop usage buckets older than the cutoff to bound the file
@@ -2443,6 +2469,42 @@ mod tests {
         s.ack_alert(a.id);
         assert_eq!(s.list_alerts(true).len(), 0);
         assert_eq!(s.list_alerts(false).len(), 1);
+        assert_eq!(s.list_alerts(false)[0].triage, AlertTriage::Resolved);
+    }
+
+    #[test]
+    fn triage_marks_read_and_reopening_keeps_it_read() {
+        let s = Store::open_in_memory().unwrap();
+        let kind = AlertKind::Plugin { source: "Threat feed".into(), message: "m".into() };
+        let a = s.insert_alert(&kind, 1);
+        assert_eq!(a.triage, AlertTriage::New);
+        assert!(s.set_alert_triage(a.id, AlertTriage::Ignored));
+        let row = &s.list_alerts(false)[0];
+        assert_eq!((row.acknowledged, row.triage), (true, AlertTriage::Ignored));
+        // acking an ignored alert keeps it ignored
+        s.ack_alert(a.id);
+        assert_eq!(s.list_alerts(false)[0].triage, AlertTriage::Ignored);
+        assert!(s.set_alert_triage(a.id, AlertTriage::New));
+        let row = &s.list_alerts(false)[0];
+        assert_eq!((row.acknowledged, row.triage), (true, AlertTriage::New));
+        assert!(!s.set_alert_triage(a.id + 1, AlertTriage::Resolved));
+    }
+
+    #[test]
+    fn a_version_12_history_gains_triage_with_read_alerts_resolved() {
+        let s = Store { conn: Connection::open_in_memory().unwrap(), unwritten: RefCell::default() };
+        s.migrate().unwrap();
+        // roll back to v12's alert table, then upgrade again
+        s.conn
+            .execute_batch(
+                "ALTER TABLE alerts DROP COLUMN triage; PRAGMA user_version = 12;
+                 INSERT INTO alerts(at_ms, kind, acknowledged) VALUES (1, '{\"kind\":\"plugin\",\"source\":\"a\",\"message\":\"b\"}', 1);
+                 INSERT INTO alerts(at_ms, kind, acknowledged) VALUES (2, '{\"kind\":\"plugin\",\"source\":\"a\",\"message\":\"c\"}', 0);",
+            )
+            .unwrap();
+        s.migrate().unwrap();
+        let triage: Vec<AlertTriage> = s.list_alerts(false).iter().map(|alert| alert.triage).collect();
+        assert_eq!(triage, [AlertTriage::New, AlertTriage::Resolved]);
     }
 
     #[test]
