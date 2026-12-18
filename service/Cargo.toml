@@ -27,6 +27,8 @@ hashlink = "0.12"
 [target.'cfg(windows)'.dependencies]
 windows-service = { workspace = true }
 iris-platform-win = { workspace = true }
+# already in the lock through the desktop shell; used only for the opt-in feed refresh
+ureq = "3.4"
 windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_System_Services",

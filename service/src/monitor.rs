@@ -180,12 +180,44 @@ fn fold_blocked(
 #[cfg(windows)]
 const BLOCKED_FLUSH: Duration = Duration::from_secs(1);
 
+/// a threat-feed alert for each remote in `rows` that `listed` names and that
+/// has not been flagged before in this engine run, so a retrying client raises
+/// one alert, not one a second
+#[cfg(windows)]
+fn feed_alerts(
+    rows: &[iris_core::BlockedConnection],
+    listed: &impl Fn(&IpAddr) -> bool,
+    flagged: &mut HashSet<IpAddr>,
+) -> Vec<AlertKind> {
+    rows.iter()
+        .filter(|row| !flagged.contains(&row.remote.addr) && listed(&row.remote.addr) && flagged.insert(row.remote.addr))
+        .map(|row| {
+            let (app, ip) = (row.app.file_name(), row.remote.addr);
+            AlertKind::Plugin {
+                source: "Threat feed".to_string(),
+                message: match row.direction {
+                    iris_core::Direction::Outbound => {
+                        format!("Blocked {app} from reaching {ip}, an address on a threat feed")
+                    }
+                    iris_core::Direction::Inbound => {
+                        format!("Blocked {ip}, an address on a threat feed, from reaching {app}")
+                    }
+                },
+            }
+        })
+        .collect()
+}
+
+/// log iris's drops, and alert the first time one is a threat-feed address
 #[cfg(windows)]
 fn start_blocked_logger(
     blocked: std::sync::mpsc::Receiver<crate::platform::PendingConnection>,
     store: Arc<Mutex<Store>>,
+    engine: Engine,
+    listed: impl Fn(&IpAddr) -> bool + Send + 'static,
 ) -> io::Result<()> {
     respawn("iris-blocked-logger", move || {
+        let mut flagged = HashSet::new();
         while let Ok(first) = blocked.recv() {
             let mut rows = HashMap::new();
             fold_blocked(&mut rows, first, now_ms());
@@ -196,10 +228,12 @@ fn start_blocked_logger(
                 fold_blocked(&mut rows, drop, now_ms());
             }
             let rows: Vec<_> = rows.into_values().collect();
-            store
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
-                .record_blocked(&rows);
+            let alerts = feed_alerts(&rows, &listed, &mut flagged);
+            let mut log = store.lock().unwrap_or_else(|error| error.into_inner());
+            log.record_blocked(&rows);
+            for kind in alerts {
+                engine.publish(ServerMessage::Alert(log.insert_alert(&kind, now_ms())));
+            }
         }
     })
 }
@@ -446,7 +480,9 @@ mod tests {
     fn a_drop_storm_lands_as_one_counted_row_per_remote() {
         let store = Arc::new(Mutex::new(Store::open_in_memory().unwrap()));
         let (send, blocked) = std::sync::mpsc::sync_channel(64);
-        start_blocked_logger(blocked, store.clone()).unwrap();
+        let engine = Engine::new();
+        let mut events = engine.subscribe();
+        start_blocked_logger(blocked, store.clone(), engine, |ip: &IpAddr| ip.to_string() == "203.0.113.9").unwrap();
         let drop = |port| crate::platform::PendingConnection {
             app: AppId::from_path(r"C:\Apps\retrying.exe"),
             remote: Endpoint {
@@ -473,6 +509,45 @@ mod tests {
         assert_eq!(count(443), Some(40));
         assert_eq!(count(80), Some(1));
         assert!(rows.iter().all(|row| row.first_ms <= row.last_ms));
+        // the listed address alerts once however many times it was dropped
+        assert!(matches!(events.try_recv().as_deref(), Ok(ServerMessage::Alert(_))));
+        assert!(events.try_recv().is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn only_threat_feed_addresses_alert_and_each_only_once() {
+        let row = |addr: &str, direction| iris_core::BlockedConnection {
+            app: AppId::from_path(r"C:\Apps\bot.exe"),
+            remote: Endpoint { addr: addr.parse().unwrap(), port: 443, protocol: Protocol::Tcp },
+            direction,
+            first_ms: 0,
+            last_ms: 0,
+            count: 1,
+        };
+        let listed = |ip: &IpAddr| ip.to_string().starts_with("198.51.100.");
+        let mut flagged = HashSet::new();
+        let rows = [
+            row("198.51.100.7", Direction::Outbound),
+            row("203.0.113.1", Direction::Outbound),
+            row("198.51.100.8", Direction::Inbound),
+        ];
+        let alerts = feed_alerts(&rows, &listed, &mut flagged);
+        let messages: Vec<_> = alerts
+            .iter()
+            .map(|kind| match kind {
+                AlertKind::Plugin { message, .. } => message.as_str(),
+                _ => panic!("not a plugin alert"),
+            })
+            .collect();
+        assert_eq!(
+            messages,
+            [
+                "Blocked bot.exe from reaching 198.51.100.7, an address on a threat feed",
+                "Blocked 198.51.100.8, an address on a threat feed, from reaching bot.exe",
+            ]
+        );
+        assert!(feed_alerts(&rows, &listed, &mut flagged).is_empty());
     }
 
     #[test]
@@ -538,7 +613,9 @@ pub fn spawn(
         .unwrap_or_else(|error| error.into_inner())
         .take_blocked_receiver()
     {
-        if let Err(error) = start_blocked_logger(blocked, store.clone()) {
+        let feeds = rules.clone();
+        let listed = move |ip: &IpAddr| feeds.lock().unwrap_or_else(|error| error.into_inner()).feed_hit(ip);
+        if let Err(error) = start_blocked_logger(blocked, store.clone(), engine.clone(), listed) {
             tracing::error!("cannot start the blocked logger: {error}");
         }
     }

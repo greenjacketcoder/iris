@@ -336,6 +336,31 @@ async fn handle(
                         };
                         reply(&mut send, req, result).await?;
                     }
+                    ClientMessage::ListFeeds { req } => {
+                        let result = read_rules(&rules, RuleStore::feeds)
+                            .await
+                            .map_or_else(rules_unavailable, Reply::Feeds);
+                        reply(&mut send, req, result).await?;
+                    }
+                    ClientMessage::ImportFeed { req, .. }
+                    | ClientMessage::SetFeedEnabled { req, .. }
+                    | ClientMessage::SetFeedRefresh { req, .. }
+                        if !peer.may_manage_rules() =>
+                    {
+                        reply(&mut send, req, Reply::Error(NEEDS_ELEVATION.into())).await?;
+                    }
+                    ClientMessage::ImportFeed { req, id, text } => {
+                        let result = change_feeds(&rules, move |rules| rules.import_feed(&id, &text, now_ms())).await;
+                        reply(&mut send, req, result).await?;
+                    }
+                    ClientMessage::SetFeedEnabled { req, id, enabled } => {
+                        let result = change_feeds(&rules, move |rules| rules.set_feed_enabled(&id, enabled)).await;
+                        reply(&mut send, req, result).await?;
+                    }
+                    ClientMessage::SetFeedRefresh { req, enabled } => {
+                        let result = change_feeds(&rules, move |rules| rules.set_feed_refresh(enabled)).await;
+                        reply(&mut send, req, result).await?;
+                    }
                     ClientMessage::ListCaps { req } => {
                         let result = read_rules(&rules, RuleStore::caps)
                             .await
@@ -912,6 +937,18 @@ async fn handle_admin(
                 let result = set_mode(&rules, mode).await;
                 reply(&mut send, req, result).await?;
             }
+            ClientMessage::ImportFeed { req, id, text } => {
+                let result = change_feeds(&rules, move |rules| rules.import_feed(&id, &text, now_ms())).await;
+                reply(&mut send, req, result).await?;
+            }
+            ClientMessage::SetFeedEnabled { req, id, enabled } => {
+                let result = change_feeds(&rules, move |rules| rules.set_feed_enabled(&id, enabled)).await;
+                reply(&mut send, req, result).await?;
+            }
+            ClientMessage::SetFeedRefresh { req, enabled } => {
+                let result = change_feeds(&rules, move |rules| rules.set_feed_refresh(enabled)).await;
+                reply(&mut send, req, result).await?;
+            }
             ClientMessage::SetCap { req, app, up_bytes_per_sec, down_bytes_per_sec } => {
                 let result = set_cap(&rules, app, up_bytes_per_sec, down_bytes_per_sec).await;
                 reply(&mut send, req, result).await?;
@@ -1073,6 +1110,22 @@ async fn set_profiles(
     .unwrap_or_else(|_| Reply::Error("the profile change failed".into()))
 }
 
+/// change the threat feeds off the reactor: an import rebuilds the feed filters
+async fn change_feeds(
+    rules: &Arc<Mutex<RuleStore>>,
+    change: impl FnOnce(&mut RuleStore) -> anyhow::Result<()> + Send + 'static,
+) -> Reply {
+    let rules = rules.clone();
+    tokio::task::spawn_blocking(move || {
+        match change(&mut rules.lock().unwrap_or_else(|error| error.into_inner())) {
+            Ok(()) => Reply::Ok,
+            Err(error) => Reply::Error(error.to_string()),
+        }
+    })
+    .await
+    .unwrap_or_else(|_| Reply::Error("the threat feed change failed".into()))
+}
+
 /// read the rule store off the reactor: a cap or mode change can hold its
 /// lock for a powershell round-trip, which must not stall an async worker
 async fn read_rules<T: Send + 'static>(rules: &Arc<Mutex<RuleStore>>, read: fn(&RuleStore) -> T) -> Option<T> {
@@ -1127,6 +1180,10 @@ fn req_of(m: &ClientMessage) -> Option<u64> {
         | ClientMessage::ListProposals { req }
         | ClientMessage::ResolveProposal { req, .. }
         | ClientMessage::GetPluginPanel { req, .. }
+        | ClientMessage::ListFeeds { req }
+        | ClientMessage::ImportFeed { req, .. }
+        | ClientMessage::SetFeedEnabled { req, .. }
+        | ClientMessage::SetFeedRefresh { req, .. }
         | ClientMessage::Ping { req } => Some(*req),
         ClientMessage::Hello { .. }
         | ClientMessage::Subscribe
