@@ -1159,9 +1159,12 @@ async fn set_profiles(
 
 /// change the threat feeds off the reactor: an import rebuilds the feed filters
 /// whether `next` switches off any suspicious-behaviour check `current` has on
+/// any change that hides alerts: a check switched off, or localhost-only
+/// apps switched quiet
 fn turns_a_check_off(current: iris_core::Heuristics, next: iris_core::Heuristics) -> bool {
     let on = |h: iris_core::Heuristics| [h.bad_port, h.beaconing, h.dns_long_label, h.dns_random, h.dns_flood];
     on(current).into_iter().zip(on(next)).any(|(was, now)| was && !now)
+        || (!current.quiet_localhost && next.quiet_localhost)
 }
 
 async fn change_feeds(
@@ -1617,5 +1620,13 @@ mod tests {
         assert!(super::turns_a_check_off(all, no_beacons));
         assert!(!super::turns_a_check_off(no_beacons, all));
         assert!(!super::turns_a_check_off(all, all));
+    }
+
+    #[test]
+    fn quieting_localhost_apps_needs_the_same_authority_as_a_check_off() {
+        let all = Heuristics::default();
+        let quiet = Heuristics { quiet_localhost: true, ..all };
+        assert!(super::turns_a_check_off(all, quiet));
+        assert!(!super::turns_a_check_off(quiet, all));
     }
 }

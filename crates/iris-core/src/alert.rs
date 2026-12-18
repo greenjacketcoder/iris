@@ -63,11 +63,22 @@ pub struct Heuristics {
     pub dns_long_label: bool,
     pub dns_random: bool,
     pub dns_flood: bool,
+    /// skip the first-seen alert for an app whose only connections go out to
+    /// this PC's own loopback; it is not counted as seen, so its first
+    /// connection anywhere else still alerts. off by default
+    pub quiet_localhost: bool,
 }
 
 impl Default for Heuristics {
     fn default() -> Self {
-        Heuristics { bad_port: true, beaconing: true, dns_long_label: true, dns_random: true, dns_flood: true }
+        Heuristics {
+            bad_port: true,
+            beaconing: true,
+            dns_long_label: true,
+            dns_random: true,
+            dns_flood: true,
+            quiet_localhost: false,
+        }
     }
 }
 
