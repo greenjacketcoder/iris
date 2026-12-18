@@ -7,7 +7,7 @@
 //! FwpmGetAppIdFromFileName0 must stay alive across FwpmFilterAdd0, so it is
 //! freed only after the add returns.
 
-use iris_core::{Direction, EngineError, EngineResult, Protocol, RuleAction, RuleScope};
+use iris_core::{Direction, EngineError, EngineResult, Protocol, RuleAction, RuleScope, ThreatRanges};
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::ptr;
@@ -24,7 +24,8 @@ use windows::Win32::NetworkManagement::WindowsFilteringPlatform::{
     FWPM_FILTER0, FWPM_FILTER_CONDITION0, FWPM_FILTER_ENUM_TEMPLATE0, FWPM_FILTER_FLAG_PERSISTENT,
     FWPM_LAYER_ALE_AUTH_CONNECT_V4, FWPM_LAYER_ALE_AUTH_CONNECT_V6,
     FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4, FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6, FWPM_PROVIDER0,
-    FWPM_SUBLAYER0, FWP_ACTION_BLOCK, FWP_ACTION_PERMIT, FWP_BYTE_BLOB, FWP_BYTE_BLOB_TYPE,
+    FWPM_SUBLAYER0, FWP_ACTION_BLOCK, FWP_ACTION_PERMIT, FWP_BYTE_ARRAY16, FWP_BYTE_ARRAY16_TYPE,
+    FWP_BYTE_BLOB, FWP_BYTE_BLOB_TYPE,
     FWP_CONDITION_FLAG_IS_LOOPBACK, FWP_CONDITION_VALUE0, FWP_FILTER_ENUM_OVERLAPPING,
     FWP_MATCH_EQUAL, FWP_MATCH_FLAGS_NONE_SET, FWP_MATCH_RANGE, FWP_RANGE0, FWP_RANGE_TYPE,
     FWP_UINT16, FWP_UINT32, FWP_UINT64, FWP_UINT8, FWP_V4_ADDR_AND_MASK, FWP_V4_ADDR_MASK,
@@ -60,6 +61,13 @@ const WEIGHT_APP_RULE: u64 = 0x2000;
 const WEIGHT_SCOPED_RULE: u64 = 0x3000;
 /// lockdown denies everything non-loopback, above every rule the user made
 const WEIGHT_LOCKDOWN: u64 = 0x4000;
+/// threat-feed addresses are blocked for every app, even one the user allowed
+/// to reach them; switching the feed off is the way out of a false positive
+const WEIGHT_THREAT_FEED: u64 = 0x3800;
+/// remote-address conditions per feed filter. conditions on the same field are
+/// ORed, so one filter carries many ranges; chunking keeps each a size BFE
+/// handles comfortably instead of one filter per address
+const FEED_CONDITIONS_PER_FILTER: usize = 1000;
 /// a permit seeded for an app the user had already accepted before ask mode
 /// existed. it has to beat the catch-all deny but lose to a real block rule, or
 /// a block could be shadowed by the app's own grandfathered permit.
@@ -92,6 +100,8 @@ pub struct Wfp {
     trusted_filters: Vec<u64>,
     /// the deny-everything filters behind lockdown, empty when it is off
     lockdown_filters: Vec<(u64, Direction)>,
+    /// the all-app blocks behind the enabled threat feeds
+    feed_filters: Vec<(u64, Direction)>,
 }
 
 // a WFP engine handle is safe to use from any thread; the rule store guards all
@@ -131,6 +141,7 @@ impl Wfp {
                 rule_blocks: HashMap::new(),
                 trusted_filters: Vec::new(),
                 lockdown_filters: Vec::new(),
+                feed_filters: Vec::new(),
             };
             // uninstall and --clear-firewall open the engine only to remove our
             // objects, so a failed add must not stop them; reset reports it at startup
@@ -186,6 +197,7 @@ impl Wfp {
             self.clear_filters();
             self.ask_filters.clear();
             self.lockdown_filters.clear();
+            self.feed_filters.clear();
             self.rule_blocks.clear();
             self.events = None;
             // now that the sublayer is empty this succeeds; a fresh install
@@ -206,6 +218,7 @@ impl Wfp {
             self.clear_filters();
             self.ask_filters.clear();
             self.lockdown_filters.clear();
+            self.feed_filters.clear();
             self.rule_blocks.clear();
             self.trusted_filters.clear();
             let rc = FwpmSubLayerDeleteByKey0(self.engine, &IRIS_SUBLAYER);
@@ -419,6 +432,7 @@ impl Wfp {
             .iter()
             .map(|(id, direction)| (*id, *direction))
             .chain(self.lockdown_filters.iter().copied())
+            .chain(self.feed_filters.iter().copied())
             .collect();
         if self.ask_filters.is_empty() && block.is_empty() {
             self.events = None;
@@ -575,6 +589,39 @@ impl Wfp {
         Ok(())
     }
 
+    /// replace the threat-feed blocks with `ranges`, for every app in both
+    /// directions. the new filters go in before the old come out, so a refresh
+    /// never opens a gap, and a failed add leaves the previous list enforcing
+    pub fn set_feed_blocks(&mut self, ranges: &ThreatRanges) -> EngineResult<()> {
+        let mut values = FeedValues::new(ranges);
+        let families = values.conditions();
+        let mut added = Vec::new();
+        for direction in [Direction::Outbound, Direction::Inbound] {
+            for (layer, mut conditions) in Self::layers(direction).into_iter().zip(families.clone()) {
+                for chunk in conditions.chunks_mut(FEED_CONDITIONS_PER_FILTER) {
+                    match unsafe { self.add_block(layer, "Iris threat feed", &WEIGHT_THREAT_FEED, chunk) } {
+                        Ok(id) => added.push((id, direction)),
+                        Err(error) => {
+                            for (id, _) in &added {
+                                let _ = unsafe { FwpmFilterDeleteById0(self.engine, *id) };
+                            }
+                            return Err(error);
+                        }
+                    }
+                }
+            }
+        }
+        let old: Vec<u64> = self.feed_filters.iter().map(|(id, _)| *id).collect();
+        self.feed_filters = added;
+        // the new list already enforces, so a stuck old filter only over-blocks
+        // until the next start wipes it
+        if let Err(error) = self.remove(&old) {
+            tracing::warn!("an old threat-feed filter stayed behind: {error}");
+        }
+        self.watch_blocks();
+        Ok(())
+    }
+
     /// one persistent block of all non-loopback traffic at `layer`. persistent
     /// like the per-app rules so a reboot keeps failing closed until the engine
     /// starts, wipes by provider, and re-applies
@@ -584,7 +631,17 @@ impl Wfp {
         label: &str,
         filter_weight: &u64,
     ) -> EngineResult<u64> {
-        let mut conditions = vec![non_loopback_condition()];
+        self.add_block(layer, label, filter_weight, &mut [non_loopback_condition()])
+    }
+
+    /// one persistent, app-independent block filter matching `conditions`
+    unsafe fn add_block(
+        &mut self,
+        layer: GUID,
+        label: &str,
+        filter_weight: &u64,
+        conditions: &mut [FWPM_FILTER_CONDITION0],
+    ) -> EngineResult<u64> {
         let mut name = wide(label);
         let mut filter: FWPM_FILTER0 = std::mem::zeroed();
         filter.displayData = FWPM_DISPLAY_DATA0 {
@@ -756,6 +813,62 @@ fn scope_conditions(scope: &RuleScope, values: &mut ScopeValues) -> Vec<FWPM_FIL
     conditions
 }
 
+/// owned range values behind the threat-feed conditions, which WFP takes by
+/// pointer: everything is allocated up front and never grows afterwards, so
+/// the pointers stay valid until the struct drops after the adds
+struct FeedValues {
+    v4: Vec<FWP_RANGE0>,
+    v6_bounds: Vec<[FWP_BYTE_ARRAY16; 2]>,
+    v6: Vec<FWP_RANGE0>,
+}
+
+impl FeedValues {
+    fn new(ranges: &ThreatRanges) -> FeedValues {
+        use windows::Win32::NetworkManagement::WindowsFilteringPlatform::FWP_VALUE0_0;
+        // wfp takes ipv4 condition values in host byte order
+        let v4_bound = |address: u32| FWP_VALUE0 {
+            r#type: FWP_UINT32,
+            Anonymous: FWP_VALUE0_0 { uint32: address },
+        };
+        let v4 = ranges
+            .v4()
+            .iter()
+            .map(|(low, high)| FWP_RANGE0 { valueLow: v4_bound(*low), valueHigh: v4_bound(*high) })
+            .collect();
+        let mut v6_bounds: Vec<[FWP_BYTE_ARRAY16; 2]> = ranges
+            .v6()
+            .iter()
+            .map(|(low, high)| {
+                [FWP_BYTE_ARRAY16 { byteArray16: low.to_be_bytes() }, FWP_BYTE_ARRAY16 { byteArray16: high.to_be_bytes() }]
+            })
+            .collect();
+        let v6_bound = |address: &mut FWP_BYTE_ARRAY16| FWP_VALUE0 {
+            r#type: FWP_BYTE_ARRAY16_TYPE,
+            Anonymous: FWP_VALUE0_0 { byteArray16: address },
+        };
+        let v6 = v6_bounds
+            .iter_mut()
+            .map(|[low, high]| FWP_RANGE0 { valueLow: v6_bound(low), valueHigh: v6_bound(high) })
+            .collect();
+        FeedValues { v4, v6_bounds, v6 }
+    }
+
+    /// one remote-address range condition per entry, [v4, v6]
+    fn conditions(&mut self) -> [Vec<FWPM_FILTER_CONDITION0>; 2] {
+        use windows::Win32::NetworkManagement::WindowsFilteringPlatform::FWP_CONDITION_VALUE0_0;
+        let condition = |range: &mut FWP_RANGE0| FWPM_FILTER_CONDITION0 {
+            fieldKey: FWPM_CONDITION_IP_REMOTE_ADDRESS,
+            matchType: FWP_MATCH_RANGE,
+            conditionValue: FWP_CONDITION_VALUE0 {
+                r#type: FWP_RANGE_TYPE,
+                Anonymous: FWP_CONDITION_VALUE0_0 { rangeValue: range },
+            },
+        };
+        debug_assert_eq!(self.v6.len(), self.v6_bounds.len());
+        [self.v4.iter_mut().map(condition).collect(), self.v6.iter_mut().map(condition).collect()]
+    }
+}
+
 fn non_loopback_condition() -> FWPM_FILTER_CONDITION0 {
     FWPM_FILTER_CONDITION0 {
         fieldKey: FWPM_CONDITION_FLAGS,
@@ -868,6 +981,37 @@ mod tests {
         scope_conditions(&everything, &mut values);
         assert_eq!(values.v4.mask, 0);
         assert!(scope_conditions(&RuleScope::default(), &mut values).is_empty());
+    }
+
+    #[test]
+    fn threat_feeds_outrank_user_rules_but_not_lockdown() {
+        assert!(WEIGHT_THREAT_FEED > WEIGHT_SCOPED_RULE && WEIGHT_THREAT_FEED > WEIGHT_APP_RULE);
+        assert!(WEIGHT_LOCKDOWN > WEIGHT_THREAT_FEED);
+    }
+
+    #[test]
+    fn feed_ranges_become_few_range_conditions_with_host_order_bounds() {
+        let entries: String = (0..2500u32)
+            .map(|n| format!("{}\n", std::net::Ipv4Addr::from(0x0B00_0000 + n * 2)))
+            .chain(["2001:db8::1\n".to_string(), "2001:db8::2\n".to_string()])
+            .collect();
+        let ranges = ThreatRanges::from_cidrs(&iris_core::parse_feed(&entries).unwrap());
+        let mut values = FeedValues::new(&ranges);
+        let [v4, v6] = values.conditions();
+        assert_eq!((v4.len(), v6.len()), (2500, 1));
+        // three filters per v4 layer, one per v6 layer, not one per address
+        assert_eq!(v4.chunks(FEED_CONDITIONS_PER_FILTER).count(), 3);
+        let first = v4[0];
+        assert_eq!(first.fieldKey, FWPM_CONDITION_IP_REMOTE_ADDRESS);
+        assert_eq!(first.matchType, FWP_MATCH_RANGE);
+        unsafe {
+            let range = &*first.conditionValue.Anonymous.rangeValue;
+            assert_eq!(range.valueLow.r#type, FWP_UINT32);
+            assert_eq!((range.valueLow.Anonymous.uint32, range.valueHigh.Anonymous.uint32), (0x0B00_0000, 0x0B00_0000));
+            let range = &*v6[0].conditionValue.Anonymous.rangeValue;
+            assert_eq!(range.valueLow.r#type, FWP_BYTE_ARRAY16_TYPE);
+            assert_eq!((*range.valueHigh.Anonymous.byteArray16).byteArray16[15], 2);
+        }
     }
 
     #[test]

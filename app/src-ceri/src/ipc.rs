@@ -174,6 +174,10 @@ pub enum EngineCmd {
     RejectProposal(i64),
     ResolveProposal(i64, bool),
     GetPluginPanel(String),
+    ListFeeds,
+    ImportFeed(String, String),
+    SetFeedEnabled(String, bool),
+    SetFeedRefresh(bool),
 }
 pub struct Command {
     cmd: EngineCmd,
@@ -278,6 +282,14 @@ pub async fn list_caps() -> Result<Vec<iris_core::RateCap>, String> {
 pub async fn list_quotas() -> Result<Vec<iris_core::Quota>, String> {
     match dispatch(EngineCmd::ListQuotas).await? {
         Reply::Quotas(quotas) => Ok(quotas),
+        Reply::Error(error) => Err(error),
+        _ => Err("unexpected reply".into()),
+    }
+}
+
+pub async fn list_feeds() -> Result<iris_core::FeedState, String> {
+    match dispatch(EngineCmd::ListFeeds).await? {
+        Reply::Feeds(state) => Ok(state),
         Reply::Error(error) => Err(error),
         _ => Err("unexpected reply".into()),
     }
@@ -854,6 +866,10 @@ async fn session(app: &AppHandle, rx: &mut mpsc::Receiver<Command>) -> anyhow::R
                     EngineCmd::ResolveProposal(id, accept) =>
                         ClientMessage::ResolveProposal { req, id, accept },
                     EngineCmd::GetPluginPanel(id) => ClientMessage::GetPluginPanel { req, id },
+                    EngineCmd::ListFeeds => ClientMessage::ListFeeds { req },
+                    EngineCmd::ImportFeed(id, text) => ClientMessage::ImportFeed { req, id, text },
+                    EngineCmd::SetFeedEnabled(id, enabled) => ClientMessage::SetFeedEnabled { req, id, enabled },
+                    EngineCmd::SetFeedRefresh(enabled) => ClientMessage::SetFeedRefresh { req, enabled },
                 };
                 pending.insert(req, command.resp);
                 if let Err(e) = transport::write_frame(&mut send, &msg).await {

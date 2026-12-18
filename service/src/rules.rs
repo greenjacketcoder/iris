@@ -78,6 +78,7 @@ pub struct RuleStore {
     unsettled: bool,
     caps: crate::caps::CapStore,
     quotas: crate::quota::QuotaBook,
+    feeds: crate::feeds::FeedBook,
 }
 
 fn mode_path(rules: &Path) -> PathBuf {
@@ -242,6 +243,7 @@ impl RuleStore {
         }
 
         let mode = load_mode(&path);
+        let feeds = crate::feeds::FeedBook::open(path.with_file_name("feeds"));
         let mut store = RuleStore {
             #[cfg(has_platform)]
             wfp,
@@ -255,8 +257,13 @@ impl RuleStore {
             unsettled: false,
             caps: open_caps(),
             quotas: open_quotas(),
+            feeds,
         };
         store.sync_throttles(now);
+        // the reset above lifted the feed filters with everything else
+        if let Err(error) = store.apply_feeds() {
+            tracing::error!("threat feeds are not enforced: {error}");
+        }
         // persist the drops above so a session rule cannot return on a crash.
         // only then: rewriting after a corrupt file would replace the fail-safe
         // with an empty rule set
@@ -291,6 +298,54 @@ impl RuleStore {
         let result = self.enforce_mode(self.mode());
         self.unsettled = result.is_err();
         result
+    }
+
+    pub fn feeds(&self) -> iris_core::FeedState {
+        self.feeds.state()
+    }
+
+    /// whether an enabled threat feed lists `ip`
+    pub fn feed_hit(&self, ip: &std::net::IpAddr) -> bool {
+        self.feeds.contains(ip)
+    }
+
+    pub fn import_feed(&mut self, id: &str, text: &str, now_ms: u64) -> anyhow::Result<()> {
+        self.feeds.import(id, text, now_ms)?;
+        self.apply_feeds()
+    }
+
+    pub fn set_feed_enabled(&mut self, id: &str, enabled: bool) -> anyhow::Result<()> {
+        self.feeds.set_enabled(id, enabled)?;
+        self.apply_feeds()
+    }
+
+    pub fn set_feed_refresh(&mut self, enabled: bool) -> anyhow::Result<()> {
+        self.feeds.set_auto_refresh(enabled)
+    }
+
+    pub fn feeds_due(&self, now_ms: u64) -> Vec<&'static iris_core::FeedSource> {
+        self.feeds.due(now_ms)
+    }
+
+    /// take in a download the caller made outside the lock
+    pub fn feed_refreshed(&mut self, id: &str, downloaded: Result<String, String>, now_ms: u64) -> anyhow::Result<()> {
+        self.feeds.refreshed(id, downloaded, now_ms)?;
+        self.apply_feeds()
+    }
+
+    #[cfg(windows)]
+    fn apply_feeds(&mut self) -> anyhow::Result<()> {
+        let Some(wfp) = self.wfp.as_mut() else {
+            anyhow::bail!("firewall enforcement is unavailable");
+        };
+        wfp.set_feed_blocks(self.feeds.ranges())?;
+        Ok(())
+    }
+
+    // shortcut: feeds are enforced on Windows only; the Linux backend is being removed
+    #[cfg(not(windows))]
+    fn apply_feeds(&mut self) -> anyhow::Result<()> {
+        Ok(())
     }
 
     pub fn caps(&self) -> Vec<iris_core::RateCap> {
@@ -804,6 +859,9 @@ mod fake {
         pub fail_mode: bool,
         #[cfg(windows)]
         ask: bool,
+        /// how many merged ranges the threat-feed filters carry
+        #[cfg(windows)]
+        pub feed_ranges: usize,
     }
 
     impl Wfp {
@@ -867,6 +925,12 @@ mod fake {
         #[cfg(windows)]
         pub fn ask_mode_active(&self) -> bool {
             self.ask
+        }
+
+        #[cfg(windows)]
+        pub fn set_feed_blocks(&mut self, ranges: &iris_core::ThreatRanges) -> EngineResult<()> {
+            self.feed_ranges = ranges.len();
+            Ok(())
         }
 
         #[cfg(windows)]
@@ -952,6 +1016,26 @@ pub(crate) mod tests {
         assert_eq!(rules.len(), 1);
         assert_eq!(rules[0].id, stored.id);
         assert!(rules[0].enabled);
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn threat_feeds_are_enforced_and_re_applied_after_a_restart() {
+        let dir = scratch("feeds");
+        let mut store = open(&dir);
+        assert_eq!(firewall(&mut store).feed_ranges, 0);
+        store.import_feed("et-compromised", "198.51.100.1\n198.51.100.2\n203.0.113.7\n", 0).unwrap();
+        assert_eq!(firewall(&mut store).feed_ranges, 2);
+        assert!(store.feed_hit(&"203.0.113.7".parse().unwrap()));
+        assert!(!store.feeds().auto_refresh);
+        drop(store);
+        let mut store = open(&dir);
+        assert_eq!(firewall(&mut store).feed_ranges, 2);
+        store.set_feed_enabled("et-compromised", false).unwrap();
+        assert_eq!(firewall(&mut store).feed_ranges, 0);
+        assert!(!store.feed_hit(&"203.0.113.7".parse().unwrap()));
         drop(store);
         std::fs::remove_dir_all(&dir).unwrap();
     }
