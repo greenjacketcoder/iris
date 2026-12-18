@@ -65,8 +65,8 @@ const WEIGHT_LOCKDOWN: u64 = 0x4000;
 /// to reach them; switching the feed off is the way out of a false positive
 const WEIGHT_THREAT_FEED: u64 = 0x3800;
 /// remote-address conditions per feed filter. conditions on the same field are
-/// ORed, so one filter carries many ranges; chunking keeps each a size BFE
-/// handles comfortably instead of one filter per address
+/// ORed, so one filter carries many ranges instead of one filter per address.
+/// the chunk size is a guess, not measured against BFE limits
 const FEED_CONDITIONS_PER_FILTER: usize = 1000;
 /// a permit seeded for an app the user had already accepted before ask mode
 /// existed. it has to beat the catch-all deny but lose to a real block rule, or

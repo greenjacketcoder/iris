@@ -134,8 +134,6 @@ const MAIN_COMMANDS: &[&str] = &[
     "set_launch_at_login",
     "save_download",
     "app_icon",
-    "check_installer_update",
-    "install_installer_update",
 ];
 
 /// network decision prompt access
