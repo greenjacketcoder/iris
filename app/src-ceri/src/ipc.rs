@@ -781,6 +781,7 @@ async fn session(app: &AppHandle, rx: &mut mpsc::Receiver<Command>) -> anyhow::R
                 | ServerMessage::Totals { total_rate_recv, total_rate_sent, mode, .. } = &msg
                 {
                     crate::traygraph::push(app, *total_rate_recv, *total_rate_sent);
+                    crate::notify::set_mode(app, *mode);
                     if tray_mode != Some(*mode) {
                         crate::refresh_mode_menu(app, *mode);
                         tray_mode = Some(*mode);
@@ -938,6 +939,7 @@ async fn reconcile_alerts(
 ) -> anyhow::Result<()> {
     const BACKLOG_REQ: u64 = 0;
     const PROMPT_REQ: u64 = 1;
+    const MODE_REQ: u64 = 2;
     transport::write_frame(send, &ClientMessage::Subscribe).await?;
     transport::write_frame(
         send,
@@ -948,9 +950,13 @@ async fn reconcile_alerts(
     )
     .await?;
     transport::write_frame(send, &ClientMessage::ListPromptAlerts { req: PROMPT_REQ }).await?;
+    // which cards the backlog raises depends on the mode, and the first tick
+    // may not have landed yet
+    transport::write_frame(send, &ClientMessage::GetFirewallMode { req: MODE_REQ }).await?;
 
     let mut backlog: Option<Vec<Alert>> = None;
     let mut prompts: Option<Vec<Alert>> = None;
+    let mut mode_known = false;
 
     loop {
         let frame = tokio::time::timeout(
@@ -963,22 +969,17 @@ async fn reconcile_alerts(
             Some(ServerMessage::Reply {
                 req: BACKLOG_REQ,
                 result: Reply::Alerts(alerts),
-            }) => {
-                backlog = Some(alerts);
-                if let (Some(backlog), Some(prompts)) = (&backlog, &prompts) {
-                    finish_alert_reconcile(app, backlog, prompts);
-                    return Ok(());
-                }
-            }
+            }) => backlog = Some(alerts),
             Some(ServerMessage::Reply {
                 req: PROMPT_REQ,
                 result: Reply::Alerts(alerts),
-            }) => {
-                prompts = Some(alerts);
-                if let (Some(backlog), Some(prompts)) = (&backlog, &prompts) {
-                    finish_alert_reconcile(app, backlog, prompts);
-                    return Ok(());
+            }) => prompts = Some(alerts),
+            // an engine that cannot say leaves the mode unknown, which asks nothing
+            Some(ServerMessage::Reply { req: MODE_REQ, result }) => {
+                if let Reply::FirewallMode(mode) = result {
+                    crate::notify::set_mode(app, mode);
                 }
+                mode_known = true;
             }
             Some(ServerMessage::Alert(alert)) => {
                 crate::prompt::show(app, &alert);
@@ -1001,11 +1002,18 @@ async fn reconcile_alerts(
                 app.emit("engine-proposal", proposal);
             }
             Some(ServerMessage::CaptureDegraded { .. }) => {}
-            Some(ServerMessage::Tick(_) | ServerMessage::Totals { .. } | ServerMessage::Welcome { .. }) => {}
+            Some(ServerMessage::Tick(StatsTick { mode, .. }) | ServerMessage::Totals { mode, .. }) => {
+                crate::notify::set_mode(app, mode);
+            }
+            Some(ServerMessage::Welcome { .. }) => {}
             Some(ServerMessage::Reply { req, .. }) => {
                 anyhow::bail!("unexpected reply (req {req}) during alert restore")
             }
             None => anyhow::bail!("engine disconnected during alert restore"),
+        }
+        if let (Some(backlog), Some(prompts), true) = (&backlog, &prompts, mode_known) {
+            finish_alert_reconcile(app, backlog, prompts);
+            return Ok(());
         }
     }
 }

@@ -3,10 +3,16 @@
 //! over the pipe, and announces the backlog that accumulated while it was not
 //! running. decisions get their own cards from the prompt module.
 
-use iris_core::{Alert, AlertKind};
+use iris_core::{Alert, AlertKind, FirewallMode};
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
+
+/// how long new-app cards gather before one is raised
+const BATCH_WINDOW: Duration = Duration::from_secs(3);
+/// the least time between two fresh new-app cards; a live one updates instead
+const NEW_APP_GAP: Duration = Duration::from_secs(60);
 
 /// host-side notification preferences and per-session dedupe
 pub struct NotifyState {
@@ -16,6 +22,9 @@ pub struct NotifyState {
     /// alert ids already toasted this session, so a replayed or restored alert
     /// never toasts twice
     toasted: Mutex<HashSet<i64>>,
+    /// the engine's firewall mode, from its ticks; none until the first lands
+    mode: Mutex<Option<FirewallMode>>,
+    new_apps: Mutex<NewApps>,
 }
 
 impl Default for NotifyState {
@@ -23,6 +32,8 @@ impl Default for NotifyState {
         Self {
             enabled: AtomicBool::new(true),
             toasted: Mutex::new(HashSet::new()),
+            mode: Mutex::new(None),
+            new_apps: Mutex::new(NewApps::default()),
         }
     }
 }
@@ -42,9 +53,20 @@ pub fn apply_enabled(enabled: bool) {
     STATE.enabled.store(enabled, Ordering::Release);
 }
 
-/// whether this alert is handled by the actionable connection-prompt window
-/// instead of a generic toast. mirrors `needsDecision` in the frontend.
-pub fn needs_decision(alert: &Alert) -> bool {
+/// cache the engine's mode; a change re-reads the cards on screen
+pub fn set_mode(app: &ceri::AppHandle, mode: FirewallMode) {
+    let previous = STATE.mode.lock().unwrap_or_else(|e| e.into_inner()).replace(mode);
+    if previous.is_some_and(|previous| previous != mode) {
+        crate::prompt::mode_changed(app);
+    }
+}
+
+pub fn mode() -> Option<FirewallMode> {
+    *STATE.mode.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// a first connection with an endpoint and a direction: what Ask holds for an answer
+pub fn is_prompt(alert: &Alert) -> bool {
     !alert.acknowledged
         && matches!(
             alert.kind,
@@ -54,6 +76,22 @@ pub fn needs_decision(alert: &Alert) -> bool {
                 ..
             }
         )
+}
+
+/// only Ask holds a connection, so only Ask asks; mirrors `needsDecision`
+pub fn decides_in(mode: Option<FirewallMode>, alert: &Alert) -> bool {
+    mode == Some(FirewallMode::Ask) && is_prompt(alert)
+}
+
+/// whether this alert gets the actionable decision card
+pub fn needs_decision(alert: &Alert) -> bool {
+    decides_in(mode(), alert)
+}
+
+/// whether this alert gets a passing card; a prompt waits for a known mode
+/// that holds nothing, so Ask never sees one as an info card
+fn informs_in(mode: Option<FirewallMode>, alert: &Alert) -> bool {
+    !is_prompt(alert) || matches!(mode, Some(FirewallMode::Notify | FirewallMode::Lockdown))
 }
 
 /// whether the user wants a passing card for this kind of alert
@@ -84,15 +122,64 @@ fn first_sighting(id: i64) -> bool {
     toasted.insert(id)
 }
 
+/// how far up the stack a card belongs: suspicious and threat-feed cards
+/// first, first-seen apps last
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Rank {
+    NewApp,
+    Normal,
+    Urgent,
+}
+
+fn rank_of(alert: &Alert) -> Rank {
+    use iris_core::WatchReason::*;
+    match &alert.kind {
+        AlertKind::NewApp { .. } => Rank::NewApp,
+        AlertKind::Watch {
+            reason: SuspiciousPort | Beaconing | DnsLongName | DnsRandomName | DnsFlood,
+            ..
+        } => Rank::Urgent,
+        AlertKind::Plugin { source, .. } if source.starts_with("Threat feed") => Rank::Urgent,
+        _ => Rank::Normal,
+    }
+}
+
+/// the name people know an app by: its file name without ".exe"
+fn friendly(app: &iris_core::AppId) -> String {
+    let file = app.file_name();
+    match file.len().checked_sub(4) {
+        Some(stem) if file.is_char_boundary(stem) && file[stem..].eq_ignore_ascii_case(".exe") => file[..stem].to_string(),
+        _ => file.to_string(),
+    }
+}
+
+fn destination(remote: &iris_core::Endpoint) -> String {
+    std::net::SocketAddr::new(remote.addr, remote.port).to_string()
+}
+
+/// a new app's one-line story. only a mode that holds nothing reaches here
+/// with an endpoint, so the connection has already happened
+fn new_app_line(name: &str, remote: Option<&iris_core::Endpoint>, direction: Option<iris_core::Direction>) -> String {
+    match (remote, direction) {
+        (Some(remote), Some(iris_core::Direction::Inbound)) => {
+            format!("{name} already accepted a connection from {}", destination(remote))
+        }
+        (Some(remote), _) => format!("{name} is already connected to {}", destination(remote)),
+        (None, _) => format!("{name} connected for the first time"),
+    }
+}
+
 /// toast a live alert as it arrives from the engine.
 pub fn alert_toast(app: &ceri::AppHandle, alert: &Alert) {
     if !enabled()
-        || needs_decision(alert)
+        || !informs_in(mode(), alert)
         || !wanted(&crate::prefs::current().info_cards, alert)
         || !first_sighting(alert.id)
     {
         return;
     }
+    mark_announced(alert.id);
     let (title, body) = match &alert.kind {
         AlertKind::Plugin { source, message } => (source.clone(), message.clone()),
         AlertKind::Watch { reason, message, .. } => (
@@ -113,52 +200,176 @@ pub fn alert_toast(app: &ceri::AppHandle, alert: &Alert) {
             message.clone(),
         ),
         AlertKind::NewApp {
-            app,
+            app: path,
             remote,
             direction,
         } => {
-            let file = app.file_name();
-            if let Some(remote) = remote {
-                let dir_str = match direction {
-                    Some(iris_core::Direction::Inbound) => "incoming connection from",
-                    _ => "connecting to",
-                };
-                (
-                    "New network connection".to_string(),
-                    format!("{file} is {dir_str} {}:{}", remote.addr, remote.port),
-                )
-            } else {
-                (
-                    "New app on the network".to_string(),
-                    format!("{file} connected for the first time"),
-                )
+            let name = friendly(path);
+            let line = new_app_line(&name, remote.as_ref(), *direction);
+            let first = STATE
+                .new_apps
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .add(NewApp { name, line });
+            if first {
+                flush_later(app, BATCH_WINDOW);
             }
+            return;
         }
-        AlertKind::Blocked { app, .. } => (
+        AlertKind::Blocked { app, remote } => (
             "Connection blocked".to_string(),
-            format!("Blocked {}", app.file_name()),
+            format!("Iris blocked {} from reaching {}", friendly(app), destination(remote)),
         ),
     };
-    crate::prompt::push_info(app, title, body);
+    crate::prompt::push_info(app, title, body, rank_of(alert));
 }
 
-/// summarize unacknowledged alerts missed during startup or an
-/// engine reconnect. ids already surfaced live stay suppressed.
+/// remember the newest alert a card covered, so the next launch's backlog
+/// leaves it out
+fn mark_announced(id: i64) {
+    crate::prefs::update(|prefs| prefs.announced_through = prefs.announced_through.max(id));
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct NewApp {
+    name: String,
+    /// the card's body when this app is the only one on it
+    line: String,
+}
+
+/// first-seen apps gathered into one card
+#[derive(Default)]
+struct NewApps {
+    waiting: Vec<NewApp>,
+    /// the apps on the live card, so an update keeps them
+    shown: Vec<NewApp>,
+    card: Option<u64>,
+    raised_at: Option<Instant>,
+    /// a flush is scheduled
+    flushing: bool,
+}
+
+#[derive(Debug, PartialEq)]
+enum Flush {
+    Wait(Duration),
+    Update(u64, String, String),
+    Push(String, String),
+}
+
+fn add_app(apps: &mut Vec<NewApp>, app: NewApp) {
+    if !apps.iter().any(|known| known.name == app.name) {
+        apps.push(app);
+    }
+}
+
+impl NewApps {
+    /// gather an app; true when the caller must schedule the flush
+    fn add(&mut self, app: NewApp) -> bool {
+        add_app(&mut self.waiting, app);
+        !std::mem::replace(&mut self.flushing, true)
+    }
+
+    /// what to do with the gathered apps at `now`, given whether the last card
+    /// is still queued or on screen
+    fn flush(&mut self, card_live: bool, now: Instant) -> Option<Flush> {
+        if self.waiting.is_empty() {
+            self.flushing = false;
+            return None;
+        }
+        if let Some(id) = self.card.filter(|_| card_live) {
+            for app in std::mem::take(&mut self.waiting) {
+                add_app(&mut self.shown, app);
+            }
+            self.flushing = false;
+            let (title, body) = summary(&self.shown);
+            return Some(Flush::Update(id, title, body));
+        }
+        let wait = self
+            .raised_at
+            .map(|at| NEW_APP_GAP.saturating_sub(now.saturating_duration_since(at)))
+            .filter(|wait| !wait.is_zero());
+        if let Some(wait) = wait {
+            return Some(Flush::Wait(wait));
+        }
+        self.shown = std::mem::take(&mut self.waiting);
+        self.card = None;
+        self.raised_at = Some(now);
+        self.flushing = false;
+        let (title, body) = summary(&self.shown);
+        Some(Flush::Push(title, body))
+    }
+}
+
+/// one app keeps its own line; more become a count and the first few names
+fn summary(apps: &[NewApp]) -> (String, String) {
+    const NAMED: usize = 3;
+    if let [app] = apps {
+        return ("New app on the network".to_string(), app.line.clone());
+    }
+    let names: Vec<&str> = apps.iter().take(NAMED).map(|app| app.name.as_str()).collect();
+    let mut body = names.join(", ");
+    if apps.len() > NAMED {
+        body.push_str(&format!(" +{}", apps.len() - NAMED));
+    }
+    (format!("{} apps connected for the first time", apps.len()), body)
+}
+
+fn flush_later(app: &ceri::AppHandle, delay: Duration) {
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(delay);
+        flush_new_apps(&handle);
+    });
+}
+
+fn flush_new_apps(app: &ceri::AppHandle) {
+    let mut apps = STATE.new_apps.lock().unwrap_or_else(|e| e.into_inner());
+    let live = apps.card.is_some_and(crate::prompt::has_info);
+    let flush = apps.flush(live, Instant::now());
+    drop(apps);
+    match flush {
+        None => {}
+        Some(Flush::Wait(delay)) => flush_later(app, delay),
+        Some(Flush::Update(id, title, body)) => crate::prompt::update_info(app, id, title, body),
+        Some(Flush::Push(title, body)) => {
+            let card = crate::prompt::push_info(app, title, body, Rank::NewApp);
+            STATE.new_apps.lock().unwrap_or_else(|e| e.into_inner()).card = card;
+        }
+    }
+}
+
+/// the backlog alerts worth a card: unread, wanted, and newer than the last
+/// alert a card already covered
+fn fresh_backlog<'a>(
+    alerts: &'a [Alert],
+    mode: Option<FirewallMode>,
+    cards: &'a crate::prefs::InfoCards,
+    announced_through: i64,
+) -> impl Iterator<Item = &'a Alert> + 'a {
+    alerts.iter().filter(move |alert| {
+        alert.id > announced_through && !alert.acknowledged && informs_in(mode, alert) && wanted(cards, alert)
+    })
+}
+
+/// summarize unacknowledged alerts missed during startup or an engine
+/// reconnect. ids already surfaced live, or covered by an earlier backlog
+/// card, stay suppressed, so the same unread alerts never re-announce
 pub fn announce_backlog(app: &ceri::AppHandle, alerts: &[Alert]) {
     if !enabled() {
         return;
     }
-    let cards = crate::prefs::current().info_cards;
+    let prefs = crate::prefs::current();
     let mut toasted = STATE
         .toasted
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    let count = alerts
-        .iter()
-        .filter(|alert| !alert.acknowledged && !needs_decision(alert) && wanted(&cards, alert))
+    let count = fresh_backlog(alerts, mode(), &prefs.info_cards, prefs.announced_through)
         .filter(|alert| toasted.insert(alert.id))
         .count();
     drop(toasted);
+    if let Some(newest) = alerts.iter().map(|alert| alert.id).max() {
+        mark_announced(newest);
+    }
     if count == 0 {
         return;
     }
@@ -167,5 +378,158 @@ pub fn announce_backlog(app: &ceri::AppHandle, alerts: &[Alert]) {
     } else {
         format!("{count} network alerts need attention")
     };
-    crate::prompt::push_info(app, "Iris".into(), body);
+    crate::prompt::push_info(app, "Iris".into(), body, Rank::Normal);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iris_core::{AlertTriage, AppId, Direction, Endpoint, Protocol, WatchReason};
+
+    fn new_app(id: i64, remote: bool) -> Alert {
+        Alert {
+            id,
+            at_ms: 0,
+            kind: AlertKind::NewApp {
+                app: AppId(r"C:\Program Files\Edge\msedge.exe".into()),
+                remote: remote.then(|| Endpoint { addr: "203.0.113.7".parse().unwrap(), port: 443, protocol: Protocol::Tcp }),
+                direction: remote.then_some(Direction::Outbound),
+            },
+            acknowledged: false,
+            triage: AlertTriage::New,
+        }
+    }
+
+    fn watch(id: i64, reason: WatchReason) -> Alert {
+        Alert {
+            id,
+            at_ms: 0,
+            kind: AlertKind::Watch { reason, app: None, message: "m".into() },
+            acknowledged: false,
+            triage: AlertTriage::New,
+        }
+    }
+
+    fn app(name: &str) -> NewApp {
+        NewApp { name: name.into(), line: format!("{name} connected for the first time") }
+    }
+
+    #[test]
+    fn only_ask_mode_turns_a_first_connection_into_a_decision() {
+        let prompt = new_app(1, true);
+        assert!(decides_in(Some(FirewallMode::Ask), &prompt));
+        assert!(!decides_in(Some(FirewallMode::Notify), &prompt));
+        assert!(!decides_in(Some(FirewallMode::Lockdown), &prompt));
+        assert!(!decides_in(None, &prompt));
+        assert!(!decides_in(Some(FirewallMode::Ask), &Alert { acknowledged: true, ..prompt.clone() }));
+        assert!(!decides_in(Some(FirewallMode::Ask), &new_app(2, false)));
+    }
+
+    #[test]
+    fn a_first_connection_is_an_info_card_only_when_nothing_is_held() {
+        let prompt = new_app(1, true);
+        assert!(!informs_in(Some(FirewallMode::Ask), &prompt));
+        assert!(!informs_in(None, &prompt));
+        assert!(informs_in(Some(FirewallMode::Notify), &prompt));
+        assert!(informs_in(Some(FirewallMode::Lockdown), &prompt));
+        assert!(informs_in(Some(FirewallMode::Ask), &new_app(2, false)));
+    }
+
+    #[test]
+    fn suspicious_and_threat_cards_outrank_new_apps() {
+        assert_eq!(rank_of(&watch(1, WatchReason::Beaconing)), Rank::Urgent);
+        assert_eq!(rank_of(&watch(1, WatchReason::TrafficSpike)), Rank::Normal);
+        assert_eq!(rank_of(&new_app(1, true)), Rank::NewApp);
+        let feed = Alert {
+            kind: AlertKind::Plugin { source: "Threat feed: abuse.ch".into(), message: "m".into() },
+            ..watch(1, WatchReason::NewHost)
+        };
+        assert_eq!(rank_of(&feed), Rank::Urgent);
+        assert!(Rank::Urgent > Rank::Normal && Rank::Normal > Rank::NewApp);
+    }
+
+    #[test]
+    fn says_what_already_happened_by_app_name() {
+        assert_eq!(friendly(&AppId(r"C:\x\MsEdge.EXE".into())), "MsEdge");
+        assert_eq!(friendly(&AppId("System".into())), "System");
+        let remote = Endpoint { addr: "2001:db8::1".parse().unwrap(), port: 443, protocol: Protocol::Tcp };
+        assert_eq!(
+            new_app_line("Edge", Some(&remote), Some(Direction::Outbound)),
+            "Edge is already connected to [2001:db8::1]:443"
+        );
+        assert_eq!(
+            new_app_line("Edge", Some(&remote), Some(Direction::Inbound)),
+            "Edge already accepted a connection from [2001:db8::1]:443"
+        );
+        assert_eq!(new_app_line("Edge", None, None), "Edge connected for the first time");
+    }
+
+    #[test]
+    fn gathers_new_apps_into_one_card() {
+        let now = Instant::now();
+        let mut apps = NewApps::default();
+        assert!(apps.add(app("Edge")));
+        for name in ["Defender", "Edge", "svchost", "Teams", "Steam"] {
+            assert!(!apps.add(app(name)), "only the first app schedules a flush");
+        }
+        assert_eq!(
+            apps.flush(false, now),
+            Some(Flush::Push("5 apps connected for the first time".into(), "Edge, Defender, svchost +2".into())),
+        );
+        assert_eq!(apps.flush(false, now), None, "nothing left to show");
+    }
+
+    #[test]
+    fn a_lone_new_app_keeps_its_own_line() {
+        let mut apps = NewApps::default();
+        apps.add(app("Edge"));
+        assert_eq!(
+            apps.flush(false, Instant::now()),
+            Some(Flush::Push("New app on the network".into(), "Edge connected for the first time".into())),
+        );
+    }
+
+    #[test]
+    fn a_live_card_updates_in_place() {
+        let now = Instant::now();
+        let mut apps = NewApps::default();
+        apps.add(app("Edge"));
+        apps.flush(false, now);
+        apps.card = Some(7);
+        assert!(apps.add(app("Teams")));
+        assert_eq!(
+            apps.flush(true, now + Duration::from_secs(5)),
+            Some(Flush::Update(7, "2 apps connected for the first time".into(), "Edge, Teams".into())),
+        );
+    }
+
+    #[test]
+    fn a_gone_card_waits_out_the_minute_before_another() {
+        let now = Instant::now();
+        let mut apps = NewApps::default();
+        apps.add(app("Edge"));
+        apps.flush(false, now);
+        apps.card = Some(7);
+        apps.add(app("Teams"));
+        assert_eq!(apps.flush(false, now + Duration::from_secs(20)), Some(Flush::Wait(Duration::from_secs(40))));
+        assert_eq!(
+            apps.flush(false, now + NEW_APP_GAP),
+            Some(Flush::Push("New app on the network".into(), "Teams connected for the first time".into())),
+        );
+        assert!(apps.add(app("Steam")), "a pushed batch lets the next app schedule again");
+    }
+
+    #[test]
+    fn the_backlog_leaves_out_what_was_already_announced() {
+        let cards = crate::prefs::InfoCards::default();
+        let alerts = vec![new_app(1, true), watch(2, WatchReason::TrafficSpike), new_app(3, false), watch(4, WatchReason::Quota)];
+        let ids = |mode, through| -> Vec<i64> {
+            fresh_backlog(&alerts, mode, &cards, through).map(|alert| alert.id).collect()
+        };
+        assert_eq!(ids(Some(FirewallMode::Notify), 0), vec![1, 2, 3, 4]);
+        // Ask leaves its prompts to the decision cards, as before
+        assert_eq!(ids(Some(FirewallMode::Ask), 0), vec![2, 3, 4]);
+        assert_eq!(ids(Some(FirewallMode::Notify), 3), vec![4]);
+        assert!(ids(Some(FirewallMode::Notify), 4).is_empty());
+    }
 }

@@ -34,7 +34,8 @@ use std::net::IpAddr;
 /// v19 adds the threat-feed blocklists.
 /// v20 adds feed exceptions, domain feeds, the feed lookup, suspicious
 /// behaviour switches, and alert triage.
-pub const PROTOCOL_VERSION: u32 = 20;
+/// v21 adds the localhost-only switch to the suspicious behaviour switches.
+pub const PROTOCOL_VERSION: u32 = 21;
 
 /// conditions that quietly undermine the engine, for the UI to surface
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

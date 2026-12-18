@@ -1,12 +1,14 @@
-import { createEffect, createSignal, For, Index, onCleanup, onMount, Show } from "solid-js";
+import { batch, createEffect, createSignal, For, Index, onCleanup, onMount, Show } from "solid-js";
 import { invoke, listen } from "../lib/host";
 import {
   type Alert,
   type AlertKind,
   decisionAlreadySettled,
   fileName,
+  type InfoCard,
   promptHost,
   visibleDecisionPrompts,
+  visibleInfoCards,
 } from "../lib/alerts";
 import type { RuleOptions } from "../lib/rules";
 import { AppIcon } from "./AppIcon";
@@ -15,6 +17,8 @@ import { Icon } from "./Icon";
 // keep in sync with MAX_CARDS in prompt.rs
 const MAX_CARDS = 3;
 const INFO_TIMEOUT_MS = 8_000;
+// keep in sync with the card-out animation in styles.css
+const EXIT_MS = 160;
 
 const DURATIONS: Array<{ label: string; minutes?: number }> = [
   { label: "Always" },
@@ -22,7 +26,6 @@ const DURATIONS: Array<{ label: string; minutes?: number }> = [
   { label: "Until restart", minutes: 0 },
 ];
 
-type InfoCard = { id: number; title: string; body: string };
 type Answer = { host: boolean; minutes?: number };
 type PromptCards = { decisions: Alert[]; info: InfoCard[]; error: string | null };
 
@@ -50,11 +53,31 @@ export function ConnectionPrompt() {
   let refreshSequence = 0;
   let resizeQueue = Promise.resolve();
 
+  // a suspicious, threat or other alert card always keeps one slot, however
+  // many decisions wait
+  const reserved = () => (info().some((card) => card.rank !== "new_app") ? 1 : 0);
   const visibleDecisions = () =>
-    visibleDecisionPrompts(decisions(), hidden(), MAX_CARDS - (loadError() ? 1 : 0));
-  const visibleInfo = () => {
-    const room = MAX_CARDS - visibleDecisions().length - (loadError() ? 1 : 0);
-    return room > 0 ? info().slice(-room) : [];
+    visibleDecisionPrompts(decisions(), hidden(), MAX_CARDS - (loadError() ? 1 : 0) - reserved());
+  const visibleInfo = () =>
+    visibleInfoCards(info(), MAX_CARDS - visibleDecisions().length - (loadError() ? 1 : 0));
+  // cards on their way out, keyed "i<id>" or "d<id>", so the host shrinks
+  // only once they have faded
+  const [leaving, setLeaving] = createSignal<Set<string>>(new Set());
+  const leave = (key: string, done: () => void) => {
+    if (leaving().has(key)) return;
+    setLeaving((current) => new Set(current).add(key));
+    window.setTimeout(
+      () =>
+        batch(() => {
+          done();
+          setLeaving((current) => {
+            const next = new Set(current);
+            next.delete(key);
+            return next;
+          });
+        }),
+      EXIT_MS,
+    );
   };
   // each stacked prompt decides independently, so track in-flight ids as a set
   // rather than a single value that would freeze the whole stack
@@ -67,6 +90,11 @@ export function ConnectionPrompt() {
       if (sequence !== refreshSequence) return;
       setDecisions(next.decisions);
       setHidden((current) => new Set(next.decisions.filter((alert) => current.has(alert.id)).map((alert) => alert.id)));
+      // a batch card that grew gets its full time again
+      for (const card of next.info) {
+        const before = info().find((shown) => shown.id === card.id);
+        if (before && before.body !== card.body && timers.has(card.id)) armTimeout(card.id);
+      }
       setInfo(next.info);
       setLoadError(next.error ?? undefined);
     } catch (reason) {
@@ -107,15 +135,23 @@ export function ConnectionPrompt() {
       return next;
     });
 
-  const setDecisionAside = (id: number) => {
-    hide(id);
-    void invoke("set_prompt_aside", { id }).catch(() => undefined);
-  };
+  const setDecisionAside = (id: number) =>
+    leave(`d${id}`, () => {
+      hide(id);
+      void invoke("set_prompt_aside", { id }).catch(() => undefined);
+    });
 
   const dismissInfo = (id: number) => {
     holdTimeout(id);
-    setInfo((current) => current.filter((card) => card.id !== id));
-    void invoke("dismiss_info_card", { id }).catch(() => undefined);
+    leave(`i${id}`, () => {
+      setInfo((current) => current.filter((card) => card.id !== id));
+      void invoke("dismiss_info_card", { id }).catch(() => undefined);
+    });
+  };
+
+  const openAlerts = (id: number) => {
+    void invoke("open_alerts").catch(() => undefined);
+    dismissInfo(id);
   };
 
   onMount(() => {
@@ -181,7 +217,7 @@ export function ConnectionPrompt() {
         minutes: answer.minutes,
       };
       await invoke("decide_alert", { id: alert.id, action, options });
-      hide(alert.id);
+      leave(`d${alert.id}`, () => hide(alert.id));
     } catch (reason) {
       if (decisionAlreadySettled(reason)) {
         hide(alert.id);
@@ -206,13 +242,17 @@ export function ConnectionPrompt() {
         {(card) => (
           <section
             class="connection-prompt info"
+            classList={{ urgent: card().rank === "urgent", leaving: leaving().has(`i${card().id}`) }}
             role="status"
             onPointerEnter={() => holdTimeout(card().id)}
-            onPointerLeave={() => armTimeout(card().id)}
+            onPointerLeave={() => !leaving().has(`i${card().id}`) && armTimeout(card().id)}
           >
             <header>
-              <span class="prompt-mark"><Icon name="shield" /></span>
+              <span class="prompt-mark"><Icon name={card().rank === "urgent" ? "eye" : "shield"} /></span>
               <span><b>{card().title}</b></span>
+              <button class="prompt-open" onClick={() => openAlerts(card().id)}>
+                Open
+              </button>
               <button class="iconbtn" aria-label="dismiss" onClick={() => dismissInfo(card().id)}>
                 <Icon name="x" />
               </button>
@@ -241,8 +281,8 @@ export function ConnectionPrompt() {
           return (
             <section
               class="connection-prompt"
+              classList={{ leaving: leaving().has(`d${alert().id}`) }}
               role="alertdialog"
-              aria-modal="true"
               aria-label={`New network connection from ${fileName(application().app)}`}
             >
               <header>

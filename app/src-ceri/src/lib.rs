@@ -32,6 +32,8 @@ const IDENTIFIER: &str = "lt.rot.iris";
 const ICON: &[u8] = include_bytes!("../icons/icon.png");
 
 static APP: OnceLock<ceri::AppHandle> = OnceLock::new();
+/// a card's Open asked for the Alerts tab; a page still loading reads it on mount
+static OPEN_ALERTS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// the running app, for the commands a page calls
 fn handle() -> ceri::AppHandle {
@@ -140,6 +142,7 @@ const MAIN_COMMANDS: &[&str] = &[
     "set_launch_at_login",
     "save_download",
     "app_icon",
+    "take_open_alerts",
 ];
 
 /// network decision prompt access
@@ -152,6 +155,7 @@ const PROMPT_COMMANDS: &[&str] = &[
     "report_display_scale",
     "decide_alert",
     "app_icon",
+    "open_alerts",
 ];
 
 fn capabilities() -> ceri::Capabilities {
@@ -476,6 +480,11 @@ fn commands(app: ceri::App) -> ceri::App {
             ceri::command!(|name: String, contents: String| report::save_download(name, contents)),
         )
         .blocking_json_command("app_icon", ceri::command!(|path: String| icon::app_icon(path)))
+        .blocking_json_command("open_alerts", ceri::command!(|| open_alerts(&handle())))
+        .blocking_json_command(
+            "take_open_alerts",
+            ceri::command!(|| OPEN_ALERTS.swap(false, std::sync::atomic::Ordering::AcqRel)),
+        )
 }
 
 /// the page reports its real device-pixel-ratio once it loads; re-fit the
@@ -611,6 +620,13 @@ fn choose_mode(app: &ceri::AppHandle, mode: FirewallMode) {
             tracing::warn!(mode = mode.as_str(), "could not switch firewall mode: {error}");
         }
     });
+}
+
+/// show the main window on its Alerts tab
+fn open_alerts(app: &ceri::AppHandle) {
+    OPEN_ALERTS.store(true, std::sync::atomic::Ordering::Release);
+    reveal(app);
+    app.emit_to("main", "open-alerts", ());
 }
 
 /// whether the main window is open to draw what the engine sends

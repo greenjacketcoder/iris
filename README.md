@@ -54,9 +54,14 @@ Based on upstream Iris 0.3.0. This fork adds, on top:
   **suspicious-behaviour alerts**, alert **triage**, a **DNS lookup log**,
   **search** across alerts, and **SHA-256 confirmation** before a "this app
   changed" alert.
+- **Quieter notifications.** First-time apps are grouped into one card, Allow
+  and Block cards appear only in Ask mode, suspicious and threat cards keep a
+  slot, and opening Iris no longer repeats cards for alerts already seen.
+- **New icon**: an aperture on a dark tile.
 
-Still to do: test the threat-feed blocks, the domain-feed and DNS checks, and
-the DNS log's per-app attribution with the engine running in a VM, and publish this fork's first release. Open
+Still to do: test the threat-feed blocks, the domain-feed and DNS checks, the
+DNS log's per-app attribution and the reworked notification cards with the
+engine running in a VM, and publish this fork's first release. Open
 work is in [GitHub issues](https://github.com/greenjacketcoder/iris/issues).
 
 ## Quick start
@@ -68,11 +73,12 @@ setup: it installs the app and the background engine together. If the engine
 is not running, the app offers to install it.
 
 **It starts in Notify mode.** Every app keeps working and Iris reports each
-new one, so installing it never cuts you off. Answer **Allow** on the cards for
-the apps you use (your browser, your editor, Windows services) over a day or
-two. Only then switch Settings, firewall mode to **Ask**: in Ask mode any app
-without an Allow is held until you answer, so switching on a fresh install
-blocks everything, DNS included.
+new one, grouping apps that show up together into one card, so installing it
+never cuts you off. If you want, allow or block those apps from Protect or from
+their alert. Once your usual apps (your browser, your editor, Windows services)
+have rules, switch Settings, firewall mode to **Ask**: in Ask mode any app
+without an Allow is held until you answer its card, so switching on a fresh
+install blocks everything, DNS included.
 
 **If the network does get cut off**, switch the mode back to Notify from the
 tray menu, or remove every Iris filter from an elevated prompt:
@@ -103,7 +109,12 @@ iris-engine.exe --clear-firewall
 - **Alerts**: a new program reaching the network for the first time, a watched
   address being contacted, a decided app whose file changed on disk, a minute
   of traffic far above an app's usual, an established app reaching a new
-  domain, and a gateway answering from a new hardware address.
+  domain, and a gateway answering from a new hardware address. Apps seen for
+  the first time together share one card; Allow and Block cards appear only in
+  Ask mode; suspicious and threat-feed cards are never crowded out by others;
+  each info card has an Open button that shows Alerts. An optional switch,
+  off by default, skips the first-seen alert for apps that only talk to this
+  PC (localhost) until they reach anything else.
 - **Threat feeds**: the abuse.ch, Emerging Threats, CINS Score and Botvrij.eu
   IP lists, blocked for every app in both directions and merged into a handful
   of firewall filters. A blocked contact raises a Threat feed alert. Domain
@@ -244,6 +255,8 @@ CI runs all of these on every push. Details in [CONTRIBUTING.md](CONTRIBUTING.md
 ## Requirements
 
 - Windows 10 or 11, x64
+- Use it from the PC's own screen or a Remote Desktop session: the engine
+  accepts any active desktop session (see [SECURITY.md](SECURITY.md)).
 - To build: the latest stable Rust (MSVC toolchain), Node 22, pnpm 9
 
 ## Credits and license
