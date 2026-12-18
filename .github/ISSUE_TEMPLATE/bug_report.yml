@@ -24,7 +24,6 @@ body:
       label: Platform
       options:
         - Windows
-        - Linux
     validations:
       required: true
   - type: input

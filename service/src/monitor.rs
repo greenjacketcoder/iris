@@ -210,72 +210,6 @@ mod tests {
     use iris_core::{AppId, Direction, Endpoint, Protocol};
     use std::net::IpAddr;
 
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn a_poisoned_rule_store_gives_up_on_enforcement_after_a_run_of_samples() {
-        let dir = crate::rules::tests::scratch("tend");
-        let rules = Mutex::new(crate::rules::tests::open(&dir));
-        let lost = rules.lock().unwrap().enforcement_lost();
-        let _ = std::thread::scope(|scope| {
-            scope
-                .spawn(|| {
-                    let _held = rules.lock().unwrap();
-                    panic!("poison the rule store");
-                })
-                .join()
-        });
-        let runtime = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
-        let woken = || {
-            runtime.block_on(async {
-                tokio::time::timeout(Duration::from_millis(20), lost.notified()).await.is_ok()
-            })
-        };
-        let mut streak = 0;
-        for _ in 1..MAX_UNHEALTHY_SAMPLES {
-            tend_rules(&rules, &mut streak, 0);
-        }
-        assert!(!woken());
-        tend_rules(&rules, &mut streak, 0);
-        assert!(woken());
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn closed_flow_fallback_needs_an_online_app_without_a_socket() {
-        let flow = |port, direction| crate::platform::RecentFlow {
-            path: "/usr/bin/example".to_owned(),
-            remote: Endpoint {
-                addr: "192.0.2.1".parse().unwrap(),
-                port,
-                protocol: Protocol::Tcp,
-            },
-            direction,
-        };
-        let latest = flow(443, Direction::Outbound);
-        let flows = || vec![flow(80, Direction::Inbound), latest.clone()];
-        let mut apps = [AppSample {
-            app: AppId::from_path(&latest.path),
-            name: None,
-            online: false,
-            connections: 0,
-            rate_sent: 0,
-            rate_recv: 0,
-            total: Default::default(),
-            hosts: Vec::new(),
-            processes: Vec::new(),
-        }];
-        assert!(closed_endpoints(flows(), &apps, true).is_empty());
-        apps[0].online = true;
-        assert!(closed_endpoints(flows(), &apps, false).is_empty());
-        let index = closed_endpoints(flows(), &apps, true);
-        assert_eq!(index.len(), 1);
-        assert_eq!(index[&latest.path], (latest.remote.clone(), latest.direction));
-
-        apps[0].connections = 1;
-        assert!(closed_endpoints(flows(), &apps, true).is_empty());
-    }
-
     #[test]
     fn pending_connection_publishes_without_waiting_for_a_telemetry_tick() {
         let engine = Engine::new();
@@ -631,24 +565,6 @@ fn enrich_one(
     });
 }
 
-/// Closed flows are only a fallback for new online apps with no live socket.
-/// Drain every tick, but skip indexing when no alert could use the result.
-#[cfg(target_os = "linux")]
-fn closed_endpoints(
-    flows: Vec<crate::platform::RecentFlow>,
-    apps: &[AppSample],
-    alerting: bool,
-) -> HashMap<String, (iris_core::Endpoint, iris_core::Direction)> {
-    if flows.is_empty() || !alerting || !apps.iter().any(|app| app.online && app.connections == 0) {
-        return HashMap::new();
-    }
-    // Move the path into the key. As before, the last flow for a path wins.
-    flows
-        .into_iter()
-        .map(|flow| (flow.path, (flow.remote, flow.direction)))
-        .collect()
-}
-
 /// run the per-second sampler until it unwinds. [`respawn`] restarts this
 /// whole function after a panic so one bad tick never ends
 /// monitoring.
@@ -686,17 +602,10 @@ fn sample_forever(
     let mut degraded_published = false;
 
     let mut mode = rules.lock().unwrap_or_else(|e| e.into_inner()).mode();
-    #[cfg(target_os = "linux")]
-    let mut unhealthy_streak = 0;
     loop {
         std::thread::sleep(Duration::from_secs(1));
         let now = now_ms();
         let mut tick = tracker.tick(now);
-        #[cfg(target_os = "linux")]
-        let recent_flows = byte_monitor
-            .as_ref()
-            .map(|monitor| closed_endpoints(monitor.take_recent_flows(), &tick.apps, baseline_done))
-            .unwrap_or_default();
 
         // record usage + first-seen alerts under one store lock. recover a
         // poisoned guard so one panicking tick never silently ends all
@@ -724,31 +633,11 @@ fn sample_forever(
                         .iter()
                         .flat_map(|process| &process.conns)
                         .next();
-                    #[cfg(target_os = "linux")]
-                    let closed = recent_flows.get(app.app.as_str());
                     let alert = store.insert_alert(
                         &AlertKind::NewApp {
                             app: app.app.clone(),
-                            remote: connection.map(|conn| conn.remote.clone()).or({
-                                #[cfg(target_os = "linux")]
-                                {
-                                    closed.map(|(remote, _)| remote.clone())
-                                }
-                                #[cfg(not(target_os = "linux"))]
-                                {
-                                    None
-                                }
-                            }),
-                            direction: connection.map(|conn| conn.direction).or({
-                                #[cfg(target_os = "linux")]
-                                {
-                                    closed.map(|(_, direction)| *direction)
-                                }
-                                #[cfg(not(target_os = "linux"))]
-                                {
-                                    None
-                                }
-                            }),
+                            remote: connection.map(|conn| conn.remote.clone()),
+                            direction: connection.map(|conn| conn.direction),
                         },
                         now,
                     );
@@ -775,8 +664,6 @@ fn sample_forever(
             enriched_seen.clear();
         }
 
-        #[cfg(target_os = "linux")]
-        tend_rules(&rules, &mut unhealthy_streak, now);
         if let Some(current) = follow_caps(&engine, &rules, &store, &tick.apps, now) {
             mode = current;
         }
@@ -843,15 +730,6 @@ fn sample_forever(
                 }
             }
         }
-        // a respawned loop starts without capture; linux has no stale-session
-        // signal, so only a missing monitor is restarted
-        #[cfg(all(has_platform, target_os = "linux"))]
-        if ticks.is_multiple_of(30) && byte_monitor.is_none() {
-            match crate::platform::Monitor::start(agg.clone(), dns.clone()) {
-                Ok(monitor) => byte_monitor = Some(monitor),
-                Err(e) => tracing::error!("byte monitor restart failed: {e}"),
-            }
-        }
         if ticks.is_multiple_of(10) {
             check_quotas(&engine, &rules, &store, now);
         }
@@ -883,39 +761,6 @@ fn settle_stale_prompts(store: &Store, now: u64) {
             }
         }
     }
-}
-
-/// enforcement is sampled once a tick; a run of bad samples, not one slow
-/// poll or a worker mid-restart, means the verdict workers are really gone
-#[cfg(target_os = "linux")]
-const MAX_UNHEALTHY_SAMPLES: u32 = 15;
-
-/// the rule upkeep the sample loop runs every tick on Linux, where reading the
-/// network is two procfs reads and the upkeep rarely does more than look
-#[cfg(target_os = "linux")]
-fn tend_rules(rules: &Mutex<RuleStore>, unhealthy_streak: &mut u32, now: u64) {
-    let network = crate::platform::current_network();
-    // a held rule store means a change is under way; the next tick catches up
-    let (mut rules, healthy) = match rules.try_lock() {
-        Ok(rules) => {
-            let healthy = rules.enforcement_healthy();
-            (rules, healthy)
-        }
-        // some rule call panicked; count it as an unhealthy sample rather than
-        // killing monitoring outright
-        Err(std::sync::TryLockError::Poisoned(poisoned)) => (poisoned.into_inner(), false),
-        Err(std::sync::TryLockError::WouldBlock) => return,
-    };
-    if healthy {
-        *unhealthy_streak = 0;
-    } else {
-        *unhealthy_streak += 1;
-        tracing::warn!(streak = *unhealthy_streak, "firewall enforcement is unhealthy");
-        if *unhealthy_streak >= MAX_UNHEALTHY_SAMPLES {
-            rules.enforcement_lost().notify_one();
-        }
-    }
-    rules.tend(network, now);
 }
 
 fn follow_caps(engine: &Engine, rules: &Mutex<RuleStore>, store: &Mutex<Store>, apps: &[AppSample], now: u64) -> Option<FirewallMode> {

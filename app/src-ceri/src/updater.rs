@@ -124,44 +124,27 @@ fn is_machine_wide(exe: &std::path::Path) -> bool {
     let Ok(exe) = exe.canonicalize() else {
         return false;
     };
-    #[cfg(windows)]
     let roots: Vec<PathBuf> = ["ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"]
         .into_iter()
         .filter_map(std::env::var_os)
         .filter_map(|root| PathBuf::from(root).canonicalize().ok())
         .collect();
-    #[cfg(not(windows))]
-    let roots = [PathBuf::from("/usr"), PathBuf::from("/opt")];
     roots.iter().any(|root| exe.starts_with(root))
 }
 
 fn installer_candidates(app_dir: Option<&std::path::Path>, machine_wide: bool) -> Vec<PathBuf> {
-    let name = if cfg!(windows) { "rot-installer.exe" } else { "rot-installer" };
+    let name = "rot-installer.exe";
     let mut candidates = Vec::new();
     if let Some(parent) = app_dir {
         candidates.push(parent.join(name));
         candidates.push(parent.join("installer").join(name));
     }
-    #[cfg(windows)]
-    {
-        if let Some(root) = std::env::var_os("ProgramFiles") {
-            candidates.push(PathBuf::from(root).join("rot").join("installer").join(name));
-        }
-        if !machine_wide {
-            if let Some(root) = std::env::var_os("LOCALAPPDATA") {
-                candidates.push(PathBuf::from(root).join("Programs").join("rot-installer").join(name));
-            }
-        }
+    if let Some(root) = std::env::var_os("ProgramFiles") {
+        candidates.push(PathBuf::from(root).join("rot").join("installer").join(name));
     }
-    #[cfg(target_os = "linux")]
-    {
-        candidates.push(PathBuf::from("/opt/rot/installer").join(name));
-        if !machine_wide {
-            if let Some(data) = std::env::var_os("XDG_DATA_HOME") {
-                candidates.push(PathBuf::from(data).join("rot/apps/installer").join(name));
-            } else if let Some(home) = std::env::var_os("HOME") {
-                candidates.push(PathBuf::from(home).join(".local/share/rot/apps/installer").join(name));
-            }
+    if !machine_wide {
+        if let Some(root) = std::env::var_os("LOCALAPPDATA") {
+            candidates.push(PathBuf::from(root).join("Programs").join("rot-installer").join(name));
         }
     }
     candidates
@@ -203,14 +186,13 @@ mod tests {
 
     // the same per-user root installer_candidates reads
     fn user_root() -> Option<std::path::PathBuf> {
-        let var = |name| std::env::var_os(name).map(std::path::PathBuf::from);
-        if cfg!(windows) { var("LOCALAPPDATA") } else { var("XDG_DATA_HOME").or_else(|| var("HOME")) }
+        std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from)
     }
 
     #[test]
     fn a_machine_wide_app_never_looks_in_the_user_profile() {
         let Some(root) = user_root() else { return };
-        let app = std::path::Path::new(if cfg!(windows) { "C:\\Program Files\\Iris" } else { "/usr/bin" });
+        let app = std::path::Path::new("C:\\Program Files\\Iris");
         assert!(installer_candidates(Some(app), true).iter().all(|path| !path.starts_with(&root)));
     }
 

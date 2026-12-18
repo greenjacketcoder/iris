@@ -2,11 +2,11 @@
 //! URI. runs in the unprivileged UI process. results are cached on the frontend,
 //! so visible rows share a read and recently used icons can be reused.
 
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(windows)]
 const PNG_PREFIX: &str = "data:image/png;base64,";
 
 /// Append to one pre-sized URI rather than retaining a second base64 buffer.
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(windows)]
 fn icon_uri(bytes: &[u8], prefix: &str) -> Option<String> {
     use base64::Engine;
     let encoded = base64::encoded_len(bytes.len(), true)?;
@@ -16,7 +16,7 @@ fn icon_uri(bytes: &[u8], prefix: &str) -> Option<String> {
     Some(uri)
 }
 
-#[cfg(all(test, any(windows, target_os = "linux")))]
+#[cfg(all(test, windows))]
 #[test]
 fn icon_uris_keep_mime_padding_and_large_payloads() {
     use base64::Engine;
@@ -36,253 +36,10 @@ pub fn app_icon(path: String) -> Option<String> {
         let png = win::extract_png(&path)?;
         icon_uri(&png, PNG_PREFIX)
     }
-    #[cfg(target_os = "linux")]
-    {
-        linux::icon_data_uri(&path)
-    }
-    #[cfg(not(any(windows, target_os = "linux")))]
+    #[cfg(not(windows))]
     {
         let _ = path;
         None
-    }
-}
-
-#[cfg(target_os = "linux")]
-pub(crate) mod linux {
-    use std::path::{Path, PathBuf};
-
-    /// resolve an executable to an icon and return it as a data URI. an app's icon
-    /// lives in the icon theme, keyed by an icon name, not embedded in the binary,
-    /// so we find the icon name (from the binary name or a matching .desktop file)
-    /// and then the icon file, embedding a PNG or SVG. None when nothing matches;
-    /// the UI then shows its generic mark.
-    pub fn icon_data_uri(path: &str) -> Option<String> {
-        let file = icon_path(path)?;
-        let bytes = std::fs::read(&file).ok()?;
-        let prefix = match file.extension().and_then(|e| e.to_str()) {
-            Some("svg") => "data:image/svg+xml;base64,",
-            _ => super::PNG_PREFIX,
-        };
-        super::icon_uri(&bytes, prefix)
-    }
-
-    pub fn icon_path(path: &str) -> Option<PathBuf> {
-        let stem = Path::new(path).file_name()?.to_str()?.to_string();
-        let name = icon_name_for(path, &stem).unwrap_or(stem);
-        find_icon_file(path, &name)
-    }
-
-    /// the Icon= value of the first .desktop file whose executable matches, so an
-    /// app whose icon name differs from its binary name still resolves
-    fn icon_name_for(path: &str, binary: &str) -> Option<String> {
-        for dir in desktop_dirs(path) {
-            let Ok(entries) = std::fs::read_dir(&dir) else {
-                continue;
-            };
-            for entry in entries.flatten() {
-                let p = entry.path();
-                if p.extension().and_then(|e| e.to_str()) != Some("desktop") {
-                    continue;
-                }
-                let Ok(text) = std::fs::read_to_string(&p) else {
-                    continue;
-                };
-                if desktop_matches(&text, path, binary) {
-                    if let Some(icon) = field(&text, "Icon") {
-                        return Some(icon.to_owned());
-                    }
-                }
-            }
-        }
-        None
-    }
-
-    fn desktop_matches(text: &str, path: &str, binary: &str) -> bool {
-        // A direct match always contains the literal executable name.
-        // Skip two line-by-line scans of unrelated (often translated)
-        // desktop files, but still try a renamed AppImage's identity.
-        if text.contains(binary) {
-            for key in ["Exec", "TryExec"] {
-                if let Some(val) = field(text, key) {
-                    let first = val.split_whitespace().next().unwrap_or("");
-                    let base = Path::new(first)
-                        .file_name()
-                        .and_then(|s| s.to_str())
-                        .unwrap_or(first);
-                    if base == binary {
-                        return true;
-                    }
-                }
-            }
-        }
-        let appimage = path
-            .rsplit_once('.')
-            .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("appimage"));
-        if !appimage {
-            return false;
-        }
-        let bundle = Path::new(binary)
-            .file_stem()
-            .and_then(|stem| stem.to_str())
-            .map(normalized_identifier)
-            .unwrap_or_default();
-        ["Name", "StartupWMClass"]
-            .into_iter()
-            .filter_map(|key| field(text, key))
-            .map(normalized_identifier)
-            .any(|identity| identity.len() >= 4 && bundle.starts_with(&identity))
-    }
-
-    fn normalized_identifier(identity: &str) -> String {
-        identity
-            .chars()
-            .filter(|character| character.is_alphanumeric())
-            .flat_map(char::to_lowercase)
-            .collect()
-    }
-
-    fn field<'a>(text: &'a str, key: &str) -> Option<&'a str> {
-        text.lines()
-            .find_map(|l| l.strip_prefix(key).and_then(|r| r.strip_prefix('=')))
-            .map(str::trim)
-            .filter(|v| !v.is_empty())
-    }
-
-    /// locate an icon file for a name: an absolute path as-is, else the largest
-    /// available PNG in the icon theme, else an SVG, else a pixmap
-    fn find_icon_file(path: &str, name: &str) -> Option<PathBuf> {
-        if name.starts_with('/') {
-            let p = PathBuf::from(name);
-            return p.exists().then_some(p);
-        }
-        let files = [format!("{name}.png"), format!("{name}.svg")];
-        for base in icon_roots(path) {
-            let theme = base.join("hicolor");
-            for size in ["256x256", "128x128", "96x96", "64x64", "48x48", "scalable"] {
-                let apps = theme.join(size).join("apps");
-                for file in &files {
-                    let p = apps.join(file);
-                    if p.exists() {
-                        return Some(p);
-                    }
-                }
-            }
-        }
-        for file in &files {
-            let p = Path::new("/usr/share/pixmaps").join(file);
-            if p.exists() {
-                return Some(p);
-            }
-        }
-        None
-    }
-
-    // For ordinary /usr/bin tools, bundled_usr already put this directory
-    // first. Preserve that order without scanning the same files on a miss.
-    fn append_system_dir(dirs: &mut Vec<PathBuf>, leaf: &str) {
-        let system = Path::new("/usr/share").join(leaf);
-        if !dirs.contains(&system) {
-            dirs.push(system);
-        }
-    }
-
-    fn icon_roots(path: &str) -> Vec<PathBuf> {
-        let mut roots = Vec::new();
-        if let Some(usr) = bundled_usr(path) {
-            roots.push(usr.join("share/icons"));
-        }
-        if let Some(home) = std::env::var_os("HOME") {
-            roots.push(PathBuf::from(&home).join(".local/share/icons"));
-            roots.push(PathBuf::from(home).join(".icons"));
-        }
-        roots.push(PathBuf::from("/usr/local/share/icons"));
-        append_system_dir(&mut roots, "icons");
-        roots
-    }
-
-    fn desktop_dirs(path: &str) -> Vec<PathBuf> {
-        let mut dirs = Vec::new();
-        if let Some(usr) = bundled_usr(path) {
-            dirs.push(usr.join("share/applications"));
-        }
-        if let Some(home) = std::env::var_os("HOME") {
-            dirs.push(PathBuf::from(home).join(".local/share/applications"));
-        }
-        dirs.push(PathBuf::from("/usr/local/share/applications"));
-        append_system_dir(&mut dirs, "applications");
-        dirs
-    }
-
-    fn bundled_usr(path: &str) -> Option<PathBuf> {
-        Path::new(path)
-            .ancestors()
-            .find(|ancestor| ancestor.file_name().and_then(|name| name.to_str()) == Some("usr"))
-            .map(Path::to_path_buf)
-    }
-
-    #[cfg(test)]
-    mod tests {
-        use super::{desktop_dirs, desktop_matches, icon_roots};
-
-        #[test]
-        fn system_binaries_search_system_data_once_without_changing_precedence() {
-            for (dirs, leaf) in [
-                (desktop_dirs("/usr/bin/tool"), "applications"),
-                (icon_roots("/usr/bin/tool"), "icons"),
-            ] {
-                let system = std::path::Path::new("/usr/share").join(leaf);
-                assert_eq!(dirs.first(), Some(&system));
-                assert_eq!(dirs.iter().filter(|dir| **dir == system).count(), 1);
-            }
-            let dirs = desktop_dirs("/opt/bundle/usr/bin/tool");
-            assert!(dirs[0].ends_with("bundle/usr/share/applications"));
-            assert_eq!(dirs.last().unwrap(), std::path::Path::new("/usr/share/applications"));
-        }
-
-        #[test]
-        fn matches_the_desktop_executable_directly() {
-            let desktop = "Exec=/usr/bin/browser %U\nIcon=browser\n";
-            assert!(desktop_matches(desktop, "/usr/bin/browser", "browser"));
-        }
-
-        #[test]
-        fn executable_text_is_only_a_prefilter() {
-            let path = "/usr/bin/éditeur";
-            let desktop = "Name=éditeur\nExec=éditeur-extra --open éditeur\nIcon=éditeur\n";
-            assert!(!desktop_matches(desktop, path, "éditeur"));
-            let desktop = "Exec=wrapper\r\nTryExec=/usr/bin/éditeur %U\r\n";
-            assert!(desktop_matches(desktop, path, "éditeur"));
-        }
-
-        #[test]
-        fn renamed_appimage_can_match_just_the_window_class() {
-            let desktop = "Exec=wrapper\nStartupWMClass=My-Tool\n";
-            assert!(desktop_matches(
-                desktop,
-                "/opt/mytool-2.0.AppImage",
-                "mytool-2.0.AppImage"
-            ));
-        }
-
-        #[test]
-        fn matches_a_versioned_appimage_by_desktop_identity() {
-            let desktop = "Name=Example\nExec=/home/user/.local/bin/example %U\nIcon=org.example.app\nStartupWMClass=example\n";
-            assert!(desktop_matches(
-                desktop,
-                "/home/user/Downloads/example-1.0.0-x86_64.AppImage",
-                "example-1.0.0-x86_64.AppImage"
-            ));
-        }
-
-        #[test]
-        fn does_not_fuzzy_match_an_ordinary_executable() {
-            let desktop = "Name=Browser\nExec=/opt/other-browser\nIcon=browser\n";
-            assert!(!desktop_matches(
-                desktop,
-                "/tmp/browser-nightly",
-                "browser-nightly"
-            ));
-        }
     }
 }
 

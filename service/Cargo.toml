@@ -37,6 +37,3 @@ windows = { version = "0.62", features = [
     "Win32_System_Time",
 ] }
 
-[target.'cfg(target_os = "linux")'.dependencies]
-iris-platform-linux = { workspace = true }
-libc = "0.2"

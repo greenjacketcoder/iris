@@ -25,8 +25,6 @@ pub async fn serve(
     panels: Arc<PanelHub>,
 ) -> anyhow::Result<()> {
     let listener = transport::listen()?;
-    #[cfg(target_os = "linux")]
-    crate::paths::grant_telemetry_socket(iris_ipc::PIPE_NAME)?;
     tracing::info!(pipe = iris_ipc::PIPE_NAME, "engine listening");
     // cap concurrent clients so a local process cannot exhaust the engine by
     // opening connections in a loop; a real deployment has one UI plus headroom
@@ -76,28 +74,6 @@ pub async fn serve(
     }
 }
 
-#[cfg(all(test, target_os = "linux"))]
-mod linux_auth_tests {
-    use super::authorized_linux_uid;
-
-    #[test]
-    fn admits_root_and_the_installed_desktop_account() {
-        assert!(authorized_linux_uid(0, 1000));
-        assert!(authorized_linux_uid(1000, 1000));
-    }
-
-    #[test]
-    fn rejects_plugins_and_unrelated_accounts() {
-        assert!(!authorized_linux_uid(997, 1000));
-        assert!(!authorized_linux_uid(1001, 1000));
-    }
-}
-
-#[cfg(target_os = "linux")]
-fn authorized_linux_uid(peer: u32, desktop: u32) -> bool {
-    peer == 0 || peer == desktop
-}
-
 /// who is on the other end of a telemetry connection: the desktop scope the
 /// session-liveness check uses, plus the account identity the delegated
 /// rule-management grant is compared against
@@ -112,23 +88,6 @@ impl Peer {
     /// a recorded grant naming exactly this account and a still-active session
     fn may_manage_rules(&self) -> bool {
         peer_scope_is_active(self.scope) && crate::grant::allows(&self.account)
-    }
-}
-
-#[cfg(target_os = "linux")]
-fn authorize_peer(stream: &transport::Stream) -> io::Result<Peer> {
-    let desktop = crate::paths::desktop_uid()?;
-    let peer = transport::peer_euid(stream)?;
-    if authorized_linux_uid(peer, desktop) {
-        Ok(Peer {
-            scope: desktop,
-            account: peer,
-        })
-    } else {
-        Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            format!("uid {peer} is not the desktop account"),
-        ))
     }
 }
 
@@ -151,14 +110,6 @@ fn authorize_peer(stream: &transport::Stream) -> io::Result<Peer> {
     Ok(Peer {
         scope: session,
         account: crate::grant::sid_of_process(pid)?,
-    })
-}
-
-#[cfg(not(any(windows, target_os = "linux")))]
-fn authorize_peer(_stream: &transport::Stream) -> io::Result<Peer> {
-    Ok(Peer {
-        scope: 0,
-        account: 0,
     })
 }
 
@@ -228,21 +179,11 @@ async fn handle(
                     }
                     ClientMessage::ForgetApp { req, path } => {
                         let store = store.clone();
-                        #[cfg(target_os = "linux")]
-                        let rules = rules.clone();
                         let removed = tokio::task::spawn_blocking(move || {
-                            let removed = store
+                            store
                                 .lock()
                                 .unwrap_or_else(|e| e.into_inner())
-                                .forget_app(&path);
-                            #[cfg(target_os = "linux")]
-                            if removed {
-                                rules
-                                    .lock()
-                                    .unwrap_or_else(|e| e.into_inner())
-                                    .forget_trusted_app(&path);
-                            }
-                            removed
+                                .forget_app(&path)
                         })
                         .await
                         .unwrap_or(false);
@@ -385,21 +326,11 @@ async fn handle(
                     }
                     ClientMessage::ForgetApps { req, paths } => {
                         let store = store.clone();
-                        #[cfg(target_os = "linux")]
-                        let rules = rules.clone();
                         let removed = tokio::task::spawn_blocking(move || {
-                            let removed = store
+                            store
                                 .lock()
                                 .unwrap_or_else(|e| e.into_inner())
-                                .forget_apps(&paths);
-                            #[cfg(target_os = "linux")]
-                            {
-                                let rules = rules.lock().unwrap_or_else(|e| e.into_inner());
-                                for path in &paths {
-                                    rules.forget_trusted_app(path);
-                                }
-                            }
-                            removed
+                                .forget_apps(&paths)
                         })
                         .await
                         .unwrap_or(0);
