@@ -55,6 +55,10 @@ pub struct Aggregator {
     remotes: HashMap<String, HashMap<(IpAddr, u16), ByteCounts>>,
     /// DNS lookups per (app path, host) since the last [`Aggregator::take_lookups`]
     lookups: HashMap<(String, String), u64>,
+    /// (app path, host) pairs new to `lookups` since the last
+    /// [`Aggregator::take_fresh_lookups`], for checks that should not wait for
+    /// the minute's drain
+    fresh: Vec<(String, String)>,
     window_start: Instant,
 }
 
@@ -82,6 +86,7 @@ impl Aggregator {
             adapters: BTreeMap::new(),
             remotes: HashMap::new(),
             lookups: HashMap::new(),
+            fresh: Vec::new(),
             window_start: now,
         }
     }
@@ -154,10 +159,23 @@ impl Aggregator {
             return;
         }
         let key = (path.to_string(), host);
-        if self.lookups.len() >= LOOKUPS_CAP && !self.lookups.contains_key(&key) {
+        if let Some(count) = self.lookups.get_mut(&key) {
+            *count += 1;
             return;
         }
-        *self.lookups.entry(key).or_default() += 1;
+        if self.lookups.len() >= LOOKUPS_CAP {
+            return;
+        }
+        if self.fresh.len() < LOOKUPS_CAP {
+            self.fresh.push(key.clone());
+        }
+        self.lookups.insert(key, 1);
+    }
+
+    /// the (app path, host) pairs first counted since the last call. a pair
+    /// comes round again after the minute's [`Aggregator::take_lookups`]
+    pub fn take_fresh_lookups(&mut self) -> Vec<(String, String)> {
+        std::mem::take(&mut self.fresh)
     }
 
     /// the lookups counted since the last call, as (app path, host, count)
@@ -456,6 +474,12 @@ mod tests {
             ]
         );
         assert!(agg.take_lookups().is_empty());
+        let mut fresh = agg.take_fresh_lookups();
+        fresh.sort();
+        assert_eq!(fresh, [("c:/x.exe".to_string(), "example.com".to_string()), ("c:/y.exe".to_string(), "example.com".to_string())]);
+        assert!(agg.take_fresh_lookups().is_empty());
+        agg.record_lookup("c:/x.exe", "example.com");
+        assert_eq!(agg.take_fresh_lookups().len(), 1);
     }
 
     #[test]

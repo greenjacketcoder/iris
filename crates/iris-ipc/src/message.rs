@@ -1,5 +1,5 @@
 use iris_core::{
-    AdapterKind, Alert, Annotation, AppId, BlockedConnection, ByteCounts, DnsLookup, EnrichTarget, FeedState, FirewallMode, HostUsage, KnownApp, Profile, ProfileState, RateCap,
+    AdapterKind, Alert, AlertTriage, Annotation, AppId, BlockedConnection, ByteCounts, DnsLookup, EnrichTarget, FeedState, FirewallMode, Heuristics, HostUsage, KnownApp, Profile, ProfileState, RateCap,
     Panel, Quota, QuotaLimit, Rule, RuleAction, RuleLifetime, RuleProposal, RuleScope, StatsTick, StoredRule, UsageBucket,
     UsageQuery,
 };
@@ -32,7 +32,9 @@ use std::net::IpAddr;
 /// lets an app's data quota slow it instead of blocking it, and reports which
 /// outbound-blocking firewall profiles group policy sets.
 /// v19 adds the threat-feed blocklists.
-pub const PROTOCOL_VERSION: u32 = 19;
+/// v20 adds feed exceptions, domain feeds, the feed lookup, suspicious
+/// behaviour switches, and alert triage.
+pub const PROTOCOL_VERSION: u32 = 20;
 
 /// conditions that quietly undermine the engine, for the UI to surface
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -286,6 +288,44 @@ pub enum ClientMessage {
         req: u64,
         enabled: bool,
     },
+    /// never block or alert on an address or network, whatever a feed says.
+    /// privileged, since it changes what the firewall blocks
+    AddFeedException {
+        req: u64,
+        entry: String,
+    },
+    /// let the feeds block an exception again. privileged
+    RemoveFeedException {
+        req: u64,
+        entry: String,
+    },
+    /// which suspicious-behaviour checks run
+    GetHeuristics {
+        req: u64,
+    },
+    /// switch suspicious-behaviour checks. they only warn, so this is not
+    /// privileged
+    SetHeuristics {
+        req: u64,
+        heuristics: Heuristics,
+    },
+    /// which feeds list an address or domain, and which exception lets it
+    /// through. read-only
+    LookupFeeds {
+        req: u64,
+        query: String,
+    },
+    /// the merged threat-feed blocks in force, as CIDR lines. read-only
+    FeedRanges {
+        req: u64,
+    },
+    /// mark an alert new, resolved, or ignored. a pending connection
+    /// decision is refused: it is settled by answering it
+    SetAlertTriage {
+        req: u64,
+        id: i64,
+        triage: AlertTriage,
+    },
 }
 
 /// a service -> UI message: either an unsolicited push (`Tick`, `Alert`,
@@ -360,4 +400,8 @@ pub enum Reply {
     HostAddresses(Vec<IpAddr>),
     Dns(Vec<DnsLookup>),
     Feeds(FeedState),
+    Heuristics(Heuristics),
+    FeedLookup(iris_core::FeedLookup),
+    /// text, one entry per line
+    Text(String),
 }

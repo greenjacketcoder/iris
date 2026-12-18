@@ -200,7 +200,7 @@ pub async fn feed_import(id: String) -> Result<Option<usize>, String> {
         return Err("that file is too large to be a threat feed".into());
     }
     let text = std::fs::read_to_string(&path).map_err(|e| format!("cannot read the file: {e}"))?;
-    let count = iris_core::parse_feed(&text)?.len();
+    let count = iris_core::feed::count_list(&id, &text)?;
 
     let args = vec!["--feed-import".into(), id.clone(), path.to_string_lossy().into_owned()];
     mutate(EngineCmd::ImportFeed(id, text), args).await?;
@@ -215,6 +215,26 @@ pub async fn feed_set_enabled(id: String, enabled: bool) -> Result<(), String> {
 pub async fn feed_set_refresh(enabled: bool) -> Result<(), String> {
     let args = vec!["--feed-refresh".into(), enabled.to_string()];
     mutate(EngineCmd::SetFeedRefresh(enabled), args).await
+}
+
+/// allow an address, network, or domain past every threat feed, or take that back.
+/// checked here so a typo fails before any elevation prompt
+pub async fn feed_exception(add: bool, entry: String) -> Result<(), String> {
+    let entry = match iris_core::feed::parse_exception(&entry) {
+        Ok(cidr) => cidr.to_string(),
+        Err(error) if add => return Err(error),
+        Err(_) => entry.trim().to_string(),
+    };
+    let verb = if add { "add" } else { "remove" };
+    let args = vec!["--feed-exception".into(), verb.into(), entry.clone()];
+    mutate(EngineCmd::FeedException(add, entry), args).await
+}
+
+/// switch the suspicious-behaviour checks. the engine takes a switch turned on
+/// as is and asks for elevation only when one is turned off
+pub async fn set_heuristics(heuristics: iris_core::Heuristics) -> Result<(), String> {
+    let json = serde_json::to_string(&heuristics).map_err(|e| e.to_string())?;
+    mutate(EngineCmd::SetHeuristics(heuristics), vec!["--heuristics-json".into(), json]).await
 }
 
 /// pick a rules backup file and restore it in one elevated run (a single prompt

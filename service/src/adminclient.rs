@@ -40,6 +40,8 @@ pub const FLAGS: &[&str] = &[
     "--feed-import",
     "--feed-enable",
     "--feed-refresh",
+    "--feed-exception",
+    "--heuristics-json",
 ];
 
 fn build_op(args: &[String]) -> anyhow::Result<Op> {
@@ -172,6 +174,19 @@ fn build_op(args: &[String]) -> anyhow::Result<Op> {
         Some("--feed-refresh") => {
             let enabled = matches!(args.get(1).map(String::as_str), Some("true") | Some("1"));
             Ok(Op::Single(ClientMessage::SetFeedRefresh { req: 1, enabled }))
+        }
+        Some("--feed-exception") => {
+            let entry = args.get(2).context("feed-exception: missing address")?.clone();
+            match args.get(1).map(String::as_str) {
+                Some("add") => Ok(Op::Single(ClientMessage::AddFeedException { req: 1, entry })),
+                Some("remove") => Ok(Op::Single(ClientMessage::RemoveFeedException { req: 1, entry })),
+                _ => bail!("feed-exception: expected add or remove"),
+            }
+        }
+        Some("--heuristics-json") => {
+            let json = args.get(1).context("heuristics-json: missing switches")?;
+            let heuristics = serde_json::from_str(json).context("heuristics-json: not a set of switches")?;
+            Ok(Op::Single(ClientMessage::SetHeuristics { req: 1, heuristics }))
         }
         _ => bail!("unknown rule command"),
     }
@@ -346,6 +361,18 @@ mod tests {
             }
             _ => panic!("expected a plugin grant"),
         }
+    }
+
+    #[test]
+    fn heuristics_travel_as_json() {
+        let args = ["--heuristics-json", r#"{"beaconing":false}"#].map(String::from);
+        match build_op(&args) {
+            Ok(super::Op::Single(iris_ipc::message::ClientMessage::SetHeuristics { heuristics, .. })) => {
+                assert!(!heuristics.beaconing && heuristics.bad_port);
+            }
+            _ => panic!("expected heuristics"),
+        }
+        assert!(build_op(&["--heuristics-json", "off"].map(String::from)).is_err());
     }
 
     #[test]

@@ -131,6 +131,7 @@ mod tests {
                 direction: Some(Direction::Outbound),
             },
             acknowledged: false,
+            triage: iris_core::AlertTriage::New,
         });
         let mut buffer = Vec::new();
         write_frame(&mut buffer, &msg).unwrap();
@@ -240,16 +241,32 @@ mod tests {
         let mut buffer = Vec::new();
         write_frame(&mut buffer, &import).unwrap();
         assert_eq!(read_frame::<_, ClientMessage>(&mut Cursor::new(buffer)).unwrap(), Some(import));
+        let triage = ClientMessage::SetAlertTriage { req: 4, id: 9, triage: iris_core::AlertTriage::Ignored };
+        let mut buffer = Vec::new();
+        write_frame(&mut buffer, &triage).unwrap();
+        assert_eq!(read_frame::<_, ClientMessage>(&mut Cursor::new(buffer)).unwrap(), Some(triage));
+        let found = ServerMessage::Reply {
+            req: 5,
+            result: Reply::FeedLookup(iris_core::FeedLookup { feeds: vec!["cins".into()], exception: Some("203.0.113.0/24".into()) }),
+        };
+        let mut buffer = Vec::new();
+        write_frame(&mut buffer, &found).unwrap();
+        assert_eq!(read_frame::<_, ServerMessage>(&mut Cursor::new(buffer)).unwrap(), Some(found));
+        let allow = ClientMessage::AddFeedException { req: 3, entry: "203.0.113.7".into() };
+        let mut buffer = Vec::new();
+        write_frame(&mut buffer, &allow).unwrap();
+        assert_eq!(read_frame::<_, ClientMessage>(&mut Cursor::new(buffer)).unwrap(), Some(allow));
         let feed = FeedInfo {
             id: "feodo".into(),
             name: "abuse.ch Feodo Tracker".into(),
-            url: "https://feodotracker.abuse.ch/downloads/ipblocklist.txt".into(),
+            kind: iris_core::FeedKind::Ip,
+            url: Some("https://feodotracker.abuse.ch/downloads/ipblocklist.txt".into()),
             enabled: true,
             entries: 5,
             updated_ms: Some(1),
             error: None,
         };
-        let listed = ServerMessage::Reply { req: 2, result: Reply::Feeds(FeedState { feeds: vec![feed], auto_refresh: false }) };
+        let listed = ServerMessage::Reply { req: 2, result: Reply::Feeds(FeedState { feeds: vec![feed], auto_refresh: false, exceptions: vec!["203.0.113.0/24".into()] }) };
         let mut buffer = Vec::new();
         write_frame(&mut buffer, &listed).unwrap();
         assert_eq!(read_frame::<_, ServerMessage>(&mut Cursor::new(buffer)).unwrap(), Some(listed));

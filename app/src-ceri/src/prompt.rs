@@ -680,6 +680,7 @@ mod tests {
                 direction: Some(direction),
             },
             acknowledged: false,
+            triage: iris_core::AlertTriage::New,
         }
     }
 

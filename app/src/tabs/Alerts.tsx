@@ -18,18 +18,23 @@ import {
   matchesText,
   needsDecision,
   refreshAlerts,
+  setTriage,
+  triageOf,
   type Alert,
+  type Triage,
   type BlockedConnection,
   type DnsLookup,
 } from "../lib/alerts";
 import { persisted } from "../lib/persist";
+import { addException, feedAlertTarget, isAddress } from "../lib/feeds";
 
 const FILTERS = ["all", "new apps", "blocks", "dns", "flags"] as const;
+const TRIAGE_FILTERS = ["any", "new", "resolved", "ignored"] as const;
 
 // A refresh returns fresh objects even for notices already on screen.
 // Keep the original For key only for an exact match, never a pending prompt.
 function sameNotice(old: Alert, fresh: Alert): boolean {
-  if (old.at_ms !== fresh.at_ms || old.acknowledged !== fresh.acknowledged) return false;
+  if (old.at_ms !== fresh.at_ms || old.acknowledged !== fresh.acknowledged || triageOf(old) !== triageOf(fresh)) return false;
   const a = old.kind;
   const b = fresh.kind;
   if (a.kind === "plugin") {
@@ -56,6 +61,7 @@ function ago(atMs: number, nowMs: number): string {
 // toasts. durable, so alerts raised while the window was closed appear on launch.
 export function Alerts() {
   const [filter, setFilter] = persisted<(typeof FILTERS)[number]>("alerts.filter", "all");
+  const [triage, setTriageFilter] = persisted<(typeof TRIAGE_FILTERS)[number]>("alerts.triage", "any");
   // a coarse clock so relative timestamps re-derive instead of freezing at the
   // value they had when their row first rendered
   const [now, setNow] = createSignal(Date.now());
@@ -64,6 +70,7 @@ export function Alerts() {
   const [deciding, setDeciding] = createSignal<Set<number>>(new Set());
   const isDeciding = (id: number) => deciding().has(id);
   const [decisionError, setDecisionError] = createSignal("");
+  const [decisionNote, setDecisionNote] = createSignal("");
   onMount(() => {
     initAlerts();
     refreshAlerts();
@@ -90,6 +97,8 @@ export function Alerts() {
     let a = alerts();
     if (f === "new apps") a = a.filter((x) => x.kind.kind === "new_app");
     else if (f === "flags") a = a.filter((x) => x.kind.kind === "plugin" || x.kind.kind === "watch");
+    const t = triage();
+    if (t !== "any") a = a.filter((x) => triageOf(x) === t);
     return searching() ? a.filter((x) => fits(alertText(x), x.at_ms)) : a;
   });
   const shown = createMemo<Alert[]>((previous) => {
@@ -151,6 +160,52 @@ export function Alerts() {
     }
   };
 
+  // lift a threat-feed block for one address; the engine asks for elevation
+  // when there is no rule grant, like any other feed change
+  const allowTarget = async (event: MouseEvent, target: string) => {
+    event.stopPropagation();
+    setDecisionError("");
+    setDecisionNote("");
+    try {
+      await addException(target);
+      setDecisionNote(`${target} is now an exception; no feed will block or flag it.`);
+    } catch (reason) {
+      setDecisionError(String(reason));
+    }
+  };
+
+  // new, resolved, or ignored; a pending decision is settled by answering it
+  const triageButtons = (a: Alert) => (
+    <Show when={!needsDecision(a)}>
+      <div class="alert-triage">
+        <Show
+          when={triageOf(a) === "new"}
+          fallback={
+            <button class="alert-triage-btn" onClick={(event) => retriage(event, a.id, "new")}>
+              Reopen
+            </button>
+          }
+        >
+          <button class="alert-triage-btn" onClick={(event) => retriage(event, a.id, "resolved")}>
+            Resolve
+          </button>
+          <button class="alert-triage-btn" onClick={(event) => retriage(event, a.id, "ignored")}>
+            Ignore
+          </button>
+        </Show>
+      </div>
+    </Show>
+  );
+  const retriage = async (event: MouseEvent, id: number, next: Triage) => {
+    event.stopPropagation();
+    setDecisionError("");
+    try {
+      await setTriage(id, next);
+    } catch (reason) {
+      setDecisionError(String(reason));
+    }
+  };
+
   const flagRow = (a: Alert, k: Extract<Alert["kind"], { kind: "plugin" }>) => (
     <div class="row alert" classList={{ unread: !a.acknowledged }} onClick={() => ackAlert(a.id)}>
       <span class="unread-dot" />
@@ -158,6 +213,16 @@ export function Alerts() {
         <Icon name="eye" size={13} />
       </span>
       <div class="alert-body">{k.message}</div>
+      <Show when={feedAlertTarget(a)}>
+        {(target) => (
+          <div class="alert-decisions">
+            <button class="alert-decision allow" onClick={(event) => allowTarget(event, target())}>
+              {isAddress(target()) ? "Allow this address" : "Allow this host"}
+            </button>
+          </div>
+        )}
+      </Show>
+      {triageButtons(a)}
       <div class="alert-when">
         <span class="alert-cat">{k.source}</span>
         <span class="alert-time">{ago(a.at_ms, now())}</span>
@@ -172,6 +237,11 @@ export function Alerts() {
     gateway_changed: "Gateway changed",
     quota: "Data quota",
     caps_paused: "Download caps",
+    suspicious_port: "Suspicious: known-bad port",
+    beaconing: "Suspicious: regular check-ins",
+    dns_long_name: "Suspicious: very long DNS name",
+    dns_random_name: "Suspicious: random-looking name",
+    dns_flood: "Suspicious: DNS flood",
   } as const;
 
   const watchRow = (a: Alert, k: Extract<Alert["kind"], { kind: "watch" }>) => (
@@ -182,6 +252,7 @@ export function Alerts() {
       </span>
       <Show when={k.app}>{(path) => <AppIcon path={path()} />}</Show>
       <div class="alert-body">{k.message}</div>
+      {triageButtons(a)}
       <div class="alert-when">
         <span class="alert-cat">{WATCH_LABEL[k.reason]}</span>
         <span class="alert-time">{ago(a.at_ms, now())}</span>
@@ -277,21 +348,52 @@ export function Alerts() {
               )}
             </For>
           </div>
+          <label class="decision-select triage-select">
+            <select
+              aria-label="triage filter"
+              value={triage()}
+              disabled={filter() === "blocks" || filter() === "dns"}
+              onChange={(e) => setTriageFilter(e.currentTarget.value as (typeof TRIAGE_FILTERS)[number])}
+            >
+              <For each={TRIAGE_FILTERS}>{(t) => <option value={t}>{t === "any" ? "any state" : t}</option>}</For>
+            </select>
+          </label>
           <button class="btn" onClick={ackAll}>
             <Icon name="check" /> Mark all read
           </button>
         </div>
       </div>
-      <div class="actions">
-        <input
-          type="search"
-          placeholder="Search apps, hosts, messages"
-          aria-label="search"
-          value={query()}
-          onInput={(e) => setQuery(e.currentTarget.value)}
-        />
-        <input type="date" aria-label="from date" value={from()} onInput={(e) => setFrom(e.currentTarget.value)} />
-        <input type="date" aria-label="to date" value={to()} onInput={(e) => setTo(e.currentTarget.value)} />
+      <div class="alerts-tools">
+        <label class="field alerts-search">
+          <Icon name="search" />
+          <input
+            type="search"
+            placeholder="search app, host, or message"
+            aria-label="Search apps, hosts, or messages"
+            value={query()}
+            onInput={(e) => setQuery(e.currentTarget.value)}
+          />
+        </label>
+        <label class="field alerts-date">
+          <span>from</span>
+          <input type="date" aria-label="from date" value={from()} onInput={(e) => setFrom(e.currentTarget.value)} />
+        </label>
+        <label class="field alerts-date">
+          <span>to</span>
+          <input type="date" aria-label="to date" value={to()} onInput={(e) => setTo(e.currentTarget.value)} />
+        </label>
+        <Show when={searching()}>
+          <button
+            class="btn"
+            onClick={() => {
+              setQuery("");
+              setFrom("");
+              setTo("");
+            }}
+          >
+            <Icon name="close" /> Clear
+          </button>
+        </Show>
       </div>
 
       <Show
@@ -346,6 +448,7 @@ export function Alerts() {
                       </button>
                     </div>
                   </Show>
+                  {triageButtons(a)}
                   <div class="alert-when">
                     <span class="alert-cat">{blocked ? "Blocked connection" : "First network activity"}</span>
                     <span class="alert-time">{ago(a.at_ms, now())}</span>
@@ -360,6 +463,9 @@ export function Alerts() {
         </Show>
         <Show when={decisionError()}>
           <div class="alert-decision-error">{decisionError()}</div>
+        </Show>
+        <Show when={decisionNote()}>
+          <div class="tool-note">{decisionNote()}</div>
         </Show>
       </Show>
     </section>

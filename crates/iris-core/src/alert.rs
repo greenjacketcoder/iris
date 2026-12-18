@@ -24,7 +24,7 @@ pub enum AlertKind {
 }
 
 /// which watcher raised a [`AlertKind::Watch`]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WatchReason {
     /// an app with a decision on file was replaced on disk
@@ -40,6 +40,35 @@ pub enum WatchReason {
     Quota,
     /// download caps stepped aside while an anti-cheat ran, or came back
     CapsPaused,
+    /// suspicious: an outbound connection to a port malware is known for
+    SuspiciousPort,
+    /// suspicious: an app contacted one server at a near-constant interval
+    Beaconing,
+    /// suspicious: a looked-up name with a very long label
+    DnsLongName,
+    /// suspicious: a looked-up name that looks randomly generated
+    DnsRandomName,
+    /// suspicious: many different names under one domain in a minute
+    DnsFlood,
+}
+
+/// which suspicious-behaviour checks run. each is a guess, so each can be
+/// switched off; all are on by default, and a field missing from a saved file
+/// takes its default
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Heuristics {
+    pub bad_port: bool,
+    pub beaconing: bool,
+    pub dns_long_label: bool,
+    pub dns_random: bool,
+    pub dns_flood: bool,
+}
+
+impl Default for Heuristics {
+    fn default() -> Self {
+        Heuristics { bad_port: true, beaconing: true, dns_long_label: true, dns_random: true, dns_flood: true }
+    }
 }
 
 // Derive both wire formats directly against AlertKind. Serde's remote
@@ -153,7 +182,43 @@ pub struct Alert {
     /// milliseconds since unix epoch
     pub at_ms: u64,
     pub kind: AlertKind,
+    /// read: a resolved or ignored alert is always acknowledged, and acking an
+    /// alert resolves it
     pub acknowledged: bool,
+    #[serde(default)]
+    pub triage: AlertTriage,
+}
+
+/// where the user is with an alert
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AlertTriage {
+    /// not dealt with yet
+    #[default]
+    New,
+    /// looked at and handled
+    Resolved,
+    /// looked at and judged not worth acting on
+    Ignored,
+}
+
+impl AlertTriage {
+    /// the value kept in the store's triage column
+    pub fn code(self) -> i64 {
+        match self {
+            AlertTriage::New => 0,
+            AlertTriage::Resolved => 1,
+            AlertTriage::Ignored => 2,
+        }
+    }
+
+    pub fn from_code(code: i64) -> AlertTriage {
+        match code {
+            1 => AlertTriage::Resolved,
+            2 => AlertTriage::Ignored,
+            _ => AlertTriage::New,
+        }
+    }
 }
 
 #[cfg(test)]
