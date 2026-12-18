@@ -93,18 +93,15 @@ impl Peer {
 
 #[cfg(windows)]
 fn authorize_peer(stream: &transport::Stream) -> io::Result<Peer> {
-    use windows::Win32::System::RemoteDesktop::{
-        ProcessIdToSessionId, WTSGetActiveConsoleSessionId,
-    };
+    use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 
     let pid = transport::peer_pid(stream)?;
     let mut session = u32::MAX;
     unsafe { ProcessIdToSessionId(pid, &mut session) }.map_err(io::Error::other)?;
-    let active = unsafe { WTSGetActiveConsoleSessionId() };
-    if active == u32::MAX || session != active {
+    if !peer_scope_is_active(session) {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
-            "client is outside the active desktop session",
+            "client is outside an active desktop session",
         ));
     }
     Ok(Peer {
@@ -113,10 +110,38 @@ fn authorize_peer(stream: &transport::Stream) -> io::Result<Peer> {
     })
 }
 
+/// whether a desktop session is connected and in use: the physical console or a
+/// Remote Desktop session. Session 0 (services) and disconnected sessions are not.
+/// Upstream accepted only the console session, which locked out RDP users.
 #[cfg(windows)]
 fn peer_scope_is_active(scope: u32) -> bool {
-    use windows::Win32::System::RemoteDesktop::WTSGetActiveConsoleSessionId;
-    (unsafe { WTSGetActiveConsoleSessionId() }) == scope
+    use windows::Win32::System::RemoteDesktop::{
+        WTSActive, WTSConnectState, WTSFreeMemory, WTSQuerySessionInformationW,
+        WTS_CONNECTSTATE_CLASS, WTS_CURRENT_SERVER_HANDLE,
+    };
+    if scope == 0 || scope == u32::MAX {
+        return false;
+    }
+    let mut buf = windows::core::PWSTR::null();
+    let mut len = 0u32;
+    unsafe {
+        if WTSQuerySessionInformationW(
+            Some(WTS_CURRENT_SERVER_HANDLE),
+            scope,
+            WTSConnectState,
+            &mut buf,
+            &mut len,
+        )
+        .is_err()
+            || buf.is_null()
+        {
+            return false;
+        }
+        let ok = len as usize >= std::mem::size_of::<WTS_CONNECTSTATE_CLASS>()
+            && *(buf.0 as *const WTS_CONNECTSTATE_CLASS) == WTSActive;
+        WTSFreeMemory(buf.0.cast());
+        ok
+    }
 }
 
 #[cfg(not(windows))]
