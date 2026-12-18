@@ -240,6 +240,10 @@ mod tests {
         let mut buffer = Vec::new();
         write_frame(&mut buffer, &import).unwrap();
         assert_eq!(read_frame::<_, ClientMessage>(&mut Cursor::new(buffer)).unwrap(), Some(import));
+        let allow = ClientMessage::AddFeedException { req: 3, entry: "203.0.113.7".into() };
+        let mut buffer = Vec::new();
+        write_frame(&mut buffer, &allow).unwrap();
+        assert_eq!(read_frame::<_, ClientMessage>(&mut Cursor::new(buffer)).unwrap(), Some(allow));
         let feed = FeedInfo {
             id: "feodo".into(),
             name: "abuse.ch Feodo Tracker".into(),
@@ -249,7 +253,7 @@ mod tests {
             updated_ms: Some(1),
             error: None,
         };
-        let listed = ServerMessage::Reply { req: 2, result: Reply::Feeds(FeedState { feeds: vec![feed], auto_refresh: false }) };
+        let listed = ServerMessage::Reply { req: 2, result: Reply::Feeds(FeedState { feeds: vec![feed], auto_refresh: false, exceptions: vec!["203.0.113.0/24".into()] }) };
         let mut buffer = Vec::new();
         write_frame(&mut buffer, &listed).unwrap();
         assert_eq!(read_frame::<_, ServerMessage>(&mut Cursor::new(buffer)).unwrap(), Some(listed));

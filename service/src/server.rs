@@ -286,6 +286,8 @@ async fn handle(
                     ClientMessage::ImportFeed { req, .. }
                     | ClientMessage::SetFeedEnabled { req, .. }
                     | ClientMessage::SetFeedRefresh { req, .. }
+                    | ClientMessage::AddFeedException { req, .. }
+                    | ClientMessage::RemoveFeedException { req, .. }
                         if !peer.may_manage_rules() =>
                     {
                         reply(&mut send, req, Reply::Error(NEEDS_ELEVATION.into())).await?;
@@ -300,6 +302,14 @@ async fn handle(
                     }
                     ClientMessage::SetFeedRefresh { req, enabled } => {
                         let result = change_feeds(&rules, move |rules| rules.set_feed_refresh(enabled)).await;
+                        reply(&mut send, req, result).await?;
+                    }
+                    ClientMessage::AddFeedException { req, entry } => {
+                        let result = change_feeds(&rules, move |rules| rules.add_feed_exception(&entry)).await;
+                        reply(&mut send, req, result).await?;
+                    }
+                    ClientMessage::RemoveFeedException { req, entry } => {
+                        let result = change_feeds(&rules, move |rules| rules.remove_feed_exception(&entry)).await;
                         reply(&mut send, req, result).await?;
                     }
                     ClientMessage::ListCaps { req } => {
@@ -892,6 +902,14 @@ async fn handle_admin(
                 let result = change_feeds(&rules, move |rules| rules.set_feed_refresh(enabled)).await;
                 reply(&mut send, req, result).await?;
             }
+            ClientMessage::AddFeedException { req, entry } => {
+                let result = change_feeds(&rules, move |rules| rules.add_feed_exception(&entry)).await;
+                reply(&mut send, req, result).await?;
+            }
+            ClientMessage::RemoveFeedException { req, entry } => {
+                let result = change_feeds(&rules, move |rules| rules.remove_feed_exception(&entry)).await;
+                reply(&mut send, req, result).await?;
+            }
             ClientMessage::SetCap { req, app, up_bytes_per_sec, down_bytes_per_sec } => {
                 let result = set_cap(&rules, app, up_bytes_per_sec, down_bytes_per_sec).await;
                 reply(&mut send, req, result).await?;
@@ -1128,6 +1146,8 @@ fn req_of(m: &ClientMessage) -> Option<u64> {
         | ClientMessage::ImportFeed { req, .. }
         | ClientMessage::SetFeedEnabled { req, .. }
         | ClientMessage::SetFeedRefresh { req, .. }
+        | ClientMessage::AddFeedException { req, .. }
+        | ClientMessage::RemoveFeedException { req, .. }
         | ClientMessage::Ping { req } => Some(*req),
         ClientMessage::Hello { .. }
         | ClientMessage::Subscribe

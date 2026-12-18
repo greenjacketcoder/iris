@@ -23,6 +23,7 @@ import {
   type DnsLookup,
 } from "../lib/alerts";
 import { persisted } from "../lib/persist";
+import { addException, feedAlertTarget } from "../lib/feeds";
 
 const FILTERS = ["all", "new apps", "blocks", "dns", "flags"] as const;
 
@@ -151,6 +152,19 @@ export function Alerts() {
     }
   };
 
+  // lift a threat-feed block for one address; the engine asks for elevation
+  // when there is no rule grant, like any other feed change
+  const allowTarget = async (event: MouseEvent, target: string) => {
+    event.stopPropagation();
+    setDecisionError("");
+    try {
+      await addException(target);
+      setDecisionError(`${target} is now an exception; no feed will block it.`);
+    } catch (reason) {
+      setDecisionError(String(reason));
+    }
+  };
+
   const flagRow = (a: Alert, k: Extract<Alert["kind"], { kind: "plugin" }>) => (
     <div class="row alert" classList={{ unread: !a.acknowledged }} onClick={() => ackAlert(a.id)}>
       <span class="unread-dot" />
@@ -158,6 +172,15 @@ export function Alerts() {
         <Icon name="eye" size={13} />
       </span>
       <div class="alert-body">{k.message}</div>
+      <Show when={feedAlertTarget(a)}>
+        {(target) => (
+          <div class="alert-decisions">
+            <button class="alert-decision allow" onClick={(event) => allowTarget(event, target())}>
+              Allow this address
+            </button>
+          </div>
+        )}
+      </Show>
       <div class="alert-when">
         <span class="alert-cat">{k.source}</span>
         <span class="alert-time">{ago(a.at_ms, now())}</span>

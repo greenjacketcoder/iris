@@ -40,6 +40,7 @@ pub const FLAGS: &[&str] = &[
     "--feed-import",
     "--feed-enable",
     "--feed-refresh",
+    "--feed-exception",
 ];
 
 fn build_op(args: &[String]) -> anyhow::Result<Op> {
@@ -172,6 +173,14 @@ fn build_op(args: &[String]) -> anyhow::Result<Op> {
         Some("--feed-refresh") => {
             let enabled = matches!(args.get(1).map(String::as_str), Some("true") | Some("1"));
             Ok(Op::Single(ClientMessage::SetFeedRefresh { req: 1, enabled }))
+        }
+        Some("--feed-exception") => {
+            let entry = args.get(2).context("feed-exception: missing address")?.clone();
+            match args.get(1).map(String::as_str) {
+                Some("add") => Ok(Op::Single(ClientMessage::AddFeedException { req: 1, entry })),
+                Some("remove") => Ok(Op::Single(ClientMessage::RemoveFeedException { req: 1, entry })),
+                _ => bail!("feed-exception: expected add or remove"),
+            }
         }
         _ => bail!("unknown rule command"),
     }
