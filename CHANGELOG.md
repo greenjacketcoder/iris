@@ -6,7 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-Windows-only, privacy-first fork of [zeo/iris](https://github.com/zeo/iris); everything below 0.3.0 is the original project's history.
+## [0.5.0] - 2026-12-19
+
+First release of this Windows-only fork of [zeo/iris](https://github.com/zeo/iris).
+Requires Windows 10 or 11 on an x64 processor. The installer is unsigned, so
+Windows SmartScreen may display a warning. Version 0.3.0 and earlier entries
+describe the original project.
 
 ### Removed
 - Linux support: the platform crate, the systemd host, and the Linux CI and release jobs.
@@ -57,6 +62,7 @@ Windows-only, privacy-first fork of [zeo/iris](https://github.com/zeo/iris); eve
 - A custom feed URL on a local or private host (`localhost`, `.local`, `.lan` and similar) is refused, and a download whose host resolves to a loopback, private, link-local or carrier-grade NAT address is refused. Feed errors no longer quote what the server sent.
 
 ### Fixed
+- Protect keeps the globe and remove buttons on the same line as the app name and no longer clips dropdown menus.
 - The firewall is no longer open for a moment at each start: the old filters, the rules, the mode and the feed blocks are swapped in one step.
 - A power cut can no longer wipe the firewall rules. Rules and settings are flushed to disk, the previous copy is kept as a backup, and a damaged file is restored from it with an alert. If the mode file is damaged with no backup, Iris uses Ask rather than Notify.
 - When the rules file is damaged, the deny-all left by the last run is tracked, so switching to Notify really removes it.
@@ -64,7 +70,7 @@ Windows-only, privacy-first fork of [zeo/iris](https://github.com/zeo/iris); eve
 - One bad line no longer rejects a whole threat feed. It is skipped and counted; a list that is mostly bad is still refused.
 - If the history settings cannot be read, pruning waits instead of using the 90-day default. Over the size cap, usage and DNS rows go before alerts and blocked connections.
 - Accepting a plugin's rule proposal keeps it pending if the rule cannot be applied, so it can be tried again.
-- A card answered elsewhere is recognised by a proper reply from the engine instead of its error text. IPC protocol 27.
+- A card answered elsewhere is recognised by a proper reply from the engine instead of its error text.
 - Allow and Block on a card always act on the app that card shows. A new card arriving could shift the others, so a click could land on a different app.
 - Clearing a History setting box no longer saves the minimum (which deleted history). An empty or unreadable value puts the saved one back.
 - Esc closes only the topmost side panel, and does nothing while you type in a search or date box. The graph's side panel closes when you switch tabs, and picking another point updates it without moving focus.
@@ -82,7 +88,7 @@ Windows-only, privacy-first fork of [zeo/iris](https://github.com/zeo/iris); eve
 ### Changed
 - Iris is now licensed under MIT only. The original project was dual-licensed MIT or Apache-2.0, and this fork takes the MIT option. Bundled WinDivert (LGPLv3) and DB-IP data (CC-BY-4.0) keep their own licenses.
 - Spamhaus DROP replaces abuse.ch SSLBL as a built-in threat feed. abuse.ch retired SSLBL in January 2025 and it has had no entries since.
-- Threat-feed alerts are now watch alerts that name the app, so their cards follow the Watch card switch instead of the Plugin one. IPC protocol 23.
+- Threat-feed alerts are now watch alerts that name the app, so their cards follow the Watch card switch instead of the Plugin one.
 - README screenshots show the current interface.
 - Alerts, blocked connections and DNS lookups are kept by age instead of by count: 90 days unless changed in Settings, pruned hourly in small batches. A connection decision still waiting for an answer is never pruned. When the database passes its size cap, the oldest history and usage go first. This replaces the old limits (1000 read, 1000 watch, 500 unread first-seen and 1000 plugin alerts; 30 days and 5000 rows for blocks and DNS lookups). Usage history still keeps 45 days.
 - Flatter, quieter interface: no gradients, glows or grain; larger, more readable text; plain labels.
@@ -95,7 +101,7 @@ Windows-only, privacy-first fork of [zeo/iris](https://github.com/zeo/iris); eve
 - A smaller app: the unused web parts of the browser engine (WebGPU, audio and video, WebCodecs) are left out, and only the Latin fonts in one format are bundled.
 - Notifications: Allow and Block cards appear only in Ask mode; in Notify and Lockdown a first connection is a plain notice that says it already happened. Apps seen for the first time within a few seconds share one card ("5 apps connected for the first time"), at most one new card a minute, updated in place while it shows. Suspicious and threat-feed cards rank above others, keep a slot, and carry a red mark; up to six cards queue. Cards name apps without the path or ".exe", fade out before they close, and have larger hit areas.
 - New app icon: an aperture of six blades on a dark tile, with a 16-pixel variant for small sizes. The source SVGs sit beside the icons.
-- The engine protocol is now version 22; the app and the engine must be updated together.
+- The engine protocol is now version 27. Update the app and engine together.
 - Dependencies updated to their latest releases: windows 0.62 to 0.101, rusqlite 0.41 to 0.44, maxminddb 0.32 to 0.34, TypeScript 5 to 7, ceri to its latest main. Held back: solid-js 2 and @solid-primitives/keyed 3 (Solid 2 rewrite), ureq 3.6 (ceri pins 3.4.0), serde 1.0.230 (ceri pins the yanked 1.0.229).
 - Threat feeds, lookup, exceptions and suspicious-behaviour checks moved from Settings to their own Threats tab.
 - The engine uses less CPU when idle and under load:
@@ -352,7 +358,8 @@ First public release.
 
 Initial tagged build.
 
-[Unreleased]: https://github.com/greenjacketcoder/iris/commits/main
+[Unreleased]: https://github.com/greenjacketcoder/iris/compare/v0.5.0...main
+[0.5.0]: https://github.com/greenjacketcoder/iris/releases/tag/v0.5.0
 [0.3.0]: https://github.com/zeo/iris/compare/v0.2.5...v0.3.0
 [0.2.5]: https://github.com/zeo/iris/compare/v0.2.4...v0.2.5
 [0.2.4]: https://github.com/zeo/iris/compare/v0.2.3...v0.2.4
