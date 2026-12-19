@@ -7,11 +7,7 @@ pub const DAY_MS: u64 = 24 * HOUR_MS;
 /// "until tomorrow" ends at this local hour
 const MORNING_HOUR: u64 = 8;
 
-pub fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_millis() as u64)
-}
+pub use iris_core::now_ms;
 
 /// how far local time runs ahead of UTC, in milliseconds (negative west of it)
 #[cfg(windows)]

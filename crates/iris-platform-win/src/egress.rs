@@ -68,9 +68,7 @@ pub struct AppPin {
     permit_ids: Vec<u64>,
 }
 
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
+use iris_core::wide;
 
 fn ok(rc: u32) -> bool {
     rc == ERROR_SUCCESS.0
@@ -293,41 +291,15 @@ impl PluginNet {
 }
 
 fn resolver_addrs() -> EngineResult<Vec<IpAddr>> {
-    use windows::Win32::Foundation::{ERROR_BUFFER_OVERFLOW, NO_ERROR};
     use windows::Win32::NetworkManagement::IpHelper::{
-        GetAdaptersAddresses, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_MULTICAST,
-        IP_ADAPTER_ADDRESSES_LH,
+        GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_MULTICAST, IP_ADAPTER_ADDRESSES_LH,
     };
     use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
-    use windows::Win32::Networking::WinSock::{
-        AF_INET, AF_INET6, AF_UNSPEC, SOCKADDR_IN, SOCKADDR_IN6,
-    };
 
-    let flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST;
-    let mut buf: Vec<u64> = Vec::new();
-    let mut size = 16 * 1024;
+    let buf = crate::adapters::query(GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST)
+        .ok_or_else(|| EngineError::Os("GetAdaptersAddresses failed".into()))?;
+    let mut addrs = BTreeSet::new();
     unsafe {
-        loop {
-            buf.resize((size as usize).div_ceil(8), 0);
-            let status = GetAdaptersAddresses(
-                AF_UNSPEC.0 as u32,
-                flags,
-                None,
-                Some(buf.as_mut_ptr() as *mut IP_ADAPTER_ADDRESSES_LH),
-                &mut size,
-            );
-            if status == ERROR_BUFFER_OVERFLOW.0 {
-                continue;
-            }
-            if status != NO_ERROR.0 {
-                return Err(EngineError::Os(format!(
-                    "GetAdaptersAddresses failed: {status}"
-                )));
-            }
-            break;
-        }
-
-        let mut addrs = BTreeSet::new();
         let mut adapter = buf.as_ptr() as *const IP_ADAPTER_ADDRESSES_LH;
         while !adapter.is_null() {
             let current = &*adapter;
@@ -337,33 +309,20 @@ fn resolver_addrs() -> EngineResult<Vec<IpAddr>> {
             }
             let mut server = current.FirstDnsServerAddress;
             while !server.is_null() {
-                let sockaddr = (*server).Address.lpSockaddr;
+                let ip = crate::adapters::sockaddr_ip((*server).Address.lpSockaddr);
                 server = (*server).Next;
-                if sockaddr.is_null() {
-                    continue;
-                }
-                let family = (*sockaddr).sa_family;
-                let ip = if family == AF_INET {
-                    let address = &*(sockaddr as *const SOCKADDR_IN);
-                    Some(IpAddr::from(address.sin_addr.S_un.S_addr.to_ne_bytes()))
-                } else if family == AF_INET6 {
-                    let address = &*(sockaddr as *const SOCKADDR_IN6);
-                    Some(IpAddr::from(address.sin6_addr.u.Byte))
-                } else {
-                    None
-                };
                 if let Some(ip) = ip.filter(|ip| !ip.is_unspecified()) {
                     addrs.insert(ip);
                 }
             }
         }
-        if addrs.is_empty() {
-            return Err(EngineError::NotFound(
-                "no active DNS resolver is configured".into(),
-            ));
-        }
-        Ok(addrs.into_iter().collect())
     }
+    if addrs.is_empty() {
+        return Err(EngineError::NotFound(
+            "no active DNS resolver is configured".into(),
+        ));
+    }
+    Ok(addrs.into_iter().collect())
 }
 
 impl Drop for PluginNet {

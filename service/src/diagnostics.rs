@@ -55,11 +55,12 @@ fn secret_names() -> Vec<String> {
 /// `text` with profile paths cut to their file name, and the given names, SIDs
 /// and host names replaced by placeholders
 pub fn redact(text: &str, names: &[String]) -> String {
-    redact_words(&redact_profile_paths(text), names)
+    redact_words(&redact_spaced_names(&redact_profile_paths(text, names), names), names)
 }
 
-/// `X:\Users\<name>\...\file` becomes `<profile>\...\file`
-fn redact_profile_paths(text: &str) -> String {
+/// `X:\Users\<name>\...\file` becomes `<profile>\...\file`, a profile
+/// folder with a space in its name included
+fn redact_profile_paths(text: &str, names: &[String]) -> String {
     let lower = text.to_ascii_lowercase();
     let mut out = String::with_capacity(text.len());
     let mut rest = 0;
@@ -73,6 +74,13 @@ fn redact_profile_paths(text: &str) -> String {
             continue;
         }
         let start = found - 3;
+        // a known profile name with a space would otherwise end the path early
+        let profile = found + 6;
+        let skip = names
+            .iter()
+            .find(|name| name.contains(char::is_whitespace) && lower[profile..].starts_with(&name.to_ascii_lowercase()))
+            .map_or(0, String::len);
+        let found = profile + skip;
         let end = text[found..].find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ',' | ';' | ')' | ']' | '}')).map_or(text.len(), |at| found + at);
         let file = text[start..end].rsplit(['\\', '/']).next().unwrap_or_default();
         out.push_str(&text[rest..start]);
@@ -83,6 +91,30 @@ fn redact_profile_paths(text: &str) -> String {
     }
     out.push_str(&text[rest..]);
     out
+}
+
+fn is_word_char(c: char) -> bool {
+    c.is_alphanumeric() || matches!(c, '.' | '-' | '_')
+}
+
+/// account names with a space in them, which the word pass cannot see whole
+fn redact_spaced_names(text: &str, names: &[String]) -> String {
+    let mut text = text.to_owned();
+    for name in names.iter().filter(|name| name.contains(char::is_whitespace)) {
+        let needle = name.to_ascii_lowercase();
+        let mut from = 0;
+        while let Some(at) = text.to_ascii_lowercase()[from..].find(&needle).map(|at| from + at) {
+            let end = at + needle.len();
+            let whole = !text[..at].chars().next_back().is_some_and(is_word_char) && !text[end..].chars().next().is_some_and(is_word_char);
+            if whole {
+                text.replace_range(at..end, "<name>");
+                from = at + "<name>".len();
+            } else {
+                from = end;
+            }
+        }
+    }
+    text
 }
 
 fn redact_words(text: &str, names: &[String]) -> String {
@@ -96,7 +128,7 @@ fn redact_words(text: &str, names: &[String]) -> String {
         word.clear();
     };
     for c in text.chars() {
-        if c.is_alphanumeric() || matches!(c, '.' | '-' | '_') {
+        if is_word_char(c) {
             word.push(c);
         } else {
             flush(&mut word, &mut out);
@@ -111,7 +143,7 @@ fn replacement(word: &str, names: &[String]) -> Option<String> {
     if names.iter().any(|name| name.eq_ignore_ascii_case(word)) {
         return Some("<name>".into());
     }
-    if word.len() > 4 && word[..4].eq_ignore_ascii_case("S-1-") {
+    if word.len() > 4 && word.get(..4).is_some_and(|prefix| prefix.eq_ignore_ascii_case("S-1-")) {
         return Some("<sid>".into());
     }
     let trimmed = word.trim_end_matches('.');
@@ -146,6 +178,19 @@ mod tests {
     fn redaction_keeps_file_names_versions_and_other_paths() {
         let line = "opened C:\\ProgramData\\Iris\\iris.db and rules.json, engine 0.3.0 at 192.0.2.1 in iris_store::history";
         assert_eq!(redact(line, &[]), line);
+    }
+
+    #[test]
+    fn non_ascii_words_do_not_panic() {
+        let line = "blocked C:\\Program Files\\日本語.exe at ab日本 and Σ-1-x for 名前";
+        assert_eq!(redact(line, &["名前".to_string()]), line.replace("名前", "<name>"));
+    }
+
+    #[test]
+    fn account_names_with_spaces_are_redacted() {
+        let names = vec!["John Smith".to_string()];
+        let line = "INFO C:\\Users\\John Smith\\AppData\\x.exe started for john smith, not John Smithson";
+        assert_eq!(redact(line, &names), "INFO <profile>\\...\\x.exe started for <name>, not John Smithson");
     }
 
     #[test]

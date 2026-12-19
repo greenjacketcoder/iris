@@ -123,21 +123,8 @@ impl std::io::Write for RollingLog {
     }
 }
 
-// empty entries are skipped as `EnvFilter` skipped them: `Targets` reads one
-// as every target at trace
-fn log_targets(default: Targets) -> Targets {
-    let from_env = std::env::var("RUST_LOG").ok().and_then(|dirs| {
-        let dirs: Vec<_> = dirs.split(',').filter(|d| !d.is_empty()).collect();
-        if dirs.is_empty() {
-            return Some(Targets::new());
-        }
-        dirs.join(",").parse().ok()
-    });
-    from_env.unwrap_or(default)
-}
-
 fn init_logging(to_file: bool) {
-    let targets = log_targets(Targets::new().with_default(tracing::Level::INFO));
+    let targets = iris_core::log_filter(Targets::new().with_default(tracing::Level::INFO));
     if to_file && paths::ensure_data_dir().is_ok() {
         let dir = paths::log_dir();
         let _ = std::fs::create_dir_all(&dir);
@@ -167,6 +154,10 @@ fn run_console() -> anyhow::Result<()> {
 pub(crate) fn engine_runtime() -> std::io::Result<tokio::runtime::Runtime> {
     tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
+        // the rule loop runs blocking work every 10 s; at tokio's default
+        // 10 s keep-alive its thread was torn down and rebuilt each time
+        .thread_keep_alive(std::time::Duration::from_secs(60))
+        .max_blocking_threads(8)
         .enable_all()
         .build()
 }
@@ -186,10 +177,7 @@ pub(crate) fn open_rules(store: &Arc<Mutex<Store>>) -> anyhow::Result<Arc<Mutex<
     // a state file restored from its backup, or set aside, is worth a look
     for message in durable::take_notes() {
         let kind = iris_core::AlertKind::Plugin { source: "Iris".into(), message };
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |elapsed| elapsed.as_millis() as u64);
-        store.lock().unwrap_or_else(|error| error.into_inner()).insert_alert(&kind, now);
+        store.lock().unwrap_or_else(|error| error.into_inner()).insert_alert(&kind, iris_core::now_ms());
     }
 
     // the saved firewall mode, notify (allow, then report) unless the user chose
@@ -224,18 +212,16 @@ pub(crate) async fn run_engine(stop: impl std::future::Future<Output = ()>) -> a
         r = watch_rules(rules) => r,
         () = stop => Ok(()),
     };
-    history.lock().unwrap_or_else(|error| error.into_inner()).write_unwritten();
+    history.lock().unwrap_or_else(|error| error.into_inner()).close();
     ended
 }
 
 #[cfg(windows)]
 pub(crate) async fn watch_rules(rules: Arc<Mutex<RuleStore>>) -> anyhow::Result<()> {
+    let refreshing = Arc::new(std::sync::atomic::AtomicBool::new(false));
     loop {
         tokio::time::sleep(std::time::Duration::from_secs(10)).await;
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|elapsed| elapsed.as_millis() as u64)
-            .unwrap_or(0);
+        let now = iris_core::now_ms();
         // read outside the lock and off the reactor: resolving the gateway's
         // hardware address can wait on an arp reply
         let network = tokio::task::spawn_blocking(crate::platform::current_network)
@@ -244,21 +230,47 @@ pub(crate) async fn watch_rules(rules: Arc<Mutex<RuleStore>>) -> anyhow::Result<
         // the rule lock can be held across a powershell round-trip by a cap
         // change, so wait for it on a blocking thread too
         let rules = rules.clone();
+        let refreshing = refreshing.clone();
         let _ = tokio::task::spawn_blocking(move || {
-            rules.lock().unwrap_or_else(|error| error.into_inner()).tend(network, now);
-            // the opt-in daily feed refresh. downloads run outside the lock; a
-            // slow one only delays the next tend, at most once a day
-            let due = rules.lock().unwrap_or_else(|error| error.into_inner()).feeds_due(now);
-            for feed in due {
-                let downloaded = feeds::download(&feed);
-                let mut rules = rules.lock().unwrap_or_else(|error| error.into_inner());
-                match rules.feed_refreshed(&feed.id, downloaded, now) {
-                    Ok(()) => tracing::info!(feed = %feed.id, "threat feed refreshed"),
-                    Err(error) => tracing::warn!(feed = %feed.id, "threat feed refresh failed, keeping the last list: {error}"),
-                }
+            let due = {
+                let mut locked = rules.lock().unwrap_or_else(|error| error.into_inner());
+                locked.tend(network, now);
+                locked.feeds_due(now)
+            };
+            if !due.is_empty() && !refreshing.swap(true, std::sync::atomic::Ordering::AcqRel) {
+                refresh_feeds(rules, due, now, refreshing);
             }
         })
         .await;
+    }
+}
+
+/// the opt-in daily feed refresh, on a thread of its own: up to 17 downloads
+/// of 30 s each must not hold up rule expiry, quotas or profile switches, and
+/// a detached thread does not hold up a service stop either
+#[cfg(windows)]
+fn refresh_feeds(rules: Arc<Mutex<RuleStore>>, due: Vec<feeds::Source>, now: u64, refreshing: Arc<std::sync::atomic::AtomicBool>) {
+    /// clears the in-progress flag however the batch ends, a panic included
+    struct Done(Arc<std::sync::atomic::AtomicBool>);
+    impl Drop for Done {
+        fn drop(&mut self) {
+            self.0.store(false, std::sync::atomic::Ordering::Release);
+        }
+    }
+    let done = Done(refreshing);
+    let spawned = std::thread::Builder::new().name("feed-refresh".into()).spawn(move || {
+        let _done = done;
+        let downloads: Vec<_> = due.into_iter().map(|feed| {
+            let downloaded = feeds::download(&feed);
+            (feed, downloaded)
+        }).collect();
+        if let Err(error) = rules.lock().unwrap_or_else(|error| error.into_inner()).feeds_refreshed(downloads, now) {
+            tracing::warn!("could not apply the refreshed threat feeds: {error}");
+        }
+    });
+    // a thread that never started dropped its closure, and the flag with it
+    if let Err(error) = spawned {
+        tracing::warn!("could not start the threat feed refresh: {error}");
     }
 }
 

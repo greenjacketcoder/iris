@@ -65,10 +65,30 @@ fn json_text(text: &str) -> String {
     quoted.get(1..quoted.len().saturating_sub(1)).unwrap_or_default().to_string()
 }
 
-impl Store {
-    /// one page of the logs, newest first. every value is bound, never
-    /// spliced into the SQL, and the page size and depth are capped
-    pub fn search_history(&self, query: &HistoryQuery) -> HistoryPage {
+/// one history search, run a step at a time: the app names first, then each
+/// log. a caller that keeps the store behind a lock can let go of it between
+/// steps, so a slow search never holds up the engine's writers for its whole
+/// length
+pub struct HistorySearch {
+    kind: Option<HistoryKind>,
+    offset: usize,
+    limit: usize,
+    from: i64,
+    to: i64,
+    wanted: i64,
+    plain: String,
+    json: String,
+    /// the paths of the apps whose display name matches, as a JSON array
+    named: String,
+    /// the same paths as they appear inside the alert log's JSON
+    named_json: String,
+    entries: Vec<HistoryEntry>,
+}
+
+impl HistorySearch {
+    /// every value is bound, never spliced into the SQL, and the page size
+    /// and depth are capped
+    pub fn new(query: &HistoryQuery) -> HistorySearch {
         let limit = query.limit.clamp(1, HISTORY_PAGE_MAX) as usize;
         let offset = query.offset.min(HISTORY_OFFSET_MAX) as usize;
         let text: String = query.text.trim().chars().take(HISTORY_TEXT_MAX).collect();
@@ -77,67 +97,118 @@ impl Store {
         } else {
             (like_pattern(&text), like_pattern(&json_text(&text)))
         };
-        let from = query.from_ms.unwrap_or(0).min(i64::MAX as u64) as i64;
-        let to = query.to_ms.unwrap_or(i64::MAX as u64).min(i64::MAX as u64) as i64;
-        // each log gives its newest `wanted` matches; merged, the page is a
-        // slice of those
-        let wanted = (offset + limit + 1) as i64;
-        let wants = |kind| query.kind.is_none_or(|k| k == kind);
-        let mut entries = Vec::new();
-        let mut read = |sql: &str, text: &str, map: &dyn Fn(&rusqlite::Row) -> Option<HistoryEntry>| {
-            let rows = self.conn.prepare_cached(sql).and_then(|mut statement| {
-                let mut rows = statement.query(params![from, to, text, plain, wanted])?;
-                let mut found = Vec::new();
-                while let Some(row) = rows.next()? {
-                    found.extend(map(row));
-                }
-                Ok(found)
-            });
-            match rows {
-                Ok(rows) => entries.extend(rows),
-                Err(error) => tracing::warn!("could not search history: {error}"),
+        HistorySearch {
+            kind: query.kind,
+            offset,
+            limit,
+            from: query.from_ms.unwrap_or(0).min(i64::MAX as u64) as i64,
+            to: query.to_ms.unwrap_or(i64::MAX as u64).min(i64::MAX as u64) as i64,
+            // each log gives its newest `wanted` matches; merged, the page is
+            // a slice of those
+            wanted: (offset + limit + 1) as i64,
+            plain,
+            json,
+            named: "[]".into(),
+            named_json: "[]".into(),
+            entries: Vec::new(),
+        }
+    }
+
+    /// the logs this search reads, in the order ties are kept
+    pub fn kinds(&self) -> impl Iterator<Item = HistoryKind> + use<> {
+        let kind = self.kind;
+        [HistoryKind::Alert, HistoryKind::Blocked, HistoryKind::Dns].into_iter().filter(move |k| kind.is_none_or(|wanted| wanted == *k))
+    }
+
+    /// resolve the app names the text matches to their paths, once, instead
+    /// of matching every app's name against every log row
+    pub fn resolve_names(&mut self, store: &Store) {
+        if self.plain.is_empty() {
+            return;
+        }
+        let paths = store
+            .conn
+            .prepare_cached("SELECT path FROM apps WHERE name LIKE ?1 ESCAPE '\\'")
+            .and_then(|mut statement| statement.query_map([&self.plain], |row| row.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>());
+        match paths {
+            Ok(paths) => {
+                let escaped: Vec<String> = paths.iter().map(|path| json_text(path)).collect();
+                self.named = serde_json::to_string(&paths).unwrap_or_else(|_| "[]".into());
+                self.named_json = serde_json::to_string(&escaped).unwrap_or_else(|_| "[]".into());
             }
-        };
-        if wants(HistoryKind::Alert) {
+            Err(error) => tracing::warn!("could not search app names: {error}"),
+        }
+    }
+
+    /// add one log's newest matches
+    pub fn read(&mut self, store: &Store, kind: HistoryKind) {
+        type Map = fn(&rusqlite::Row) -> Option<HistoryEntry>;
+        let (sql, text, named, map): (&str, &str, &str, Map) = match kind {
             // an app's display name lives in the inventory; match it by the
             // app's JSON-escaped path inside the alert
-            read(
+            HistoryKind::Alert => (
                 "SELECT id, at_ms, kind, acknowledged, triage FROM alerts
                  WHERE at_ms >= ?1 AND at_ms < ?2
-                 AND (?3 = '' OR kind LIKE ?3 ESCAPE '\\' OR EXISTS (
-                     SELECT 1 FROM apps WHERE apps.name LIKE ?4 ESCAPE '\\'
-                     AND instr(alerts.kind, replace(apps.path, '\\', '\\\\')) > 0))
+                 AND (?3 = '' OR kind LIKE ?3 ESCAPE '\\'
+                      OR EXISTS (SELECT 1 FROM json_each(?4) WHERE instr(alerts.kind, json_each.value) > 0))
                  ORDER BY at_ms DESC, id DESC LIMIT ?5",
-                &json,
-                &|row| alert_row(row).map(HistoryEntry::Alert),
-            );
-        }
-        if wants(HistoryKind::Blocked) {
-            read(
+                &self.json,
+                &self.named_json,
+                |row| alert_row(row).map(HistoryEntry::Alert),
+            ),
+            HistoryKind::Blocked => (
                 "SELECT path, addr, port, protocol, direction, first_ms, last_ms, count FROM blocked
                  WHERE last_ms >= ?1 AND last_ms < ?2
                  AND (?3 = '' OR path LIKE ?3 ESCAPE '\\' OR addr LIKE ?3 ESCAPE '\\'
-                      OR path IN (SELECT path FROM apps WHERE name LIKE ?4 ESCAPE '\\'))
+                      OR path IN (SELECT value FROM json_each(?4)))
                  ORDER BY last_ms DESC LIMIT ?5",
-                &plain,
-                &|row| blocked_row(row).ok().map(HistoryEntry::Blocked),
-            );
-        }
-        if wants(HistoryKind::Dns) {
-            read(
+                &self.plain,
+                &self.named,
+                |row| blocked_row(row).ok().map(HistoryEntry::Blocked),
+            ),
+            HistoryKind::Dns => (
                 "SELECT path, host, first_ms, last_ms, count FROM dns_lookups
                  WHERE last_ms >= ?1 AND last_ms < ?2
                  AND (?3 = '' OR path LIKE ?3 ESCAPE '\\' OR host LIKE ?3 ESCAPE '\\'
-                      OR path IN (SELECT path FROM apps WHERE name LIKE ?4 ESCAPE '\\'))
+                      OR path IN (SELECT value FROM json_each(?4)))
                  ORDER BY last_ms DESC LIMIT ?5",
-                &plain,
-                &|row| dns_row(row).ok().map(HistoryEntry::Dns),
-            );
+                &self.plain,
+                &self.named,
+                |row| dns_row(row).ok().map(HistoryEntry::Dns),
+            ),
+        };
+        let rows = store.conn.prepare_cached(sql).and_then(|mut statement| {
+            let mut rows = statement.query(params![self.from, self.to, text, named, self.wanted])?;
+            let mut found = Vec::new();
+            while let Some(row) = rows.next()? {
+                found.extend(map(row));
+            }
+            Ok(found)
+        });
+        match rows {
+            Ok(rows) => self.entries.extend(rows),
+            Err(error) => tracing::warn!("could not search history: {error}"),
         }
+    }
+
+    /// the page: the logs merged newest first
+    pub fn finish(mut self) -> HistoryPage {
         // stable, so equal times keep alerts, then blocks, then lookups
-        entries.sort_by_key(|entry| std::cmp::Reverse(entry.at_ms()));
-        let more = entries.len() > offset + limit;
-        HistoryPage { entries: entries.into_iter().skip(offset).take(limit).collect(), more }
+        self.entries.sort_by_key(|entry| std::cmp::Reverse(entry.at_ms()));
+        let more = self.entries.len() > self.offset + self.limit;
+        HistoryPage { entries: self.entries.into_iter().skip(self.offset).take(self.limit).collect(), more }
+    }
+}
+
+impl Store {
+    /// one page of the logs, newest first, read in one go
+    pub fn search_history(&self, query: &HistoryQuery) -> HistoryPage {
+        let mut search = HistorySearch::new(query);
+        search.resolve_names(self);
+        for kind in search.kinds() {
+            search.read(self, kind);
+        }
+        search.finish()
     }
 
     /// how long history is kept, and the database's size cap; the defaults
@@ -322,6 +393,27 @@ mod tests {
     }
 
     #[test]
+    fn a_name_search_reaches_every_log_through_the_resolved_paths() {
+        let mut store = Store::open_in_memory().unwrap();
+        store.ensure_app("c:\\apps\\b.exe", Some("Beta Sync"), 1);
+        store.ensure_app("c:\\apps\\c.exe", Some("Gamma"), 1);
+        store.insert_alert(&new_app("c:\\apps\\b.exe"), 10);
+        store.insert_alert(&new_app("c:\\apps\\c.exe"), 15);
+        store.record_blocked(&[blocked("c:\\apps\\b.exe", "203.0.113.7", 30)]);
+        store.record_dns(&[("c:\\apps\\b.exe".into(), "example.com".into(), 1)], 20);
+
+        let mut search = HistorySearch::new(&query("beta"));
+        search.resolve_names(&store);
+        assert_eq!(search.named, r#"["c:\\apps\\b.exe"]"#);
+        for kind in search.kinds() {
+            search.read(&store, kind);
+        }
+        assert_eq!(times(&search.finish()), [30, 20, 10]);
+        assert_eq!(times(&store.search_history(&query("beta"))), [30, 20, 10]);
+        assert!(store.search_history(&query("delta")).entries.is_empty());
+    }
+
+    #[test]
     fn search_takes_like_wildcards_literally_and_caps_the_page() {
         let mut store = Store::open_in_memory().unwrap();
         store.record_dns(&[("c:\\a.exe".into(), "x100.example".into(), 1)], 1);
@@ -438,3 +530,4 @@ mod tests {
         assert!(store.stats().1[0].1 < 10_000);
     }
 }
+

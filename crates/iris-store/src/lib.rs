@@ -16,6 +16,7 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::path::Path;
 
 mod history;
+pub use history::HistorySearch;
 
 const LAST_SEEN_WRITE_INTERVAL_MS: u64 = 60_000;
 
@@ -24,6 +25,15 @@ const LAST_SEEN_WRITE_INTERVAL_MS: u64 = 60_000;
 /// path touches a few dozen pages, and the usage scans of a long history read
 /// far more than 2 MB, so at the default they already come from the OS file cache
 const PAGE_CACHE_KIB: i64 = 256;
+
+/// the WAL file is cut back to this after a checkpoint, so one large prune
+/// does not leave a large -wal file behind for good
+const JOURNAL_LIMIT_BYTES: i64 = 4 * 1024 * 1024;
+
+/// a clean start skips the full integrity check unless the last one is older
+/// than this; an unclean one always runs it
+const INTEGRITY_CHECK_EVERY_MS: u64 = 7 * 86_400_000;
+const INTEGRITY_CHECKED_KEY: &str = "integrity_checked_ms";
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS apps (
@@ -200,6 +210,10 @@ const HOST_USAGE_UPSERT: &str =
 pub struct Store {
     conn: Connection,
     unwritten: RefCell<Unwritten>,
+    /// per app, the last_seen and name the inventory row was last known to
+    /// hold, so an online app needs no read each tick between its once-a-minute
+    /// writes. dropped for an app whose row is written or deleted elsewhere
+    seen: RefCell<HashMap<String, (i64, Option<String>)>>,
 }
 
 /// bytes counted into usage rows that already exist but not written yet.
@@ -218,6 +232,18 @@ struct Unwritten {
     /// the hour bucket of the host rows below, by app then host
     hour: i64,
     hosts: HashMap<String, HashMap<String, (i64, i64)>>,
+}
+
+/// whether an online app's inventory row was written within the last-seen
+/// interval and already carries the name this tick reports
+fn seen_recently(seen: &HashMap<String, (i64, Option<String>)>, app: &iris_core::AppSample, stale_before: i64) -> bool {
+    seen.get(app.app.as_str())
+        .is_some_and(|(last_seen, name)| *last_seen > stale_before && (app.name.is_none() || app.name == *name))
+}
+
+/// present while an engine has the database open
+fn running_marker(path: &Path) -> std::path::PathBuf {
+    path.with_extension("db.open")
 }
 
 fn add_bytes(counts: &mut (i64, i64), sent: u64, recv: u64) {
@@ -399,17 +425,38 @@ fn direction_name(direction: Direction) -> &'static str {
 
 impl Store {
     pub fn open(path: &Path) -> rusqlite::Result<Store> {
-        let conn = Self::open_checked(path)?;
+        let now = iris_core::now_ms();
+        let (conn, checked) = Self::open_checked(path, now)?;
         conn.pragma_update(None, "journal_mode", "WAL").ok();
         // under WAL this stays consistent through a crash or power loss and only
         // risks the last few commits, while dropping the fsync from every tick
         conn.pragma_update(None, "synchronous", "NORMAL").ok();
+        conn.pragma_update(None, "journal_size_limit", JOURNAL_LIMIT_BYTES).ok();
         let store = Store {
             conn,
             unwritten: RefCell::default(),
+            seen: RefCell::default(),
         };
         store.migrate()?;
+        if checked {
+            let _ = store.conn.execute(
+                "INSERT INTO settings(key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = ?2",
+                params![INTEGRITY_CHECKED_KEY, now as i64],
+            );
+        }
+        // removed again by `close`; still there at the next open means the
+        // engine did not stop cleanly
+        let _ = std::fs::write(running_marker(path), b"");
         Ok(store)
+    }
+
+    /// write what is pending and note a clean stop, so the next start can
+    /// skip the full integrity check
+    pub fn close(&self) {
+        self.write_unwritten();
+        if let Some(path) = self.conn.path().filter(|path| !path.is_empty()) {
+            let _ = std::fs::remove_file(running_marker(Path::new(path)));
+        }
     }
 
     /// true when history lives only in memory and goes with the process
@@ -421,6 +468,7 @@ impl Store {
         let store = Store {
             conn: Connection::open_in_memory()?,
             unwritten: RefCell::default(),
+            seen: RefCell::default(),
         };
         store.migrate()?;
         Ok(store)
@@ -429,14 +477,24 @@ impl Store {
     /// open the db, and if it fails an integrity check (a torn write on power
     /// loss leaves SQLITE_CORRUPT) set the bad file aside and start fresh, so a
     /// corrupt history never degrades every read and write to a silent no-op.
-    fn open_checked(path: &Path) -> rusqlite::Result<Connection> {
+    /// the check reads the whole file, so it runs only after an unclean stop
+    /// or once a week; true when it ran
+    fn open_checked(path: &Path, now: u64) -> rusqlite::Result<(Connection, bool)> {
         let conn = Self::open_file(path)?;
+        let last_checked = conn
+            .query_row("SELECT value FROM settings WHERE key = ?1", [INTEGRITY_CHECKED_KEY], |row| row.get::<_, i64>(0))
+            .ok();
+        let due = running_marker(path).exists()
+            || last_checked.is_none_or(|at| now.saturating_sub(at as u64) >= INTEGRITY_CHECK_EVERY_MS);
+        if !due {
+            return Ok((conn, false));
+        }
         let ok = conn
             .query_row("PRAGMA quick_check", [], |r| r.get::<_, String>(0))
             .map(|s| s == "ok")
             .unwrap_or(false);
         if ok {
-            return Ok(conn);
+            return Ok((conn, true));
         }
         tracing::error!(
             "history db {} failed its integrity check, recreating it",
@@ -449,7 +507,7 @@ impl Store {
         // clear the WAL/SHM siblings so the fresh db does not inherit them
         let _ = std::fs::remove_file(path.with_extension("db-wal"));
         let _ = std::fs::remove_file(path.with_extension("db-shm"));
-        Self::open_file(path)
+        Ok((Self::open_file(path)?, true))
     }
 
     fn open_file(path: &Path) -> rusqlite::Result<Connection> {
@@ -523,6 +581,7 @@ impl Store {
     /// record an app in the first-seen registry; returns true the first time an
     /// app is ever seen, which drives the "new app connected" alert
     pub fn ensure_app(&self, path: &str, name: Option<&str>, at_ms: u64) -> bool {
+        self.seen.borrow_mut().remove(path);
         let inserted = match self.conn.execute(
             "INSERT OR IGNORE INTO apps(path, first_seen, name) VALUES (?1, ?2, ?3)",
             params![path, at_ms as i64, name],
@@ -576,6 +635,7 @@ impl Store {
                 return 0;
             };
             for path in paths {
+                self.seen.get_mut().remove(path);
                 removed += statement.execute([path]).unwrap_or(0);
             }
         }
@@ -586,6 +646,7 @@ impl Store {
     }
 
     pub fn forget_app(&self, path: &str) -> bool {
+        self.seen.borrow_mut().remove(path);
         self.conn
             .execute("DELETE FROM apps WHERE path = ?1", [path])
             .map(|count| count > 0)
@@ -664,8 +725,17 @@ impl Store {
             .iter()
             .filter(|a| a.rate_sent != 0 || a.rate_recv != 0)
             .partition(|a| !ended && unwritten.usage.contains_key(a.app.as_str()));
-        let mut online = tick.apps.iter().filter(|a| a.online).peekable();
+        let seen = self.seen.get_mut();
+        let stale_before = tick.at_ms.saturating_sub(LAST_SEEN_WRITE_INTERVAL_MS) as i64;
+        // an online app written within the minute, under the same name, needs
+        // neither a read nor the write lock this tick
+        let mut online = tick
+            .apps
+            .iter()
+            .filter(|a| a.online && !seen_recently(seen, a, stale_before))
+            .peekable();
         let flush = ended && !unwritten.is_empty();
+        let mut noted: Vec<(String, (i64, Option<String>))> = Vec::new();
 
         let mut fresh = Vec::new();
         if flush || !adapters_new.is_empty() || !traffic_new.is_empty() || online.peek().is_some() {
@@ -703,9 +773,8 @@ impl Store {
             }
 
             if online.peek().is_some() {
-                let stale_before = tick.at_ms.saturating_sub(LAST_SEEN_WRITE_INTERVAL_MS) as i64;
-                // Most online apps are unchanged for 59 of every 60 ticks. One
-                // indexed read avoids trying two writes for each of those apps.
+                // An app not in the cache yet, or due, takes one indexed read
+                // rather than trying two writes.
                 let mut lookup = transaction.prepare_cached(
                     "SELECT last_seen, name IS ?2 FROM apps WHERE path = ?1",
                 )?;
@@ -724,23 +793,29 @@ impl Store {
                             Ok((row.get::<_, i64>(0)?, row.get::<_, bool>(1)?))
                         })
                         .optional()?;
+                    let cached_name = || name.map(String::from).or_else(|| seen.get(path).and_then(|(_, name)| name.clone()));
                     if let Some((last_seen, same_name)) = known {
-                        let seen = if last_seen <= stale_before {
+                        let written = if last_seen <= stale_before {
                             tick.at_ms as i64
                         } else if name.is_some() && !same_name {
                             last_seen
                         } else {
+                            noted.push((path.to_owned(), (last_seen, cached_name())));
                             continue;
                         };
-                        refresh.execute(params![path, name, seen])?;
+                        refresh.execute(params![path, name, written])?;
+                        noted.push((path.to_owned(), (written, cached_name())));
                     } else if !unseen(app) && insert.execute(params![path, tick.at_ms as i64, name])? > 0 {
                         fresh.push(app.app.clone());
+                        noted.push((path.to_owned(), (tick.at_ms as i64, name.map(String::from))));
                     }
                 }
             }
 
             transaction.commit()?;
         }
+        // only what committed is remembered
+        seen.extend(noted);
 
         if ended {
             unwritten.roll(minute);
@@ -1739,7 +1814,31 @@ mod tests {
             .query_row("PRAGMA cache_size", [], |row| row.get(0))
             .unwrap();
         assert_eq!(cache, -PAGE_CACHE_KIB);
+        let limit: i64 = store.conn.query_row("PRAGMA journal_size_limit", [], |row| row.get(0)).unwrap();
+        assert_eq!(limit, JOURNAL_LIMIT_BYTES);
         drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_integrity_check_runs_after_an_unclean_stop_or_weekly() {
+        let dir = std::env::temp_dir().join(format!("iris-store-check-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("iris.db");
+        let checked = |now| Store::open_checked(&path, now).unwrap().1;
+
+        let store = Store::open(&path).unwrap();
+        assert!(running_marker(&path).exists());
+        store.close();
+        drop(store);
+        assert!(!running_marker(&path).exists());
+        let now = iris_core::now_ms();
+        assert!(!checked(now), "a clean stop skips it");
+        assert!(checked(now + INTEGRITY_CHECK_EVERY_MS), "but not for longer than a week");
+
+        let unclean = Store::open(&path).unwrap();
+        drop(unclean);
+        assert!(checked(now), "the marker of an unclean stop forces it");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -2230,6 +2329,22 @@ mod tests {
     }
 
     #[test]
+    fn an_online_app_seen_within_the_minute_is_not_read_again() {
+        let mut s = Store::open_in_memory().unwrap();
+        let online = |at, name| tick(at, vec![app("c:/x.exe", name, true, 0, 0)], Vec::new());
+        assert_eq!(s.record_tick(&online(1_000, Some("X"))).len(), 1);
+        // behind the cache's back, so only a read would notice
+        s.conn.execute("DELETE FROM apps", []).unwrap();
+        assert!(s.record_tick(&online(2_000, None)).is_empty());
+        assert!(s.record_tick(&online(3_000, Some("X"))).is_empty());
+        assert!(s.list_apps().is_empty(), "no read and no write within the minute");
+        // a new name, or the minute running out, goes back to the database
+        assert_eq!(s.record_tick(&online(4_000, Some("Y"))).len(), 1);
+        s.conn.execute("DELETE FROM apps", []).unwrap();
+        assert_eq!(s.record_tick(&online(64_000, Some("Y"))).len(), 1);
+    }
+
+    #[test]
     fn idle_ticks_preserve_grace_rows_first_seen_and_inventory_changes() {
         let mut s = Store::open_in_memory().unwrap();
         let path = "c:/idle.exe";
@@ -2514,7 +2629,7 @@ mod tests {
 
     #[test]
     fn a_version_12_history_gains_triage_with_read_alerts_resolved() {
-        let s = Store { conn: Connection::open_in_memory().unwrap(), unwritten: RefCell::default() };
+        let s = Store { conn: Connection::open_in_memory().unwrap(), unwritten: RefCell::default(), seen: RefCell::default() };
         s.migrate().unwrap();
         // roll back to v12's alert table, then upgrade again
         s.conn
@@ -2630,3 +2745,4 @@ mod tests {
         assert_eq!(prompts[0].id, prompt.id);
     }
 }
+

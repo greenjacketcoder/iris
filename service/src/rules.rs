@@ -292,6 +292,11 @@ impl RuleStore {
         result
     }
 
+    /// the network the last rule-loop probe saw
+    pub fn network(&self) -> Option<NetworkIdentity> {
+        self.network.clone()
+    }
+
     pub fn heuristics(&self) -> iris_core::Heuristics {
         self.heuristics.clone()
     }
@@ -409,10 +414,27 @@ impl RuleStore {
         self.feeds.due(now_ms)
     }
 
-    /// take in a download the caller made outside the lock
-    pub fn feed_refreshed(&mut self, id: &str, downloaded: Result<String, String>, now_ms: u64) -> anyhow::Result<()> {
-        self.feeds.refreshed(id, downloaded, now_ms)?;
-        self.apply_feeds()
+    /// take in the downloads the caller made outside the lock, then rebuild
+    /// the feed filters once for the whole batch. a download whose feed was
+    /// removed or re-pointed meanwhile (a custom id can be reused) is dropped
+    pub fn feeds_refreshed(&mut self, downloads: Vec<(crate::feeds::Source, Result<String, String>)>, now_ms: u64) -> anyhow::Result<()> {
+        let mut imported = false;
+        for (feed, downloaded) in downloads {
+            if self.feeds.source(&feed.id).ok().map(|current| current.url) != Some(feed.url) {
+                continue;
+            }
+            match self.feeds.refreshed(&feed.id, downloaded, now_ms) {
+                Ok(()) => {
+                    imported = true;
+                    tracing::info!(feed = %feed.id, "threat feed refreshed");
+                }
+                Err(error) => tracing::warn!(feed = %feed.id, "threat feed refresh failed, keeping the last list: {error}"),
+            }
+        }
+        if imported {
+            self.apply_feeds()?;
+        }
+        Ok(())
     }
 
     #[cfg(windows)]
@@ -919,12 +941,7 @@ fn is_not_found(error: &anyhow::Error) -> bool {
     matches!(error.downcast_ref::<EngineError>(), Some(EngineError::NotFound(_)))
 }
 
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_millis() as u64)
-        .unwrap_or(0)
-}
+use iris_core::now_ms;
 
 fn store_path() -> PathBuf {
     crate::paths::rules_file()

@@ -639,8 +639,16 @@ async fn handle(
                     }
                     ClientMessage::SearchHistory { req, query } => {
                         let store = store.clone();
+                        // the store lock is let go between the logs, so the
+                        // tick and alert writers can run in the gaps
                         let page = tokio::task::spawn_blocking(move || {
-                            store.lock().unwrap_or_else(|e| e.into_inner()).search_history(&query)
+                            let lock = || store.lock().unwrap_or_else(|e| e.into_inner());
+                            let mut search = iris_store::HistorySearch::new(&query);
+                            search.resolve_names(&lock());
+                            for kind in search.kinds() {
+                                search.read(&lock(), kind);
+                            }
+                            search.finish()
                         })
                         .await
                         .unwrap_or_default();
@@ -1478,12 +1486,7 @@ fn outbound_frame(feed: Feed, mut msg: Arc<ServerMessage>) -> Option<Arc<ServerM
     }
 }
 
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
-}
+use iris_core::now_ms;
 
 /// why a prompt answer cannot stand: it may only narrow to the host the
 /// prompt is about, and a lifetime already over would add a rule that is

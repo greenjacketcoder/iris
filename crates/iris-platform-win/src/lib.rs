@@ -43,7 +43,7 @@ pub use egress::{AppPin, PluginNet};
 #[cfg(windows)]
 pub use etw::Monitor;
 #[cfg(windows)]
-pub use netconfig::{DnsWatch, ProxyWatch, Settings};
+pub use netconfig::{release_user_hive, DnsWatch, ProxyWatch, Settings};
 #[cfg(windows)]
 pub use netevent::DeniedConnection as PendingConnection;
 #[cfg(windows)]
