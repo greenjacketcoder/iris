@@ -1,5 +1,6 @@
 import { createSignal } from "solid-js";
 import { invoke } from "./host";
+import { logUnlessOffline } from "./errors";
 
 export interface PluginInfo {
   id: string;
@@ -37,8 +38,8 @@ export async function refreshPlugins(): Promise<void> {
     );
     if (currentRefresh !== refreshId) return;
     setPublishedPanels(new Set(panelIds.filter((id): id is string => id !== null)));
-  } catch {
-    /* engine offline */
+  } catch (error) {
+    logUnlessOffline("list_plugins", error);
   }
 }
 

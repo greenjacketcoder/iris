@@ -1,5 +1,6 @@
 import { createEffect, createSignal, For, onMount, Show } from "solid-js";
 import { invoke } from "../lib/host";
+import { logUnlessOffline } from "../lib/errors";
 import { Icon } from "../components/Icon";
 import { QuietLocalhost } from "./QuietLocalhost";
 import { CardTiming } from "./CardTiming";
@@ -76,8 +77,8 @@ export function Settings() {
   const readMode = async () => {
     try {
       setMode(await invoke<FirewallMode>("firewall_mode"));
-    } catch {
-      /* engine offline */
+    } catch (error) {
+      logUnlessOffline("firewall_mode", error);
     }
   };
 
@@ -136,8 +137,8 @@ export function Settings() {
   const readGrant = async () => {
     try {
       setGranted(await invoke<boolean>("rule_grant"));
-    } catch {
-      /* engine offline */
+    } catch (error) {
+      logUnlessOffline("rule_grant", error);
     }
   };
 
