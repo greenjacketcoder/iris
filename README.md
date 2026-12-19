@@ -12,7 +12,7 @@ and keeps a history of how much each one uses. Nothing leaves your machine.
 [![CI](https://github.com/greenjacketcoder/iris/actions/workflows/ci.yml/badge.svg)](https://github.com/greenjacketcoder/iris/actions/workflows/ci.yml)
 ![Windows 10/11](https://img.shields.io/badge/windows-10%20%7C%2011-1f6feb)
 ![No telemetry](https://img.shields.io/badge/telemetry-none-1f6feb)
-![License: MIT or Apache-2.0](https://img.shields.io/badge/license-MIT%20or%20Apache--2.0-lightgrey)
+![License: MIT](https://img.shields.io/badge/license-MIT-lightgrey)
 
 [Privacy](#privacy) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Issues](https://github.com/greenjacketcoder/iris/issues)
 
@@ -116,8 +116,14 @@ together. If no release is listed yet, build from source (see
   and starts it again; your rules and history stay.
 - **Uninstalling**: Settings, Apps, Iris. It removes the engine and every Iris
   firewall filter, and asks whether to keep your rules and history.
-- The setup is not code-signed, so Windows SmartScreen may warn before it runs.
-  Each release lists SHA-256 checksums in `SHA256SUMS.txt`.
+- **Already using the original Iris ([zeo/iris](https://github.com/zeo/iris))?**
+  Uninstall it first. Both versions install into `C:\Program Files\Iris` and
+  run a Windows service named `IrisEngine`, so whichever you install last
+  replaces the other, and they can't run side by side.
+- The setup is not code-signed, so Windows SmartScreen may say "Windows
+  protected your PC". Choose **More info**, then **Run anyway**. To check the
+  download first, compare its SHA-256 with `SHA256SUMS.txt` on the release page:
+  `Get-FileHash .\Iris-Setup-<version>.exe`.
 
 If the engine is not running, the app offers to install it.
 
@@ -360,7 +366,7 @@ and `SHA256SUMS.txt` to `dist\`; it needs Inno Setup 6
 Iris was created by rot ([zeo/iris](https://github.com/zeo/iris)). This fork is
 maintained by [greenjacketcoder](https://github.com/greenjacketcoder).
 
-Dual-licensed under either [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE),
-at your option. IP-to-country data is DB-IP's
+Licensed under [MIT](LICENSE). The original project was dual-licensed MIT or
+Apache-2.0; this fork uses the MIT option. IP-to-country data is DB-IP's
 [IP to Country Lite](https://db-ip.com/db/download/ip-to-country-lite)
 (CC-BY-4.0); WinDivert is used under the LGPLv3. See [NOTICE](NOTICE).
