@@ -21,14 +21,14 @@ devtools = []
 ceri-build = { git = "https://github.com/zeo/ceri", rev = "a6c3ae2f66b29b2d633bf91751f13ddcbfc6e6a6" }
 
 [dependencies]
-ceri = { git = "https://github.com/zeo/ceri", rev = "a6c3ae2f66b29b2d633bf91751f13ddcbfc6e6a6" }
+# the UI draws with canvas 2D only: no webgpu, audio, video or webcodecs
+ceri = { git = "https://github.com/zeo/ceri", rev = "a6c3ae2f66b29b2d633bf91751f13ddcbfc6e6a6", default-features = false, features = ["mimalloc"] }
 iris-core = { workspace = true }
 iris-ipc = { workspace = true, features = ["transport"] }
 tokio = { workspace = true }
 anyhow = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-dns-lookup = "4"
 base64 = "0.23"
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
