@@ -5,6 +5,7 @@
 mod adminclient;
 mod caps;
 mod diagnostics;
+mod durable;
 mod engine;
 mod feeds;
 mod grant;
@@ -179,6 +180,14 @@ pub(crate) fn engine_runtime() -> std::io::Result<tokio::runtime::Runtime> {
 pub(crate) fn open_rules(store: &Arc<Mutex<Store>>) -> anyhow::Result<Arc<Mutex<RuleStore>>> {
     #[allow(unused_mut)]
     let mut rules = RuleStore::new()?;
+    // a state file restored from its backup, or set aside, is worth a look
+    for message in durable::take_notes() {
+        let kind = iris_core::AlertKind::Plugin { source: "Iris".into(), message };
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_millis() as u64);
+        store.lock().unwrap_or_else(|error| error.into_inner()).insert_alert(&kind, now);
+    }
 
     #[cfg(has_platform)]
     rules.trust_apps(
@@ -187,8 +196,6 @@ pub(crate) fn open_rules(store: &Arc<Mutex<Store>>) -> anyhow::Result<Arc<Mutex<
             .unwrap_or_else(|error| error.into_inner())
             .trusted_apps(),
     );
-    #[cfg(not(has_platform))]
-    let _ = store;
 
     // the saved firewall mode, notify (allow, then report) unless the user chose
     // otherwise. a failure here must not take the engine down, or a WFP problem

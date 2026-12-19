@@ -59,10 +59,7 @@ pub struct QuotaBook {
 impl QuotaBook {
     pub fn open() -> QuotaBook {
         let path = quotas_path();
-        let entries = std::fs::read_to_string(&path)
-            .ok()
-            .and_then(|json| serde_json::from_str(&json).ok())
-            .unwrap_or_default();
+        let entries = crate::durable::load_or_default(&path, "data quotas");
         QuotaBook { entries, path: Some(path) }
     }
 
@@ -185,7 +182,7 @@ impl QuotaBook {
 
     fn save(&self) -> anyhow::Result<()> {
         let Some(path) = &self.path else { return Ok(()) };
-        crate::rules::write_atomic(path, &serde_json::to_vec_pretty(&self.entries)?)
+        crate::durable::write_with_backup(path, &serde_json::to_vec_pretty(&self.entries)?)
     }
 }
 
