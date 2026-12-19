@@ -732,7 +732,7 @@ mod tests {
         let dir = temp_dir("refresh");
         let mut book = FeedBook::open(dir.clone());
         book.set_auto_refresh(true).unwrap();
-        book.set_enabled("sslbl", false).unwrap();
+        book.set_enabled("spamhaus-drop", false).unwrap();
         let due: Vec<_> = book.due(0).into_iter().map(|feed| feed.id).collect();
         assert_eq!(due, ["feodo", "et-compromised", "cins", "botvrij-ip", "openphish", "botvrij-domain"]);
 
