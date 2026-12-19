@@ -395,3 +395,6 @@ Licensed under [MIT](LICENSE). The original project was dual-licensed MIT or
 Apache-2.0; this fork uses the MIT option. IP-to-country data is DB-IP's
 [IP to Country Lite](https://db-ip.com/db/download/ip-to-country-lite)
 (CC-BY-4.0); WinDivert is used under the LGPLv3. See [NOTICE](NOTICE).
+The bundled Rust crates, npm packages and fonts are listed with their licenses
+in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), which also ships with the
+program.

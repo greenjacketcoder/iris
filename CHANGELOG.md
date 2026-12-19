@@ -14,6 +14,7 @@ Windows-only, privacy-first fork of [zeo/iris](https://github.com/zeo/iris); eve
 - The reverse DNS lookup in connection details. It sent a DNS query of its own for each connection you opened. The Host row now shows the name from Iris's own DNS log, or the address.
 
 ### Added
+- THIRD_PARTY_NOTICES.md, installed beside LICENSE and NOTICE: the license texts of the Rust crates, npm packages and fonts built into Iris.
 - A quiet first day: for 24 hours after a fresh install, new apps go to Alerts without a card, and one card says why. Settings can end it early.
 - Snooze cards for 1 hour, 8 hours or until tomorrow morning, from the tray or Settings. A snooze survives a restart, the tray and Settings say when it ends, and alerts are still recorded meanwhile.
 - Info cards wait while Windows Do Not Disturb (Focus Assist) is on. Windows is asked only when a card is about to show. Allow and Block cards in Ask mode still show, since a connection is waiting on them.
