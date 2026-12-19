@@ -140,22 +140,31 @@ impl Store {
         HistoryPage { entries: entries.into_iter().skip(offset).take(limit).collect(), more }
     }
 
-    /// how long history is kept, and the database's size cap
+    /// how long history is kept, and the database's size cap; the defaults
+    /// when the setting cannot be read
     pub fn retention(&self) -> Retention {
-        let setting = |key: &str| {
-            self.conn
+        self.read_retention().unwrap_or_else(|error| {
+            tracing::warn!("could not read the history settings: {error}");
+            Retention::default()
+        })
+    }
+
+    /// the saved retention, the defaults where none was saved, or the error
+    /// that kept it from being read
+    fn read_retention(&self) -> rusqlite::Result<Retention> {
+        let setting = |key: &str| -> rusqlite::Result<Option<u32>> {
+            Ok(self
+                .conn
                 .query_row("SELECT value FROM settings WHERE key = ?1", params![key], |row| row.get::<_, i64>(0))
-                .optional()
-                .ok()
-                .flatten()
-                .and_then(|value| u32::try_from(value).ok())
+                .optional()?
+                .and_then(|value| u32::try_from(value).ok()))
         };
         let default = Retention::default();
-        Retention {
-            days: setting("retention_days").unwrap_or(default.days),
-            max_db_mb: setting("retention_max_db_mb").unwrap_or(default.max_db_mb),
+        Ok(Retention {
+            days: setting("retention_days")?.unwrap_or(default.days),
+            max_db_mb: setting("retention_max_db_mb")?.unwrap_or(default.max_db_mb),
         }
-        .clamped()
+        .clamped())
     }
 
     pub fn set_retention(&self, retention: Retention) -> rusqlite::Result<Retention> {
@@ -176,7 +185,15 @@ impl Store {
     /// true while there is more to do; the caller repeats, taking the lock per
     /// step so the engine's own writes get in between
     pub fn prune_history_step(&self, now_ms: u64) -> bool {
-        let retention = self.retention();
+        // pruning with the defaults could delete history the user chose to
+        // keep longer, so an unreadable setting skips this round
+        let retention = match self.read_retention() {
+            Ok(retention) => retention,
+            Err(error) => {
+                tracing::warn!("history settings unreadable, not pruning this round: {error}");
+                return false;
+            }
+        };
         self.prune_step(now_ms, retention.days, u64::from(retention.max_db_mb) * 1024 * 1024)
     }
 
@@ -189,9 +206,15 @@ impl Store {
         if more || self.used_bytes() <= max_bytes {
             return more;
         }
-        // over the cap: the oldest of everything, until a step frees nothing
+        // over the cap: the oldest usage and DNS rows go first, and the
+        // security logs (alerts, blocked) only once those are gone, until a
+        // step frees nothing
         self.write_unwritten();
-        AGED.iter().chain(&ROLLUPS).fold(0, |deleted, log| deleted + self.delete_batch(log, i64::MAX)) > 0
+        let (security, dns) = AGED.split_at(2);
+        let trim = |logs: &mut dyn Iterator<Item = &Prunable>| {
+            logs.fold(0, |deleted, log| deleted + self.delete_batch(log, i64::MAX)) > 0
+        };
+        trim(&mut ROLLUPS.iter().chain(dns)) || trim(&mut security.iter())
     }
 
     fn delete_batch(&self, log: &Prunable, before: i64) -> usize {
@@ -323,6 +346,34 @@ mod tests {
         let saved = store.set_retention(Retention { days: 1, max_db_mb: 100 }).unwrap();
         assert_eq!(saved, Retention { days: 7, max_db_mb: 100 });
         assert_eq!(store.retention(), saved);
+    }
+
+    #[test]
+    fn an_unreadable_retention_setting_skips_pruning() {
+        let store = Store::open_in_memory().unwrap();
+        let now = 400 * DAY_MS;
+        store.set_retention(Retention { days: 365, max_db_mb: 500 }).unwrap();
+        store.insert_alert(&new_app("c:\\kept.exe"), now - 100 * DAY_MS);
+        store.conn.execute("UPDATE settings SET value = 'x' WHERE key = 'retention_days'", []).unwrap();
+        assert!(!store.prune_history_step(now));
+        assert_eq!(store.list_alerts(false).len(), 1, "the 90-day default must not apply");
+    }
+
+    #[test]
+    fn the_size_cap_trims_usage_and_dns_before_the_security_logs() {
+        let mut store = Store::open_in_memory().unwrap();
+        let now = 200 * DAY_MS;
+        store.insert_alert(&new_app("c:\\a.exe"), now - 2 * DAY_MS);
+        store.record_blocked(&[blocked("c:\\b.exe", "203.0.113.7", now - 2 * DAY_MS)]);
+        store.record_dns(&[("c:\\a.exe".into(), "old.example".into(), 1)], now - DAY_MS);
+        // a cap of zero bytes can never be met, so every expendable row goes
+        // before the first alert or blocked row
+        assert!(store.prune_step(now, 90, 0));
+        assert!(store.list_dns(10).is_empty());
+        assert_eq!(store.list_alerts(false).len(), 1);
+        assert_eq!(store.list_blocked(10).len(), 1);
+        while store.prune_step(now, 90, 0) {}
+        assert!(store.list_alerts(false).is_empty());
     }
 
     #[test]
