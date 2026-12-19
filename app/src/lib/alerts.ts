@@ -181,8 +181,9 @@ export const needsDecision = (alert: Alert, mode: FirewallMode | undefined = fir
 // predicate is kept here as the single documented mirror of that logic.
 export const needsNativeNotification = (alert: Alert): boolean => !needsDecision(alert);
 
+// the code the host returns for the engine's typed "not pending" reply
 export const decisionAlreadySettled = (reason: unknown): boolean =>
-  String(reason).includes("connection decision is no longer pending");
+  String(reason) === "decision-not-pending";
 
 export const visibleDecisionPrompts = (
   alerts: Alert[],
