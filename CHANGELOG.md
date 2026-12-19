@@ -49,7 +49,21 @@ Windows-only, privacy-first fork of [zeo/iris](https://github.com/zeo/iris); eve
 - A day picker on the graph: today, yesterday, or any day within the 45 days of usage history.
 - Per-app host history: every host and address an app has talked to, with first seen, last seen and total data, sortable by each column. Open it from an app in Protect, Usage or the graph's side panel.
 
+### Security
+- Only the installed app (`Program Files\Iris\iris.exe`) can answer Allow/Block prompts, acknowledge, triage or forget alerts and apps, or cut connections. Before, any program running on the desktop could, including one approving its own prompt in Ask mode.
+- Other users and plugins can no longer start a fake copy of the engine's pipe to talk to the app in its place, and the app checks that the pipe really belongs to the Iris engine service.
+- A rule or feed range with a prefix wider than its address (such as `/200`) is refused. Before, it could wrap round and match every address.
+- A custom feed URL on a local or private host (`localhost`, `.local`, `.lan` and similar) is refused, and a download whose host resolves to a loopback, private, link-local or carrier-grade NAT address is refused. Feed errors no longer quote what the server sent.
+
 ### Fixed
+- The firewall is no longer open for a moment at each start: the old filters, the rules, the mode and the feed blocks are swapped in one step.
+- A power cut can no longer wipe the firewall rules. Rules and settings are flushed to disk, the previous copy is kept as a backup, and a damaged file is restored from it with an alert. If the mode file is damaged with no backup, Iris uses Ask rather than Notify.
+- When the rules file is damaged, the deny-all left by the last run is tracked, so switching to Notify really removes it.
+- A threat-feed refresh that comes back empty no longer lifts that feed's blocks; it shows an error and the last list stays.
+- One bad line no longer rejects a whole threat feed. It is skipped and counted; a list that is mostly bad is still refused.
+- If the history settings cannot be read, pruning waits instead of using the 90-day default. Over the size cap, usage and DNS rows go before alerts and blocked connections.
+- Accepting a plugin's rule proposal keeps it pending if the rule cannot be applied, so it can be tried again.
+- A card answered elsewhere is recognised by a proper reply from the engine instead of its error text. IPC protocol 27.
 - Allow and Block on a card always act on the app that card shows. A new card arriving could shift the others, so a click could land on a different app.
 - Clearing a History setting box no longer saves the minimum (which deleted history). An empty or unreadable value puts the saved one back.
 - Esc closes only the topmost side panel, and does nothing while you type in a search or date box. The graph's side panel closes when you switch tabs, and picking another point updates it without moving focus.
