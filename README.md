@@ -24,6 +24,11 @@ and keeps a history of how much each one uses. Nothing leaves your machine.
 </p>
 
 <p align="center">
+  <img src="docs/host-history.png" alt="Host history: every host Firefox has talked to, with first and last seen and data" width="820"><br>
+  <sub>Host history, from the globe button on a Protect row: every host an app has talked to</sub>
+</p>
+
+<p align="center">
   <img src="docs/activity.png" alt="Activity: live per-app traffic, one app expanded to its processes" width="820"><br>
   <sub>Activity: live traffic per app, down to each process</sub>
 </p>
@@ -34,13 +39,28 @@ and keeps a history of how much each one uses. Nothing leaves your machine.
 </p>
 
 <p align="center">
+  <img src="docs/graph-drill.png" alt="Graph drill-down: the apps, hosts and alerts behind a spike in the 24-hour view" width="820"><br>
+  <sub>Click a spike to see the apps, hosts and alerts behind it</sub>
+</p>
+
+<p align="center">
   <img src="docs/usage.png" alt="Usage: data plan, totals per adapter and per app" width="820"><br>
   <sub>Usage: the data plan and what each app used</sub>
 </p>
 
 <p align="center">
-  <img src="docs/alerts.png" alt="Alerts: new apps, threat-feed blocks and suspicious behaviour" width="820"><br>
-  <sub>Alerts: new apps, threat-feed blocks and suspicious behaviour</sub>
+  <img src="docs/alerts.png" alt="Alerts: new apps, threat-feed hits, suspicious behaviour, DNS and proxy changes" width="820"><br>
+  <sub>Alerts: new apps, threat-feed hits, suspicious behaviour, DNS and proxy changes</sub>
+</p>
+
+<p align="center">
+  <img src="docs/alert-actions.png" alt="A threat-feed alert and a suspicious-behaviour alert with their action buttons" width="820"><br>
+  <sub>Act on an alert: isolate or block the app, block the address, or mark it fine</sub>
+</p>
+
+<p align="center">
+  <img src="docs/history.png" alt="History: a search for firefox across alerts, blocked connections and DNS lookups" width="820"><br>
+  <sub>History: search every stored alert, block and DNS lookup, and export alerts</sub>
 </p>
 
 <p align="center">
@@ -49,13 +69,18 @@ and keeps a history of how much each one uses. Nothing leaves your machine.
 </p>
 
 <p align="center">
-  <img src="docs/settings.png" alt="Settings: display and notification options" width="820"><br>
-  <sub>Settings</sub>
+  <img src="docs/settings.png" alt="Settings: info cards switched per kind of alert, and card snoozing" width="820"><br>
+  <sub>Settings: a card switch for each kind of alert, and snooze</sub>
 </p>
 
 <p align="center">
-  <img src="docs/notifications.png" alt="Notification cards: a threat-feed block above a card for three new apps" width="452"><br>
-  <sub>Notification cards: urgent ones stay on top; new apps are grouped into one card</sub>
+  <img src="docs/settings-history.png" alt="Settings: history retention, database size and diagnostics with a redacted engine log" width="820"><br>
+  <sub>Settings: how long history is kept, and diagnostics for a bug report</sub>
+</p>
+
+<p align="center">
+  <img src="docs/notifications.png" alt="Notification cards: a threat-feed alert with action buttons above a card for three new apps" width="452"><br>
+  <sub>Notification cards: urgent ones stay on top with their actions; new apps are grouped into one card</sub>
 </p>
 
 <p align="center">
