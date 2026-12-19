@@ -1668,32 +1668,40 @@ impl Store {
         if updated == 0 {
             return None;
         }
+        self.proposal(id)
+    }
+
+    /// a proposal still waiting for review, without settling it
+    pub fn pending_proposal(&self, id: i64) -> Option<RuleProposal> {
+        self.proposal(id).filter(|proposal| proposal.state == ProposalState::Pending)
+    }
+
+    fn proposal(&self, id: i64) -> Option<RuleProposal> {
         self.conn
             .query_row(
-                "SELECT source, rule, reason, at_ms FROM rule_proposals WHERE id = ?1",
+                "SELECT source, rule, reason, at_ms, state FROM rule_proposals WHERE id = ?1",
                 params![id],
                 |r| {
                     let source: String = r.get(0)?;
                     let rule_json: String = r.get(1)?;
                     let reason: String = r.get(2)?;
                     let at_ms: i64 = r.get(3)?;
-                    Ok((source, rule_json, reason, at_ms))
+                    let state: String = r.get(4)?;
+                    Ok((source, rule_json, reason, at_ms, state))
                 },
             )
             .optional()
             .ok()
             .flatten()
-            .and_then(|(source, rule_json, reason, at_ms)| {
-                serde_json::from_str::<Rule>(&rule_json)
-                    .ok()
-                    .map(|rule| RuleProposal {
-                        id,
-                        source,
-                        rule,
-                        reason,
-                        at_ms: at_ms as u64,
-                        state,
-                    })
+            .and_then(|(source, rule_json, reason, at_ms, state)| {
+                Some(RuleProposal {
+                    id,
+                    source,
+                    rule: serde_json::from_str::<Rule>(&rule_json).ok()?,
+                    reason,
+                    at_ms: at_ms as u64,
+                    state: ProposalState::parse(&state)?,
+                })
             })
     }
 
