@@ -1,10 +1,6 @@
 import { render } from "solid-js/web";
 import { ErrorBoundary, lazy, onMount } from "solid-js";
-import "@fontsource/hanken-grotesk/400.css";
-import "@fontsource/hanken-grotesk/500.css";
-import "@fontsource/hanken-grotesk/600.css";
-import "@fontsource/geist-mono/400.css";
-import "@fontsource/geist-mono/500.css";
+import "./fonts.css";
 import { ConnectionPrompt } from "./components/ConnectionPrompt";
 import { initDisplayScale } from "./lib/display";
 import "./styles.css";
