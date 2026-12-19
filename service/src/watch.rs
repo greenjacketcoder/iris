@@ -139,18 +139,14 @@ fn spawn_hasher() -> Option<(std::sync::mpsc::Sender<HashJob>, std::sync::mpsc::
 }
 
 impl Watcher {
-    /// probe the gateway when this tick's observation will check it. the probe
-    /// can wait on an ARP resolve, so it runs before the store lock is taken
-    pub fn probe_network(&self) -> Option<NetworkIdentity> {
-        #[cfg(has_platform)]
-        if self.ticks.is_multiple_of(GATEWAY_EVERY_TICKS) {
-            return crate::platform::current_network();
-        }
-        None
+    /// whether this tick's observation checks the gateway. the network comes
+    /// from the rule loop's own probe, so the gateway is not resolved twice
+    pub fn checks_gateway(&self) -> bool {
+        self.ticks.is_multiple_of(GATEWAY_EVERY_TICKS)
     }
 
     /// look over one tick and its per-host split, before the split is stored.
-    /// `network` is what [`Self::probe_network`] returned for this tick
+    /// `network` is the current network on a tick that [`Self::checks_gateway`]
     pub fn observe(
         &mut self,
         tick: &StatsTick,

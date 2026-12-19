@@ -782,10 +782,12 @@ fn sample_forever(
         // history and alerting
         #[cfg_attr(not(target_os = "windows"), allow(unused_variables))]
         let any_online = tick.apps.iter().any(|app| app.online);
-        let network = baseline_done.then(|| watcher.probe_network()).flatten();
-        // a busy rule store keeps last tick's switches
+        let checks_gateway = baseline_done && watcher.checks_gateway();
+        let mut network = None;
+        // a busy rule store keeps last tick's switches, and skips this gateway check
         if let Ok(rules) = rules.try_lock() {
             heuristics = rules.heuristics();
+            network = checks_gateway.then(|| rules.network()).flatten();
         }
         // like first-seen apps, connections already open at start are taken in silently
         let alerting = baseline_done;
