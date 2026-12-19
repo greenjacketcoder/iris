@@ -56,6 +56,8 @@ pub struct InfoCard {
     title: String,
     body: String,
     rank: crate::notify::Rank,
+    /// the alert behind a suspicious or threat-feed card, for its actions
+    alert: Option<Alert>,
 }
 
 /// everything the host page shows, in one read
@@ -139,7 +141,7 @@ pub fn mode_changed(app: &ceri::AppHandle) {
 }
 
 /// queue a short-lived card that needs no answer; its id, unless snoozed
-pub fn push_info(app: &ceri::AppHandle, title: String, body: String, rank: crate::notify::Rank) -> Option<u64> {
+pub fn push_info(app: &ceri::AppHandle, title: String, body: String, rank: crate::notify::Rank, alert: Option<Alert>) -> Option<u64> {
     let state = &*STATE;
     if state.snoozed.load(Ordering::Acquire) {
         return None;
@@ -147,7 +149,7 @@ pub fn push_info(app: &ceri::AppHandle, title: String, body: String, rank: crate
     let id = state.next_info.fetch_add(1, Ordering::Relaxed);
     {
         let mut info = state.info.lock().unwrap_or_else(|error| error.into_inner());
-        info.push_back(InfoCard { id, title, body, rank });
+        info.push_back(InfoCard { id, title, body, rank, alert });
         evict(&mut info);
     }
     request_host(app);
@@ -777,7 +779,7 @@ mod tests {
 
     #[test]
     fn a_full_queue_drops_new_apps_before_urgent_cards() {
-        let card = |id: u64, rank| InfoCard { id, title: String::new(), body: String::new(), rank };
+        let card = |id: u64, rank| InfoCard { id, title: String::new(), body: String::new(), rank, alert: None };
         let mut info: VecDeque<InfoCard> = (0..MAX_INFO as u64).map(|id| card(id, Rank::Normal)).collect();
         info[2].rank = Rank::NewApp;
         info.push_back(card(90, Rank::Urgent));

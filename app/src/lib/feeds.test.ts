@@ -79,6 +79,13 @@ describe("feedAlertTarget", () => {
   it("ignores other plugin alerts and unknown wording", () => {
     expect(feedAlertTarget(plugin("Watchlist", "Blocked bot.exe from reaching 198.51.100.7, an address on a threat feed"))).toBeNull();
     expect(feedAlertTarget(plugin("Threat feed", "something else"))).toBeNull();
+    const watch: Alert = {
+      id: 2,
+      at_ms: 1,
+      acknowledged: false,
+      kind: { kind: "watch", reason: "threat_feed", app: "c:\\apps\\bot.exe", message: "Blocked bot.exe from reaching 198.51.100.7, an address on a threat feed" },
+    };
+    expect(feedAlertTarget(watch)).toBe("198.51.100.7");
   });
 });
 

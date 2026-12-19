@@ -14,7 +14,13 @@ export type Feed = {
   // added by the user by URL, so it can be removed
   custom: boolean;
 };
-export type FeedState = { feeds: Feed[]; auto_refresh: boolean; exceptions: string[] };
+export type FeedState = {
+  feeds: Feed[];
+  auto_refresh: boolean;
+  exceptions: string[];
+  // addresses and networks the user blocked for every app; older engines send none
+  blocked?: string[];
+};
 
 export const listFeeds = () => invoke<FeedState>("list_feeds");
 
@@ -110,7 +116,10 @@ export const removeException = (entry: string) => invoke("feed_exception", { add
 // structured alert kind if that wording ever has to change
 export function feedAlertTarget(alert: Alert): string | null {
   const k = alert.kind;
-  if (k.kind !== "plugin" || !k.source.startsWith("Threat feed")) return null;
+  const feed =
+    (k.kind === "plugin" && k.source.startsWith("Threat feed")) ||
+    (k.kind === "watch" && (k.reason === "threat_feed" || k.reason === "threat_feed_domain"));
+  if (!feed) return null;
   const m =
     /from reaching (\S+), an address on a threat feed$/.exec(k.message) ??
     /^Blocked (\S+), an address on a threat feed,/.exec(k.message) ??

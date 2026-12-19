@@ -2,6 +2,7 @@ import { createMemo, createResource, createSignal, For, Index, onMount, Show } f
 import { visibleClock } from "../lib/visibleClock";
 import { Icon } from "../components/Icon";
 import { AppIcon } from "../components/AppIcon";
+import { AlertActions } from "../components/AlertActions";
 import {
   ackAlert,
   ackAll,
@@ -244,6 +245,8 @@ export function Alerts() {
     dns_long_name: "Suspicious: very long DNS name",
     dns_random_name: "Suspicious: random-looking name",
     dns_flood: "Suspicious: DNS flood",
+    threat_feed: "Threat feed",
+    threat_feed_domain: "Threat feed (domain)",
   } as const;
 
   const watchRow = (a: Alert, k: Extract<Alert["kind"], { kind: "watch" }>) => (
@@ -253,7 +256,19 @@ export function Alerts() {
         <Icon name="eye" />
       </span>
       <Show when={k.app}>{(path) => <AppIcon path={path()} />}</Show>
-      <div class="alert-body">{k.message}</div>
+      <div class="alert-body">
+        {k.message}
+        <AlertActions alert={a} />
+      </div>
+      <Show when={feedAlertTarget(a)}>
+        {(target) => (
+          <div class="alert-decisions">
+            <button class="alert-decision allow" onClick={(event) => allowTarget(event, target())}>
+              {isAddress(target()) ? "Allow this address" : "Allow this host"}
+            </button>
+          </div>
+        )}
+      </Show>
       {triageButtons(a)}
       <div class="alert-when">
         <span class="alert-cat">{WATCH_LABEL[k.reason]}</span>
@@ -307,7 +322,7 @@ export function Alerts() {
           <Icon name="bell" class="glyph" size={44} />
           <h3>{searching() ? "No matching lookups" : "No lookups yet"}</h3>
           <p>
-            Iris lists the hostnames each app looks up here, with how often, for 30 days.
+            Iris lists the hostnames each app looks up here, with how often. History has the older ones.
           </p>
         </div>
       }

@@ -244,11 +244,31 @@ pub async fn feed_exception(add: bool, entry: String) -> Result<(), String> {
     mutate(EngineCmd::FeedException(add, entry), args).await
 }
 
-/// switch the suspicious-behaviour checks. the engine takes a switch turned on
-/// as is and asks for elevation only when one is turned off
+/// block a public address or network for every app, or lift that block.
+/// checked here so a typo fails before any elevation prompt
+pub async fn address_block(blocked: bool, entry: String) -> Result<(), String> {
+    let entry = match iris_core::parse_feed(&entry)?.as_slice() {
+        [cidr] => cidr.to_string(),
+        _ => return Err(format!("{} is not one address or network", entry.trim())),
+    };
+    let verb = if blocked { "add" } else { "remove" };
+    let args = vec!["--address-block".into(), verb.into(), entry.clone()];
+    mutate(EngineCmd::AddressBlock(blocked, entry), args).await
+}
+
+/// switch the suspicious-behaviour checks, the "this is fine" answers and
+/// auto-isolation. the engine takes a switch turned on as is and asks for
+/// elevation for anything that hides alerts or changes auto-isolation
 pub async fn set_heuristics(heuristics: iris_core::Heuristics) -> Result<(), String> {
     let json = serde_json::to_string(&heuristics).map_err(|e| e.to_string())?;
     mutate(EngineCmd::SetHeuristics(heuristics), vec!["--heuristics-json".into(), json]).await
+}
+
+/// how long history is kept and how large it may grow. a shorter time deletes
+/// history, so it takes the grant or one elevated run like a rule change
+pub async fn set_retention(retention: iris_core::Retention) -> Result<(), String> {
+    let args = vec!["--retention".into(), retention.days.to_string(), retention.max_db_mb.to_string()];
+    mutate(EngineCmd::SetRetention(retention), args).await
 }
 
 /// pick a rules backup file and restore it in one elevated run (a single prompt

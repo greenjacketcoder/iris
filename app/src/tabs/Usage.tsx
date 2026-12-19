@@ -11,12 +11,8 @@ import { formatGb, quota } from "../lib/quota";
 import { blockHosts, blocksHosts, refreshRules } from "../lib/rules";
 import { isAddress } from "../lib/feeds";
 import { openAppHosts } from "../lib/drill";
+import { csvCell } from "../lib/csv";
 
-// quote a CSV field when it holds a comma, quote, or newline
-function csvCell(v: string | number): string {
-  const s = String(v);
-  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-}
 
 const SPANS = ["day", "week", "month"] as const;
 type Span = (typeof SPANS)[number];

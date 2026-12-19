@@ -1,5 +1,6 @@
 use crate::model::{AppId, Direction, Endpoint};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::net::IpAddr;
 
 /// why an alert was raised
 #[derive(Debug, Clone, PartialEq)]
@@ -20,7 +21,28 @@ pub enum AlertKind {
         reason: WatchReason,
         app: Option<AppId>,
         message: String,
+        /// what a suspicious or threat-feed alert flagged, for its response
+        /// actions; none for the other watchers
+        detail: Option<Flagged>,
     },
+}
+
+/// what a suspicious or threat-feed alert flagged
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Flagged {
+    /// the remote address flagged
+    pub addr: Option<IpAddr>,
+    pub remote_port: Option<u16>,
+    /// the local port of the flagged TCP connection, which may still be open
+    /// to cut; none when there is no connection to cut
+    pub local_port: Option<u16>,
+    /// the looked-up name, for the DNS checks and domain feeds
+    pub host: Option<String>,
+    /// when iris isolated the app on its own, the moment that lapses
+    pub isolated_until: Option<u64>,
+    /// why iris did not isolate the app on its own though asked to
+    pub not_isolated: Option<String>,
 }
 
 /// which watcher raised a [`AlertKind::Watch`]
@@ -50,12 +72,27 @@ pub enum WatchReason {
     DnsRandomName,
     /// suspicious: many different names under one domain in a minute
     DnsFlood,
+    /// an app's connection was dropped because a threat feed lists the address
+    ThreatFeed,
+    /// an app looked up a name a domain feed lists
+    ThreatFeedDomain,
+}
+
+/// the most "this is fine" answers kept; each costs a path on the elevated
+/// command line, which Windows caps at 32k characters
+pub const FINE_MAX: usize = 100;
+
+/// one "this is fine": `check` no longer flags `app`
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Fine {
+    pub app: AppId,
+    pub check: WatchReason,
 }
 
 /// which suspicious-behaviour checks run. each is a guess, so each can be
 /// switched off; all are on by default, and a field missing from a saved file
 /// takes its default
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Heuristics {
     pub bad_port: bool,
@@ -67,6 +104,31 @@ pub struct Heuristics {
     /// this PC's own loopback; it is not counted as seen, so its first
     /// connection anywhere else still alerts. off by default
     pub quiet_localhost: bool,
+    /// apps the user said are fine for one check, which stops flagging them
+    pub fine: Vec<Fine>,
+    /// isolate an app for an hour when the known-bad-port check flags it.
+    /// off by default
+    pub isolate_bad_port: bool,
+    /// isolate an app for an hour when a threat feed flags it. off by default
+    pub isolate_threat_feed: bool,
+}
+
+impl Heuristics {
+    /// whether the user said `check` flagging `app` is fine
+    pub fn is_fine(&self, app: &AppId, check: WatchReason) -> bool {
+        self.fine.iter().any(|fine| fine.check == check && fine.app == *app)
+    }
+
+    /// whether the user asked for `check` to isolate the app it flags. only
+    /// the known-bad-port check and the threat feeds can: the other checks
+    /// are guesses that normal software trips
+    pub fn isolates(&self, check: WatchReason) -> bool {
+        match check {
+            WatchReason::SuspiciousPort => self.isolate_bad_port,
+            WatchReason::ThreatFeed | WatchReason::ThreatFeedDomain => self.isolate_threat_feed,
+            _ => false,
+        }
+    }
 }
 
 impl Default for Heuristics {
@@ -78,6 +140,9 @@ impl Default for Heuristics {
             dns_random: true,
             dns_flood: true,
             quiet_localhost: false,
+            fine: Vec::new(),
+            isolate_bad_port: false,
+            isolate_threat_feed: false,
         }
     }
 }
@@ -108,6 +173,8 @@ enum HumanAlertKind {
         #[serde(default)]
         app: Option<AppId>,
         message: String,
+        #[serde(default)]
+        detail: Option<Flagged>,
     },
 }
 
@@ -132,6 +199,8 @@ enum BinaryAlertKind {
         #[serde(default)]
         app: Option<AppId>,
         message: String,
+        #[serde(default)]
+        detail: Option<Flagged>,
     },
 }
 
@@ -237,6 +306,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_the_bad_port_check_and_the_feeds_can_isolate() {
+        let all = Heuristics { isolate_bad_port: true, isolate_threat_feed: true, ..Heuristics::default() };
+        for check in [WatchReason::SuspiciousPort, WatchReason::ThreatFeed, WatchReason::ThreatFeedDomain] {
+            assert!(all.isolates(check));
+            assert!(!Heuristics::default().isolates(check), "off by default");
+        }
+        for check in [WatchReason::Beaconing, WatchReason::DnsLongName, WatchReason::DnsRandomName, WatchReason::DnsFlood] {
+            assert!(!all.isolates(check));
+        }
+    }
+
+    #[test]
+    fn fine_covers_only_its_app_and_check() {
+        let app = AppId::from_path("C:/a.exe");
+        let h = Heuristics { fine: vec![Fine { app: app.clone(), check: WatchReason::Beaconing }], ..Heuristics::default() };
+        assert!(h.is_fine(&app, WatchReason::Beaconing));
+        assert!(!h.is_fine(&app, WatchReason::DnsFlood));
+        assert!(!h.is_fine(&AppId::from_path("C:/b.exe"), WatchReason::Beaconing));
+        // a file saved before these fields reads with them off and empty
+        let old: Heuristics = serde_json::from_str(r#"{"beaconing":false}"#).unwrap();
+        assert!(old.fine.is_empty() && !old.isolate_bad_port && !old.isolate_threat_feed && old.bad_port);
+    }
+
+    #[test]
     fn stored_alerts_keep_their_kind_prefix_and_legacy_defaults() {
         // Retention and prompt selection match the leading kind field in SQL.
         for (legacy, expected) in [
@@ -246,7 +339,7 @@ mod tests {
             ),
             (
                 r#"{"kind":"watch","reason":"quota","message":"limit"}"#,
-                r#"{"kind":"watch","reason":"quota","app":null,"message":"limit"}"#,
+                r#"{"kind":"watch","reason":"quota","app":null,"message":"limit","detail":null}"#,
             ),
             (
                 r#"{"source":"fixture","message":"🔔\n","kind":"plugin"}"#,
