@@ -149,6 +149,8 @@ const MAIN_COMMANDS: &[&str] = &[
     "decide_alert",
     "get_usage",
     "get_graph_usage",
+    "get_moment",
+    "get_host_history",
     "get_usage_totals",
     "get_adapter_usage",
     "kill_connection",
@@ -187,6 +189,10 @@ const MAIN_COMMANDS: &[&str] = &[
     "save_download",
     "app_icon",
     "take_open_alerts",
+    "search_history",
+    "retention",
+    "set_retention",
+    "diagnostics",
 ];
 
 /// network decision prompt access
@@ -346,6 +352,16 @@ fn commands(app: ceri::App) -> ceri::App {
         .blocking_json_command("list_blocked", ceri::command!(|limit: u32| wait(ipc::list_blocked(limit))))
         .blocking_json_command("list_dns", ceri::command!(|limit: u32| wait(ipc::list_dns(limit))))
         .blocking_json_command(
+            "search_history",
+            ceri::command!(|query: iris_core::HistoryQuery| wait(ipc::search_history(query))),
+        )
+        .blocking_json_command("retention", ceri::command!(|| wait(ipc::retention())))
+        .blocking_json_command(
+            "set_retention",
+            ceri::command!(|retention: iris_core::Retention| wait(rulectl::set_retention(retention))),
+        )
+        .blocking_json_command("diagnostics", ceri::command!(|| wait(ipc::diagnostics())))
+        .blocking_json_command(
             "resize_connection_prompts",
             ceri::command!(|count: usize, height: Option<f64>| prompt::resize_connection_prompts(handle(), count, height)),
         )
@@ -446,6 +462,17 @@ fn commands(app: ceri::App) -> ceri::App {
                 to_ms,
                 granularity
             ))),
+        )
+        .blocking_json_command(
+            "get_moment",
+            ceri::command!(|from_ms: f64, to_ms: f64, granularity: String| wait(ipc::get_moment(from_ms,
+                to_ms,
+                granularity
+            ))),
+        )
+        .blocking_json_command(
+            "get_host_history",
+            ceri::command!(|path: String| wait(ipc::get_host_history(path))),
         )
         .blocking_json_command(
             "get_usage_totals",

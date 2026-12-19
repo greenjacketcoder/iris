@@ -12,10 +12,12 @@ import { Activity } from "./tabs/Activity";
 import { Graph } from "./tabs/Graph";
 import { Usage } from "./tabs/Usage";
 import { Alerts } from "./tabs/Alerts";
+import { History } from "./tabs/History";
 import { Threats } from "./tabs/Threats";
 import { Plugins } from "./tabs/Plugins";
 import { Settings } from "./tabs/Settings";
 import { PanelView } from "./components/PanelView";
+import { DrillPanel } from "./components/DrillPanel";
 import { panelPlugins, refreshPlugins } from "./lib/plugins";
 
 interface Tab {
@@ -31,6 +33,7 @@ const TABS: Tab[] = [
   { id: "graph", label: "Graph", icon: "graph", view: Graph },
   { id: "usage", label: "Usage", icon: "clock", view: Usage },
   { id: "alerts", label: "Alerts", icon: "bell", view: Alerts },
+  { id: "history", label: "History", icon: "search", view: History },
   { id: "threats", label: "Threats", icon: "target", view: Threats },
   { id: "plugins", label: "Plugins", icon: "plug", view: Plugins },
   { id: "settings", label: "Settings", icon: "settings", view: Settings },
@@ -262,6 +265,8 @@ export function App() {
           )}
         </Show>
       </main>
+
+      <DrillPanel />
 
       <footer class="sb">
         <span class="cell">

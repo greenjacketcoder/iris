@@ -3,6 +3,7 @@ import { invoke } from "../lib/host";
 import { Icon } from "../components/Icon";
 import { QuietLocalhost } from "./QuietLocalhost";
 import { CardTiming } from "./CardTiming";
+import { Diagnostics, HistorySettings } from "./HistorySettings";
 import { engine } from "../lib/engine";
 import { checkNow } from "../lib/updater";
 import { profileState, refreshProfiles, saveProfiles, withNetwork, type Profile } from "../lib/profiles";
@@ -478,6 +479,8 @@ export function Settings() {
         </div>
       </div>
 
+      <HistorySettings />
+
       <div class="set-group">
         <div class="set-section">Engine</div>
         <div class="set-row">
@@ -509,6 +512,8 @@ export function Settings() {
           </Show>
         </div>
       </div>
+
+      <Diagnostics />
 
       <div class="set-group">
         <div class="set-section">About</div>
