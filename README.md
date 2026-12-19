@@ -88,7 +88,7 @@ Based on upstream Iris 0.3.0. This fork adds, on top:
 - **Windows only.** The Linux backend, systemd host and Linux CI jobs are gone.
 - **No calls home.** The automatic updater that installed upstream's builds is
   removed; Check for updates opens this repository's Releases page.
-- **Threat-feed blocklists** (abuse.ch Feodo Tracker, abuse.ch SSLBL, Emerging
+- **Threat-feed blocklists** (abuse.ch Feodo Tracker, Spamhaus DROP, Emerging
   Threats, CINS Score, Botvrij.eu) with exceptions, a lookup and an export,
   **domain feeds** (URLhaus, OpenPhish, Botvrij.eu) that warn on lookups,
   **suspicious-behaviour alerts**, alert **triage**, a **DNS lookup log**,
@@ -152,9 +152,13 @@ iris-engine.exe --clear-firewall
 - **Activity**: every app's live up and down rate, open connections and remote
   endpoints, with host name, network scope, country, and a one-click kill.
 - **Graph**: bandwidth over time, total and per app, with a live split by
-  adapter (Ethernet, Wi-Fi, VPN).
+  adapter (Ethernet, Wi-Fi, VPN). Click a point, or focus the graph and press
+  Enter, to see which apps were active then, the hosts they talked to and any
+  alerts. Pick today, yesterday or any day of the last 45 days.
 - **Usage**: how much each app sent and received, per adapter and per host,
-  with CSV export and an optional data-plan warning.
+  with CSV export and an optional data-plan warning. Each app's host history
+  lists every host and address it has talked to, with first and last seen and
+  total data; open it from Usage or Protect.
 - **Alerts**: a new program reaching the network for the first time, a watched
   address being contacted, a decided app whose file changed on disk, a minute
   of traffic far above an app's usual, an established app reaching a new
@@ -210,10 +214,16 @@ iris-engine.exe --clear-firewall
   Iris itself are never isolated.
 - **Triage**: mark alerts new, resolved or ignored, and filter by state.
   Reading an alert resolves it.
-- **DNS log**: which app looked up which host name, when, and how often, kept
-  30 days.
+- **DNS log**: which app looked up which host name, when, and how often.
 - **Search**: filter alerts, blocked connections and DNS lookups by text and
   date range.
+- **History**: one search across every stored alert, blocked connection and
+  DNS lookup, by app, path, host or address, with a date range and Load more.
+  Alerts export to CSV. History is kept 90 days by default, and the database
+  is capped at 500 MB; change both in Settings, History.
+- **Diagnostics**: Settings shows the database size, row counts and the end of
+  the engine log, and copies them for a bug report with user names, profile
+  paths and host names taken out. Nothing is sent anywhere.
 
 Rules back up to a JSON file and restore from one. To watch addresses, put one
 IP or CIDR per line (with `#` comments) in `%ProgramData%\Iris\watchlist.txt`.
@@ -228,10 +238,10 @@ IP or CIDR per line (with `#` comments) in `%ProgramData%\Iris\watchlist.txt`.
 | Domain feeds | **Built, not yet run on a live engine.** Alert only, no blocking. URLhaus is import-only: abuse.ch exports need a personal Auth-Key since October 2026 |
 | Suspicious behaviour | **Built, not yet run on a live engine.** Heuristics unit-tested with sample traffic; false-positive rate on real traffic unknown |
 | Alert triage, feed lookup, range export | **Built, not yet run on a live engine** |
+| History search, retention, alert CSV, diagnostics | **Built, not yet run on a live engine.** Search, pruning, CSV escaping and log redaction are unit-tested |
 | DNS and proxy change alerts | **Built, not yet run on a live engine.** Change detection and debouncing are unit-tested; the settings are read on this machine, but no live change event has been seen yet |
 | Do Not Disturb | **Built, not yet tried with Focus turned on.** Reads the Focus Assist state Windows shares with the shell |
 | DNS log | **Built, not yet run on a live engine.** Unverified that Windows reports the asking app rather than its DNS service |
-| SSLBL feed | Retired by abuse.ch in January 2025; it currently has 0 entries |
 | Updates | Manual only: Check for updates opens the Releases page |
 
 ## Privacy
@@ -255,7 +265,7 @@ once a day, with a plain HTTPS GET (no cookies, no identifiers, redirects
 refused):
 
 - `https://feodotracker.abuse.ch/downloads/ipblocklist.txt`
-- `https://sslbl.abuse.ch/blacklist/sslipblacklist.txt`
+- `https://www.spamhaus.org/drop/drop.txt`
 - `https://rules.emergingthreats.net/blockrules/compromised-ips.txt`
 - `https://cinsscore.com/list/ci-badguys.txt`
 - `https://www.botvrij.eu/data/ioclist.ip-dst.raw`

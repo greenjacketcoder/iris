@@ -321,6 +321,8 @@ mod tests {
             ClientMessage::LookupFeedsBatch { req: 1, queries: vec!["198.51.100.7".into(), "https://evil.example.com/x".into()] },
             ClientMessage::AddCustomFeed { req: 2, url: "https://lists.example.com/bad.txt".into(), kind: iris_core::FeedKind::Domain },
             ClientMessage::RemoveCustomFeed { req: 3, id: "custom-1".into() },
+            ClientMessage::ListAlertsBetween { req: 4, from_ms: 60_000, to_ms: 120_000 },
+            ClientMessage::GetHostHistory { req: 5, app: iris_core::AppId::from_path("c:/a.exe") },
         ];
         for message in messages {
             let mut buffer = Vec::new();
@@ -329,9 +331,57 @@ mod tests {
         }
         let hit = iris_core::FeedLookup { feeds: vec!["feodo".into()], exception: None };
         let found = ServerMessage::Reply { req: 1, result: Reply::FeedLookups(vec![Ok(hit), Err("not an address".into())]) };
-        let mut buffer = Vec::new();
-        write_frame(&mut buffer, &found).unwrap();
-        assert_eq!(read_frame::<_, ServerMessage>(&mut Cursor::new(buffer)).unwrap(), Some(found));
+        let history = ServerMessage::Reply {
+            req: 5,
+            result: Reply::HostHistory(vec![iris_core::HostHistory {
+                host: "cdn.example".into(),
+                first_ms: 3_600_000,
+                last_ms: 7_200_000,
+                bytes: iris_core::ByteCounts { sent: 1, recv: 2 },
+            }]),
+        };
+        for reply in [found, history] {
+            let mut buffer = Vec::new();
+            write_frame(&mut buffer, &reply).unwrap();
+            assert_eq!(read_frame::<_, ServerMessage>(&mut Cursor::new(buffer)).unwrap(), Some(reply));
+        }
+    }
+
+    #[test]
+    fn history_retention_and_diagnostics_survive_a_binary_frame() {
+        use crate::message::{Diagnostics, Reply};
+        use iris_core::{Alert, AlertKind, AlertTriage, AppId, DnsLookup, HistoryEntry, HistoryKind, HistoryPage, HistoryQuery, Retention};
+        let query = HistoryQuery { text: "c:\\apps".into(), kind: Some(HistoryKind::Alert), from_ms: Some(1), to_ms: None, offset: 200, limit: 50 };
+        let messages = [
+            ClientMessage::SearchHistory { req: 1, query },
+            ClientMessage::GetRetention { req: 2 },
+            ClientMessage::SetRetention { req: 3, retention: Retention::default() },
+            ClientMessage::GetDiagnostics { req: 4 },
+        ];
+        for message in messages {
+            let mut buffer = Vec::new();
+            write_frame(&mut buffer, &message).unwrap();
+            assert_eq!(read_frame::<_, ClientMessage>(&mut Cursor::new(buffer)).unwrap(), Some(message));
+        }
+        let alert = Alert {
+            id: 7,
+            at_ms: 9,
+            kind: AlertKind::NewApp { app: AppId::from_path("c:\\a.exe"), remote: None, direction: None },
+            acknowledged: true,
+            triage: AlertTriage::Resolved,
+        };
+        let dns = DnsLookup { app: AppId::from_path("c:\\a.exe"), host: "example.com".into(), first_ms: 1, last_ms: 2, count: 3 };
+        let replies = [
+            Reply::History(HistoryPage { entries: vec![HistoryEntry::Alert(alert), HistoryEntry::Dns(dns)], more: true }),
+            Reply::Retention(Retention { days: 30, max_db_mb: 100 }),
+            Reply::Diagnostics(Diagnostics { db_bytes: 4096, rows: vec![("alerts".into(), 2)], log_tail: "line\n".into() }),
+        ];
+        for result in replies {
+            let reply = ServerMessage::Reply { req: 1, result };
+            let mut buffer = Vec::new();
+            write_frame(&mut buffer, &reply).unwrap();
+            assert_eq!(read_frame::<_, ServerMessage>(&mut Cursor::new(buffer)).unwrap(), Some(reply));
+        }
     }
 
     #[test]

@@ -1,4 +1,4 @@
-import { createEffect, onMount } from "solid-js";
+import { createEffect, createSignal, onMount } from "solid-js";
 import { canvasFrames, skipQuietFrame, watchCanvasTheme } from "../lib/canvas";
 
 // a sample the graph plots: sent/received bytes-per-second at a moment. the ring
@@ -14,8 +14,18 @@ export function BandwidthGraph(props: {
   data?: () => Sample[];
   /** height in px */
   height?: number;
+  /** open one point; given, the plot takes clicks and keyboard focus */
+  onPick?: (index: number) => void;
+  /** the screen-reader text for one point */
+  describe?: (index: number) => string;
 }) {
   let canvas!: HTMLCanvasElement;
+  // the point the keyboard is on; arrows move it, Enter opens it
+  const [cursor, setCursor] = createSignal<number>();
+  let paintedCursor: number | undefined;
+  const count = () => props.data?.().length ?? 0;
+  const at = (index: number | undefined) =>
+    index === undefined ? undefined : Math.max(0, Math.min(count() - 1, index));
 
   onMount(() => {
     const ctx = canvas.getContext("2d")!;
@@ -26,7 +36,9 @@ export function BandwidthGraph(props: {
       const w = canvas.clientWidth;
       const h = canvas.clientHeight;
       const samples = props.data?.() ?? [];
-      if (unchanged(samples, w, h, dpr, force)) return;
+      const point = at(cursor());
+      if (unchanged(samples, w, h, dpr, force || point !== paintedCursor)) return;
+      paintedCursor = point;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, w, h);
 
@@ -109,17 +121,60 @@ export function BandwidthGraph(props: {
       samples.forEach((s, i) => (i ? ctx.lineTo(x(i), y(s.sent)) : ctx.moveTo(x(i), y(s.sent))));
       ctx.stroke();
       ctx.setLineDash([]);
+
+      if (point !== undefined) {
+        ctx.strokeStyle = steel;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(Math.round(x(point)) + 0.5, 0);
+        ctx.lineTo(Math.round(x(point)) + 0.5, h);
+        ctx.stroke();
+      }
     });
 
     watchCanvasTheme(() => paintedTheme, request);
     createEffect(() => {
       props.data?.();
+      cursor();
       request();
     });
   });
 
+  const pickAt = (event: MouseEvent) => {
+    const n = count();
+    if (n < 2) return;
+    const w = canvas.clientWidth || 1;
+    props.onPick?.(Math.round((event.offsetX / w) * (n - 1)));
+  };
+  const onKey = (event: KeyboardEvent) => {
+    const n = count();
+    if (n < 2) return;
+    const current = at(cursor()) ?? n - 1;
+    const step: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1, PageUp: -10, PageDown: 10 };
+    if (event.key in step) setCursor(at(current + step[event.key]));
+    else if (event.key === "Home") setCursor(0);
+    else if (event.key === "End") setCursor(n - 1);
+    else if (event.key === "Enter" || event.key === " ") props.onPick?.(current);
+    else return;
+    event.preventDefault();
+  };
+
   return (
-    <div class="scope" style={{ height: `${props.height ?? 300}px` }}>
+    <div
+      class="scope"
+      classList={{ pickable: !!props.onPick && count() > 1 }}
+      style={{ height: `${props.height ?? 300}px` }}
+      tabindex={props.onPick ? 0 : undefined}
+      role={props.onPick ? "slider" : undefined}
+      aria-label={props.onPick ? "Bandwidth graph. Use the arrow keys to pick a moment and Enter to see it" : undefined}
+      aria-valuemin={props.onPick ? 0 : undefined}
+      aria-valuemax={props.onPick ? Math.max(0, count() - 1) : undefined}
+      aria-valuenow={props.onPick ? at(cursor()) ?? Math.max(0, count() - 1) : undefined}
+      aria-valuetext={props.onPick && count() > 1 ? props.describe?.(at(cursor()) ?? count() - 1) : undefined}
+      onClick={props.onPick ? pickAt : undefined}
+      onKeyDown={props.onPick ? onKey : undefined}
+      onBlur={() => setCursor(undefined)}
+    >
       <canvas ref={canvas} />
     </div>
   );

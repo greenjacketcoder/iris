@@ -43,6 +43,7 @@ pub const FLAGS: &[&str] = &[
     "--feed-exception",
     "--feed-custom",
     "--heuristics-json",
+    "--retention",
     "--address-block",
 ];
 
@@ -207,6 +208,11 @@ fn build_op(args: &[String]) -> anyhow::Result<Op> {
             let json = args.get(1).context("heuristics-json: missing switches")?;
             let heuristics = serde_json::from_str(json).context("heuristics-json: not a set of switches")?;
             Ok(Op::Single(ClientMessage::SetHeuristics { req: 1, heuristics }))
+        }
+        Some("--retention") => {
+            let number = |at: usize| args.get(at).and_then(|n| n.parse().ok()).context("retention: expected days and a size in MB");
+            let retention = iris_core::Retention { days: number(1)?, max_db_mb: number(2)? };
+            Ok(Op::Single(ClientMessage::SetRetention { req: 1, retention }))
         }
         _ => bail!("unknown rule command"),
     }
@@ -430,5 +436,18 @@ mod tests {
     fn a_plugin_flag_needs_an_id() {
         assert!(build_op(&["--plugin-grant".to_string()]).is_err());
         assert!(build_op(&["--plugin-enable".to_string()]).is_err());
+    }
+
+    #[test]
+    fn retention_takes_days_and_a_size() {
+        use iris_ipc::message::ClientMessage;
+        let args = ["--retention", "30", "200"].map(String::from);
+        assert!(matches!(
+            build_op(&args),
+            Ok(super::Op::Single(ClientMessage::SetRetention { retention: iris_core::Retention { days: 30, max_db_mb: 200 }, .. }))
+        ));
+        assert!(build_op(&["--retention", "30"].map(String::from)).is_err());
+        assert!(build_op(&["--retention", "-1", "200"].map(String::from)).is_err());
+        assert!(super::FLAGS.contains(&"--retention"));
     }
 }
