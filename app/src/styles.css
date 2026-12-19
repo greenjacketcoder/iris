@@ -2058,7 +2058,10 @@ html {
 }
 .protect-app-cell {
   display: grid;
-  grid-template-columns: 8px 24px minmax(0, 1fr) 20px;
+  grid-template-columns: 8px 24px minmax(0, 1fr);
+  /* the row buttons (host history, remove) each take a 20px column on the same line */
+  grid-auto-flow: column;
+  grid-auto-columns: 20px;
   align-items: center;
   gap: var(--s2);
 }
