@@ -38,8 +38,8 @@ OutputDir=..\dist
 OutputBaseFilename=Iris-Setup-{#AppVersion}
 
 [Messages]
-FinishedLabel=Setup has finished installing [name] on your computer.%n%nIris starts in Notify mode, so nothing is blocked until you choose to block it.
-FinishedLabelNoIcons=Setup has finished installing [name] on your computer.%n%nIris starts in Notify mode, so nothing is blocked until you choose to block it.
+FinishedLabel=Setup has finished installing [name] on your computer.%n%nNew installations start in Notify mode. Updates keep your existing firewall mode and rules.
+FinishedLabelNoIcons=Setup has finished installing [name] on your computer.%n%nNew installations start in Notify mode. Updates keep your existing firewall mode and rules.
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked

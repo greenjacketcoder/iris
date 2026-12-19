@@ -14,6 +14,8 @@ All notable changes to this project are documented here. The format follows
 - Usage shows the top downloader and uploader and each app's share of traffic in that direction for the selected period.
 
 ### Fixed
+- Activity closes expanded process details when the process row disappears, so a new process that reuses its ID starts collapsed.
+- The installer explains that upgrades preserve the existing firewall mode and rules.
 - If Iris cannot load an app's host history, Usage now offers a retry instead of reporting an empty history.
 
 ## [0.5.0] - 2026-12-19

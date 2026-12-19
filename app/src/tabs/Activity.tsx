@@ -49,7 +49,6 @@ export function Activity() {
   const [filter, setFilter] = persisted<Filter>("activity.filter", "all");
   const [openApps, setOpenApps] = createSignal<Set<string>>(new Set());
   const [showRanks, setShowRanks] = createSignal(false);
-  const [openProcs, setOpenProcs] = createSignal<Set<number>>(new Set());
   const [sel, setSel] = createSignal<{ app: string; conn: Conn } | null>(null);
   const [pendingRules, setPendingRules] = createSignal<Set<string>>(new Set());
   const [ruleError, setRuleError] = createSignal("");
@@ -58,12 +57,6 @@ export function Activity() {
     setOpenApps((s) => {
       const n = new Set(s);
       n.has(app) ? n.delete(app) : n.add(app);
-      return n;
-    });
-  const toggleProc = (pid: number) =>
-    setOpenProcs((s) => {
-      const n = new Set(s);
-      n.has(pid) ? n.delete(pid) : n.add(pid);
       return n;
     });
   const toggleBlock = async (sample: ActivityRow) => {
@@ -289,10 +282,10 @@ export function Activity() {
                           {(proc) => {
                             const pid = untrack(() => proc().pid);
                             const procOnline = createMemo(() => proc().online);
-                            const procOpen = createMemo(() => openProcs().has(pid));
+                            const [procOpen, setProcOpen] = createSignal(false);
                             return (
                               <>
-                                <tr class="proc-row" classList={{ off: !procOnline() }} onClick={() => toggleProc(pid)}>
+                                <tr class="proc-row" classList={{ off: !procOnline() }} onClick={() => setProcOpen((open) => !open)}>
                                   <td>
                                     <div class="proc-cell">
                                       <button class="chev" classList={{ open: procOpen() }} aria-expanded={procOpen()} aria-label={`Process details for PID ${pid}`}>

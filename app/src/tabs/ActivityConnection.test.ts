@@ -154,6 +154,12 @@ it("keeps direction icons stable but inspects the latest connection", async () =
     setApps(appsFor({ ...moved, state: "active" }));
     await vi.waitFor(() => expect(details.textContent).toContain("Canada"));
     expect(details.textContent).toContain("192.0.2.7");
+    // A later process can reuse PID 42 after the old row has disappeared.
+    setApps([{ ...appsFor(first)[0], processes: [] }]);
+    expect(host.querySelector(".proc-row")).toBeNull();
+    setApps(appsFor(first));
+    expect(host.querySelector(".proc-row button")?.getAttribute("aria-expanded")).toBe("false");
+    expect(host.querySelector(".process-details")).toBeNull();
   } finally {
     observer.disconnect();
     dispose();
