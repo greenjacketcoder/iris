@@ -3,7 +3,7 @@ use crate::plugins::registry::EnrichmentRegistry;
 use crate::plugins::PanelHub;
 use crate::rules::RuleStore;
 use iris_core::{Alert, AlertKind, Direction, Endpoint, Rule, RuleAction, RuleLifetime, RuleScope};
-use iris_ipc::message::{ClientMessage, Health, Reply, ServerMessage, PROTOCOL_VERSION};
+use iris_ipc::message::{ClientMessage, Diagnostics, Health, Reply, ServerMessage, PROTOCOL_VERSION};
 use iris_ipc::transport;
 use iris_store::Store;
 use std::io;
@@ -531,6 +531,40 @@ async fn handle(
                         .unwrap_or_default();
                         reply(&mut send, req, Reply::Dns(list)).await?;
                     }
+                    ClientMessage::SearchHistory { req, query } => {
+                        let store = store.clone();
+                        let page = tokio::task::spawn_blocking(move || {
+                            store.lock().unwrap_or_else(|e| e.into_inner()).search_history(&query)
+                        })
+                        .await
+                        .unwrap_or_default();
+                        reply(&mut send, req, Reply::History(page)).await?;
+                    }
+                    ClientMessage::GetRetention { req } => {
+                        let result = read_store(&store, Store::retention).await.map_or_else(store_unavailable, Reply::Retention);
+                        reply(&mut send, req, result).await?;
+                    }
+                    // a shorter time deletes history, so this needs the same
+                    // authority as a rule change
+                    ClientMessage::SetRetention { req, retention } => {
+                        let result = if peer.may_manage_rules() {
+                            set_retention(&store, retention).await
+                        } else {
+                            Reply::Error(NEEDS_ELEVATION.into())
+                        };
+                        reply(&mut send, req, result).await?;
+                    }
+                    ClientMessage::GetDiagnostics { req } => {
+                        let store = store.clone();
+                        let diagnostics = tokio::task::spawn_blocking(move || {
+                            let (db_bytes, rows) = store.lock().unwrap_or_else(|e| e.into_inner()).stats();
+                            let log_tail = crate::diagnostics::log_tail(&crate::paths::log_dir().join("engine.log"));
+                            Diagnostics { db_bytes, rows, log_tail }
+                        })
+                        .await
+                        .unwrap_or_default();
+                        reply(&mut send, req, Reply::Diagnostics(diagnostics)).await?;
+                    }
                     ClientMessage::GetHealth { req } => {
                         let store = store.clone();
                         let health = tokio::task::spawn_blocking(move || {
@@ -1023,6 +1057,10 @@ async fn handle_admin(
                 let result = change_feeds(&rules, move |rules| rules.set_heuristics(heuristics)).await;
                 reply(&mut send, req, result).await?;
             }
+            ClientMessage::SetRetention { req, retention } => {
+                let result = set_retention(&store, retention).await;
+                reply(&mut send, req, result).await?;
+            }
             ClientMessage::SetCap { req, app, up_bytes_per_sec, down_bytes_per_sec } => {
                 let result = set_cap(&rules, app, up_bytes_per_sec, down_bytes_per_sec).await;
                 reply(&mut send, req, result).await?;
@@ -1218,6 +1256,30 @@ async fn read_rules<T: Send + 'static>(rules: &Arc<Mutex<RuleStore>>, read: fn(&
         .ok()
 }
 
+async fn read_store<T: Send + 'static>(store: &Arc<Mutex<Store>>, read: fn(&Store) -> T) -> Option<T> {
+    let store = store.clone();
+    tokio::task::spawn_blocking(move || read(&store.lock().unwrap_or_else(|error| error.into_inner())))
+        .await
+        .ok()
+}
+
+async fn set_retention(store: &Arc<Mutex<Store>>, retention: iris_core::Retention) -> Reply {
+    let store = store.clone();
+    tokio::task::spawn_blocking(move || match store.lock().unwrap_or_else(|error| error.into_inner()).set_retention(retention) {
+        Ok(saved) => {
+            tracing::info!(days = saved.days, max_db_mb = saved.max_db_mb, "history retention changed");
+            Reply::Retention(saved)
+        }
+        Err(error) => Reply::Error(format!("could not save the history settings: {error}")),
+    })
+    .await
+    .unwrap_or_else(|_| store_unavailable())
+}
+
+fn store_unavailable() -> Reply {
+    Reply::Error("history store unavailable".into())
+}
+
 fn rules_unavailable() -> Reply {
     Reply::Error("rule store unavailable".into())
 }
@@ -1278,6 +1340,10 @@ fn req_of(m: &ClientMessage) -> Option<u64> {
         | ClientMessage::RemoveCustomFeed { req, .. }
         | ClientMessage::SetAlertTriage { req, .. }
         | ClientMessage::SetHeuristics { req, .. }
+        | ClientMessage::SearchHistory { req, .. }
+        | ClientMessage::GetRetention { req }
+        | ClientMessage::SetRetention { req, .. }
+        | ClientMessage::GetDiagnostics { req }
         | ClientMessage::Ping { req } => Some(*req),
         ClientMessage::Hello { .. }
         | ClientMessage::Subscribe

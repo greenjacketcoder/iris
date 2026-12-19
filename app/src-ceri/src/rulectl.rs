@@ -251,6 +251,13 @@ pub async fn set_heuristics(heuristics: iris_core::Heuristics) -> Result<(), Str
     mutate(EngineCmd::SetHeuristics(heuristics), vec!["--heuristics-json".into(), json]).await
 }
 
+/// how long history is kept and how large it may grow. a shorter time deletes
+/// history, so it takes the grant or one elevated run like a rule change
+pub async fn set_retention(retention: iris_core::Retention) -> Result<(), String> {
+    let args = vec!["--retention".into(), retention.days.to_string(), retention.max_db_mb.to_string()];
+    mutate(EngineCmd::SetRetention(retention), args).await
+}
+
 /// pick a rules backup file and restore it in one elevated run (a single prompt
 /// for the whole file). returns the rule count, or None if the picker was
 /// cancelled.

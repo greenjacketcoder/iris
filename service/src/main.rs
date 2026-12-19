@@ -4,6 +4,7 @@
 
 mod adminclient;
 mod caps;
+mod diagnostics;
 mod engine;
 mod feeds;
 mod grant;

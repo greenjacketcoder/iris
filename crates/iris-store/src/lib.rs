@@ -15,6 +15,8 @@ use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::Path;
 
+mod history;
+
 const LAST_SEEN_WRITE_INTERVAL_MS: u64 = 60_000;
 
 /// SQLite's default page cache is 2 MB, which the integrity check at open fills
@@ -170,17 +172,21 @@ ALTER TABLE alerts ADD COLUMN triage INTEGER NOT NULL DEFAULT 0;
 UPDATE alerts SET triage = 1 WHERE acknowledged = 1;
 ";
 
+/// v14: the alert log by time, for age pruning and the history search, and the
+/// store's own settings (how long history is kept)
+const SCHEMA_V14_HISTORY: &str = "
+CREATE INDEX IF NOT EXISTS alerts_at ON alerts(at_ms);
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value INTEGER NOT NULL
+);
+";
+
 /// most rows a host breakdown returns, biggest first
 const HOST_USAGE_LIMIT: i64 = 500;
 
-/// most blocked-connection rows kept, newest first
-const BLOCKED_KEEP: i64 = 5000;
-
 /// bump when the schema changes; drives the migration ladder in [`Store::migrate`]
-const SCHEMA_VERSION: i64 = 13;
-
-/// most DNS lookup rows kept, newest first
-const DNS_KEEP: i64 = 5000;
+const SCHEMA_VERSION: i64 = 14;
 
 const USAGE_UPSERT: &str = "INSERT INTO usage(path, bucket, sent, recv) VALUES (?1, ?2, ?3, ?4)
      ON CONFLICT(path, bucket) DO UPDATE SET sent = sent + ?3, recv = recv + ?4";
@@ -326,6 +332,57 @@ fn grant_row(r: &rusqlite::Row) -> rusqlite::Result<PluginGrant> {
     })
 }
 
+/// an alert row read as `id, at_ms, kind, acknowledged, triage`. the JSON is
+/// parsed while SQLite still owns the text; a malformed row reads as none
+fn alert_row(r: &rusqlite::Row<'_>) -> Option<Alert> {
+    let id = r.get(0).ok()?;
+    let at_ms: i64 = r.get(1).ok()?;
+    let json = r.get_ref(2).ok()?.as_str().ok()?;
+    let acknowledged: i64 = r.get(3).ok()?;
+    let triage: i64 = r.get(4).ok()?;
+    Some(Alert {
+        id,
+        at_ms: at_ms as u64,
+        kind: serde_json::from_str::<AlertKind>(json).ok()?,
+        acknowledged: acknowledged != 0,
+        triage: AlertTriage::from_code(triage),
+    })
+}
+
+/// a blocked-log row read as `path, addr, port, protocol, direction, first_ms, last_ms, count`
+fn blocked_row(r: &rusqlite::Row) -> rusqlite::Result<BlockedConnection> {
+    let path: String = r.get(0)?;
+    let addr: String = r.get(1)?;
+    let protocol: String = r.get(3)?;
+    let direction: String = r.get(4)?;
+    let first_ms: i64 = r.get(5)?;
+    let last_ms: i64 = r.get(6)?;
+    let count: i64 = r.get(7)?;
+    Ok(BlockedConnection {
+        app: AppId(path),
+        remote: Endpoint {
+            addr: addr.parse().unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED)),
+            port: r.get(2)?,
+            protocol: if protocol == "udp" { Protocol::Udp } else { Protocol::Tcp },
+        },
+        direction: if direction == "inbound" { Direction::Inbound } else { Direction::Outbound },
+        first_ms: first_ms as u64,
+        last_ms: last_ms as u64,
+        count: count as u64,
+    })
+}
+
+/// a DNS-log row read as `path, host, first_ms, last_ms, count`
+fn dns_row(r: &rusqlite::Row) -> rusqlite::Result<DnsLookup> {
+    Ok(DnsLookup {
+        app: AppId(r.get(0)?),
+        host: r.get(1)?,
+        first_ms: r.get::<_, i64>(2)? as u64,
+        last_ms: r.get::<_, i64>(3)? as u64,
+        count: r.get::<_, i64>(4)? as u64,
+    })
+}
+
 fn protocol_name(protocol: Protocol) -> &'static str {
     match protocol {
         Protocol::Tcp => "tcp",
@@ -452,6 +509,9 @@ impl Store {
         }
         if version < 13 {
             self.conn.execute_batch(SCHEMA_V13_ALERT_TRIAGE)?;
+        }
+        if version < 14 {
+            self.conn.execute_batch(SCHEMA_V14_HISTORY)?;
         }
         if version < SCHEMA_VERSION {
             self.conn
@@ -1176,47 +1236,6 @@ impl Store {
                 0
             }
         };
-        if id > 0 {
-            // Find the newest matching row past each retention limit. Its
-            // unique id cuts off the older matches without building a set of
-            // every id we keep. At or below the cap it returns NULL,
-            // so the comparison deletes nothing.
-            const KEEP_ACKED_ALERTS: i64 = 1000;
-            let _ = self.conn.execute(
-                "DELETE FROM alerts WHERE acknowledged = 1 AND id <= \
-                 (SELECT id FROM alerts WHERE acknowledged = 1 ORDER BY id DESC LIMIT 1 OFFSET ?1)",
-                params![KEEP_ACKED_ALERTS],
-            );
-            if matches!(kind, AlertKind::Watch { .. }) {
-                const KEEP_WATCH_ALERTS: i64 = 1000;
-                let _ = self.conn.execute(
-                    "DELETE FROM alerts WHERE kind LIKE '{\"kind\":\"watch\",%' AND id <= \
-                     (SELECT id FROM alerts WHERE kind LIKE '{\"kind\":\"watch\",%' \
-                      ORDER BY id DESC LIMIT 1 OFFSET ?1)",
-                    params![KEEP_WATCH_ALERTS],
-                );
-            }
-            if matches!(kind, AlertKind::NewApp { .. }) {
-                // notify mode never asks for an answer, so unanswered first-seen
-                // alerts pile up for the life of the install without this
-                const KEEP_NEW_APP_ALERTS: i64 = 500;
-                let _ = self.conn.execute(
-                    "DELETE FROM alerts WHERE acknowledged = 0 AND kind LIKE '{\"kind\":\"new_app\",%' \
-                     AND id <= (SELECT id FROM alerts WHERE acknowledged = 0 \
-                      AND kind LIKE '{\"kind\":\"new_app\",%' ORDER BY id DESC LIMIT 1 OFFSET ?1)",
-                    params![KEEP_NEW_APP_ALERTS],
-                );
-            }
-            if matches!(kind, AlertKind::Plugin { .. }) {
-                const KEEP_PLUGIN_ALERTS: i64 = 1000;
-                let _ = self.conn.execute(
-                    "DELETE FROM alerts WHERE kind LIKE '{\"kind\":\"plugin\",%' AND id <= \
-                     (SELECT id FROM alerts WHERE kind LIKE '{\"kind\":\"plugin\",%' \
-                      ORDER BY id DESC LIMIT 1 OFFSET ?1)",
-                    params![KEEP_PLUGIN_ALERTS],
-                );
-            }
-        }
         Alert {
             id,
             at_ms,
@@ -1256,33 +1275,18 @@ impl Store {
         let Ok(mut rows) = stmt.query([]) else {
             return Vec::new();
         };
-        // Parse the JSON while SQLite still owns the text. A malformed row
-        // is skipped without losing the other entries in this page.
-        let read = |r: &rusqlite::Row<'_>| -> Option<Alert> {
-            let id = r.get(0).ok()?;
-            let at_ms: i64 = r.get(1).ok()?;
-            let json = r.get_ref(2).ok()?.as_str().ok()?;
-            let acknowledged: i64 = r.get(3).ok()?;
-            let triage: i64 = r.get(4).ok()?;
-            let kind = serde_json::from_str::<AlertKind>(json).ok()?;
-            if promptable_only
-                && !matches!(
-                    kind,
-                    AlertKind::NewApp {
-                        remote: Some(_),
-                        direction: Some(_),
-                        ..
-                    }
-                )
-            {
-                return None;
-            }
-            Some(Alert {
-                id,
-                at_ms: at_ms as u64,
-                kind,
-                acknowledged: acknowledged != 0,
-                triage: AlertTriage::from_code(triage),
+        // a malformed row is skipped without losing the other entries in this page
+        let read = |r: &rusqlite::Row<'_>| {
+            alert_row(r).filter(|alert| {
+                !promptable_only
+                    || matches!(
+                        alert.kind,
+                        AlertKind::NewApp {
+                            remote: Some(_),
+                            direction: Some(_),
+                            ..
+                        }
+                    )
             })
         };
         let mut out = Vec::new();
@@ -1375,55 +1379,17 @@ impl Store {
 
     /// the most recently blocked connections, newest first
     pub fn list_blocked(&self, limit: u32) -> Vec<BlockedConnection> {
-        let row = |r: &rusqlite::Row| {
-            let path: String = r.get(0)?;
-            let addr: String = r.get(1)?;
-            let protocol: String = r.get(3)?;
-            let direction: String = r.get(4)?;
-            let first_ms: i64 = r.get(5)?;
-            let last_ms: i64 = r.get(6)?;
-            let count: i64 = r.get(7)?;
-            Ok(BlockedConnection {
-                app: AppId(path),
-                remote: Endpoint {
-                    addr: addr.parse().unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED)),
-                    port: r.get(2)?,
-                    protocol: if protocol == "udp" { Protocol::Udp } else { Protocol::Tcp },
-                },
-                direction: if direction == "inbound" { Direction::Inbound } else { Direction::Outbound },
-                first_ms: first_ms as u64,
-                last_ms: last_ms as u64,
-                count: count as u64,
-            })
-        };
         let result = self
             .conn
             .prepare_cached(
                 "SELECT path, addr, port, protocol, direction, first_ms, last_ms, count FROM blocked
                  ORDER BY last_ms DESC LIMIT ?1",
             )
-            .and_then(|mut statement| statement.query_map(params![limit], row)?.collect());
+            .and_then(|mut statement| statement.query_map(params![limit], blocked_row)?.collect());
         result.unwrap_or_else(|error| {
             tracing::warn!("could not list blocked connections: {error}");
             Vec::new()
         })
-    }
-
-    /// drop blocked-log rows last seen before the cutoff, then all but the newest
-    pub fn prune_blocked(&self, older_than_ms: u64) {
-        if let Err(e) = self.conn.execute(
-            "DELETE FROM blocked WHERE last_ms < ?1",
-            params![older_than_ms as i64],
-        ) {
-            tracing::warn!("could not prune blocked connections: {e}");
-        }
-        if let Err(e) = self.conn.execute(
-            "DELETE FROM blocked WHERE rowid NOT IN \
-             (SELECT rowid FROM blocked ORDER BY last_ms DESC LIMIT ?1)",
-            params![BLOCKED_KEEP],
-        ) {
-            tracing::warn!("could not bound blocked connections: {e}");
-        }
     }
 
     /// fold lookups drained from the aggregator into the DNS log, stamped
@@ -1462,38 +1428,13 @@ impl Store {
             )
             .and_then(|mut statement| {
                 statement
-                    .query_map(params![limit], |r| {
-                        Ok(DnsLookup {
-                            app: AppId(r.get(0)?),
-                            host: r.get(1)?,
-                            first_ms: r.get::<_, i64>(2)? as u64,
-                            last_ms: r.get::<_, i64>(3)? as u64,
-                            count: r.get::<_, i64>(4)? as u64,
-                        })
-                    })?
+                    .query_map(params![limit], dns_row)?
                     .collect()
             });
         result.unwrap_or_else(|error| {
             tracing::warn!("could not list dns lookups: {error}");
             Vec::new()
         })
-    }
-
-    /// drop dns-log rows last seen before the cutoff, then all but the newest
-    pub fn prune_dns(&self, older_than_ms: u64) {
-        if let Err(e) = self.conn.execute(
-            "DELETE FROM dns_lookups WHERE last_ms < ?1",
-            params![older_than_ms as i64],
-        ) {
-            tracing::warn!("could not prune dns lookups: {e}");
-        }
-        if let Err(e) = self.conn.execute(
-            "DELETE FROM dns_lookups WHERE rowid NOT IN \
-             (SELECT rowid FROM dns_lookups ORDER BY last_ms DESC LIMIT ?1)",
-            params![DNS_KEEP],
-        ) {
-            tracing::warn!("could not bound dns lookups: {e}");
-        }
     }
 
     /// record (or replace) the user's consent for a plugin
@@ -1850,7 +1791,7 @@ mod tests {
     }
 
     #[test]
-    fn blocked_drops_fold_into_one_row_per_remote_and_prune_by_age_and_count() {
+    fn blocked_drops_fold_into_one_row_per_remote() {
         use iris_core::{BlockedConnection, Direction, Endpoint, Protocol};
         let mut store = super::Store::open_in_memory().expect("store");
         let row = |port, protocol, first_ms, last_ms, count| BlockedConnection {
@@ -1869,22 +1810,10 @@ mod tests {
         assert_eq!(rows[0], row(443, Protocol::Tcp, 50, 900, 5));
         assert_eq!(rows[1], row(443, Protocol::Udp, 150, 150, 1));
         assert_eq!(store.list_blocked(1).len(), 1);
-
-        store.prune_blocked(500);
-        assert_eq!(store.list_blocked(10), vec![row(443, Protocol::Tcp, 50, 900, 5)]);
-
-        let many: Vec<_> = (0..super::BLOCKED_KEEP as u64 + 3)
-            .map(|n| row(n as u16 + 1000, Protocol::Tcp, 1000 + n, 1000 + n, 1))
-            .collect();
-        store.record_blocked(&many);
-        store.prune_blocked(0);
-        let kept = store.list_blocked(u32::MAX);
-        assert_eq!(kept.len(), super::BLOCKED_KEEP as usize);
-        assert!(kept.iter().all(|row| row.last_ms >= 1003));
     }
 
     #[test]
-    fn dns_lookups_fold_per_app_and_host_and_prune_by_age_and_count() {
+    fn dns_lookups_fold_per_app_and_host() {
         let mut store = super::Store::open_in_memory().expect("store");
         let rows = |host: &str, count| vec![("c:\\a.exe".to_string(), host.to_string(), count)];
         store.record_dns(&rows("example.com", 3), 100);
@@ -1897,18 +1826,6 @@ mod tests {
         assert_eq!((list[0].app.as_str(), list[0].first_ms, list[0].last_ms, list[0].count), ("c:\\a.exe", 100, 900, 5));
         assert_eq!(list[1].last_ms, 500);
         assert_eq!(store.list_dns(1).len(), 1);
-
-        store.prune_dns(600);
-        assert_eq!(store.list_dns(10).len(), 1);
-
-        let many: Vec<_> = (0..super::DNS_KEEP as u64 + 3)
-            .map(|n| ("c:\\a.exe".to_string(), format!("h{n}.example"), 1))
-            .collect();
-        for (n, row) in many.iter().enumerate() {
-            store.record_dns(std::slice::from_ref(row), 1000 + n as u64);
-        }
-        store.prune_dns(0);
-        assert_eq!(store.list_dns(u32::MAX).len(), super::DNS_KEEP as usize);
     }
 
     use super::*;
@@ -1996,23 +1913,6 @@ mod tests {
         assert_eq!(s.trusted_apps(), vec!["/usr/bin/new-app".to_string()]);
         assert!(s.set_app_decision("/usr/bin/new-app", RuleAction::Block));
         assert!(s.trusted_apps().is_empty());
-    }
-
-    #[test]
-    fn unanswered_first_seen_alerts_keep_only_the_newest() {
-        let s = Store::open_in_memory().unwrap();
-        let first = s.insert_alert(&AlertKind::NewApp { app: AppId::from_path("c:/0.exe"), remote: None, direction: None }, 0);
-        for n in 1..=500 {
-            let app = AppId::from_path(&format!("c:/{n}.exe"));
-            s.insert_alert(&AlertKind::NewApp { app, remote: None, direction: None }, n);
-        }
-        let unanswered: i64 = s
-            .conn
-            .query_row("SELECT COUNT(*) FROM alerts WHERE acknowledged = 0", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(unanswered, 500);
-        let oldest_left: i64 = s.conn.query_row("SELECT MIN(id) FROM alerts", [], |r| r.get(0)).unwrap();
-        assert_eq!(oldest_left, first.id + 1);
     }
 
     #[test]
@@ -2613,64 +2513,5 @@ mod tests {
         let prompts = s.list_prompt_alerts();
         assert_eq!(prompts.len(), 1);
         assert_eq!(prompts[0].id, prompt.id);
-    }
-
-    #[test]
-    fn alert_cutoffs_follow_matching_ids_across_gaps_and_other_kinds() {
-        let s = Store::open_in_memory().unwrap();
-        let other = AlertKind::Plugin { source: "fixture".into(), message: "other".into() };
-        let watch = AlertKind::Watch {
-            reason: iris_core::WatchReason::TrafficSpike,
-            app: None,
-            message: "watch".into(),
-        };
-        let oldest = s.insert_alert(&other, 100);
-        let mut expected = vec![oldest.id];
-        {
-            let other = serde_json::to_string(&other).unwrap();
-            let watch = serde_json::to_string(&watch).unwrap();
-            let mut add = s.conn.prepare(
-                "INSERT INTO alerts(id, at_ms, kind, acknowledged) VALUES (?1, 100, ?2, ?3)",
-            ).unwrap();
-            for n in 1..=1002i64 {
-                add.execute(params![3 * n, other, 1]).unwrap();
-                add.execute(params![3 * n + 1, watch, 0]).unwrap();
-                // Keep 1,000 acknowledged rows and 999 prior watch rows.
-                if n > 2 {
-                    expected.push(3 * n);
-                }
-                if n > 3 {
-                    expected.push(3 * n + 1);
-                }
-            }
-        }
-        expected.push(s.insert_alert(&watch, 1).id);
-        let mut stmt = s.conn.prepare("SELECT id FROM alerts ORDER BY id").unwrap();
-        let ids = stmt.query_map([], |r| r.get::<_, i64>(0)).unwrap()
-            .collect::<Result<Vec<_>, _>>().unwrap();
-        assert_eq!(ids, expected);
-    }
-
-    #[test]
-    fn plugin_alert_history_is_bounded() {
-        let s = Store::open_in_memory().unwrap();
-        for index in 0..1001 {
-            s.insert_alert(
-                &AlertKind::Plugin {
-                    source: "plugin".into(),
-                    message: index.to_string(),
-                },
-                index,
-            );
-        }
-        let count: i64 = s
-            .conn
-            .query_row(
-                "SELECT COUNT(*) FROM alerts WHERE kind LIKE '{\"kind\":\"plugin\",%'",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(count, 1000);
     }
 }
