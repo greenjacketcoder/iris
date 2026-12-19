@@ -1260,6 +1260,16 @@ html {
 .tbl.activity .local {
   color: var(--muted);
 }
+.tbl.activity .process-details td {
+  padding: var(--s2) var(--s3) var(--s2) 48px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+  color: var(--muted);
+}
+.process-details div:first-child {
+  color: var(--text-strong);
+}
 .conn-empty {
   padding-left: 32px !important;
   color: var(--faint);
@@ -1584,6 +1594,12 @@ html {
   font-family: var(--mono);
   font-variant-numeric: tabular-nums;
   font-size: var(--fz-sm);
+}
+.tile .leader {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .tile .sub .dn {
   color: var(--text-strong);

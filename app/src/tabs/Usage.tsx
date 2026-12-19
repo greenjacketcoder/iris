@@ -82,7 +82,7 @@ export function Usage() {
   );
 
   const [opened, setOpened] = createSignal<string>();
-  const [hosts] = createResource(
+  const [hosts, { refetch: retryHosts }] = createResource(
     () => {
       const path = opened();
       // Totals refresh on period changes and reconnects. Remember the open
@@ -90,11 +90,11 @@ export function Usage() {
       if (!path || totals.loading || !totals()?.some((row) => row.app === path)) return;
       return { path, span: span() };
     },
-    async ({ path, span: s }): Promise<HostSummary> => {
+    async ({ path, span: s }): Promise<HostSummary | null> => {
       try {
         return await invoke<HostSummary>("get_host_summary", { path, fromMs: since(s), toMs: Date.now() });
       } catch {
-        return NO_HOSTS;
+        return null;
       }
     },
   );
@@ -148,8 +148,17 @@ export function Usage() {
   const adapterRows = () =>
     byAdapter.loading ? [] : (byAdapter() ?? []).filter((a) => a.bytes.sent + a.bytes.recv > 0);
   const hostSummary = () => (hosts.loading ? NO_HOSTS : hosts() ?? NO_HOSTS);
-  const totalDown = () => list().reduce((n, a) => n + a.recv, 0);
-  const totalUp = () => list().reduce((n, a) => n + a.sent, 0);
+  const traffic = (key: "recv" | "sent") => createMemo(() => {
+    let total = 0;
+    let leader: AppTotal | undefined;
+    for (const row of list()) {
+      total += row[key];
+      if (row[key] > (leader?.[key] ?? 0)) leader = row;
+    }
+    return { total, leader, share: leader ? Math.round(100 * leader[key] / total) : 0 };
+  });
+  const down = traffic("recv");
+  const up = traffic("sent");
   const peak = createMemo(() => list().reduce((m, a) => Math.max(m, a.sent + a.recv), 1));
 
   const [exportErr, setExportErr] = createSignal("");
@@ -223,11 +232,23 @@ export function Usage() {
       </Show>
 
       <div class="tiles">
-        <div class="tile"><div class="k">Downloaded</div><div class="v">{bytes(totalDown())}</div></div>
-        <div class="tile"><div class="k">Uploaded</div><div class="v">{bytes(totalUp())}</div></div>
+        <For each={[down, up]}>
+          {(direction) => (
+            <div class="tile">
+              <div class="k">{direction === down ? "Downloaded" : "Uploaded"}</div>
+              <div class="v">{bytes(direction().total)}</div>
+              <Show when={direction().leader}>
+                {(leader) => <div class="sub leader" title={leader().app}>{direction().share}% · {appName(leader().app)}</div>}
+              </Show>
+            </div>
+          )}
+        </For>
         <div class="tile">
           <div class="k">Top app</div>
           <div class="v" style={{ "font-size": "var(--fz-h)", "font-family": "var(--ui)" }}>{list()[0] ? appName(list()[0].app) : "–"}</div>
+          <Show when={list()[0]}>
+            {(top) => <div class="sub">{bytes(top().sent + top().recv)} combined</div>}
+          </Show>
         </div>
       </div>
 
@@ -287,7 +308,11 @@ export function Usage() {
                 <div class="usage-hosts">
                   <Show
                     when={hostSummary().rows.length > 0}
-                    fallback={<span class="usage-hosts-empty">{hosts.loading ? "Loading hosts…" : "No per-host history for this period yet"}</span>}
+                    fallback={<span class="usage-hosts-empty">
+                      {hosts.loading ? "Loading hosts…" : hosts() === null
+                        ? <>Couldn't load hosts. <button class="btn" onClick={() => void retryHosts()}>Retry</button></>
+                        : "No per-host history for this period yet"}
+                    </span>}
                   >
                     <For each={hostSummary().rows}>
                       {(h) => (

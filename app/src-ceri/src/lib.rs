@@ -8,6 +8,7 @@ mod icon;
 mod ipc;
 mod notify;
 mod prefs;
+mod process;
 mod prompt;
 mod report;
 mod rulectl;
@@ -186,6 +187,7 @@ const MAIN_COMMANDS: &[&str] = &[
     "get_launch_at_login",
     "set_launch_at_login",
     "save_download",
+    "process_parents",
     "app_icon",
     "take_open_alerts",
     "search_history",
@@ -573,6 +575,7 @@ fn commands(app: ceri::App) -> ceri::App {
             ceri::command!(|name: String, contents: String| report::save_download(name, contents)),
         )
         .blocking_json_command("app_icon", ceri::command!(|path: String| icon::app_icon(path)))
+        .blocking_json_command("process_parents", ceri::command!(|pid: u32, path: String| process::parents(pid, path)))
         .blocking_json_command("open_alerts", ceri::command!(|| open_alerts(&handle())))
         .blocking_json_command(
             "take_open_alerts",

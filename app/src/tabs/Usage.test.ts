@@ -30,6 +30,29 @@ afterEach(() => {
 });
 
 describe("Usage selection", () => {
+  it("separates upload and download leaders and retries a failed host lookup", async () => {
+    let failed = false;
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command === "get_usage_totals") return [
+        { app: "/browser", recv: 90, sent: 2 },
+        { app: "/backup", recv: 10, sent: 8 },
+      ];
+      if (command === "get_host_summary") {
+        if (failed) return { rows: [], hidden: 0, peak: 1 };
+        failed = true;
+        throw new Error("offline");
+      }
+      return [];
+    });
+    mount();
+    await vi.waitFor(() => expect(root.textContent).toContain("90% · browser"));
+    expect(root.textContent).toContain("80% · backup");
+    root.querySelector<HTMLButtonElement>(".row.usage")!.click();
+    await vi.waitFor(() => expect(root.textContent).toContain("Couldn't load hosts"));
+    root.querySelector<HTMLButtonElement>(".usage-hosts-empty button")!.click();
+    await vi.waitFor(() => expect(root.textContent).toContain("No per-host history"));
+  });
+
   it("does not display or export the previous period while loading the next", async () => {
     const week = Promise.withResolvers<unknown[]>();
     let day = true;

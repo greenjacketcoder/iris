@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Expand a process in Activity to see its executable path, session downloads and uploads, and up to three levels of parent processes when available.
+- Usage shows the top downloader and uploader and each app's share of traffic in that direction for the selected period.
+
+### Fixed
+- If Iris cannot load an app's host history, Usage now offers a retry instead of reporting an empty history.
+
 ## [0.5.0] - 2026-12-19
 
 First release of this Windows-only fork of [zeo/iris](https://github.com/zeo/iris).

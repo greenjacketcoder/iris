@@ -1,4 +1,5 @@
-import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from "solid-js";
+import { createEffect, createMemo, createResource, createSignal, For, onCleanup, Show, untrack } from "solid-js";
+import { invoke } from "../lib/host";
 import { Key } from "@solid-primitives/keyed";
 import { mountedList } from "../lib/mountedList";
 import { Icon } from "../components/Icon";
@@ -288,7 +289,7 @@ export function Activity() {
                                 <tr class="proc-row" classList={{ off: !procOnline() }} onClick={() => toggleProc(pid)}>
                                   <td>
                                     <div class="proc-cell">
-                                      <button class="chev" classList={{ open: procOpen() }} disabled={proc().conns.length === 0} aria-label="expand">
+                                      <button class="chev" classList={{ open: procOpen() }} aria-expanded={procOpen()} aria-label={`Process details for PID ${pid}`}>
                                         <Icon name="chevron" size={12} />
                                       </button>
                                       <Icon name="cpu" class="proc-ico" size={13} />
@@ -307,6 +308,7 @@ export function Activity() {
                                   <td class="num">{bytes(proc().total.sent + proc().total.recv)}</td>
                                 </tr>
                                 <Show when={procOpen()}>
+                                  <ProcessDetails pid={pid} path={appPath} online={procOnline()} total={proc().total} />
                                   <ConnectionRows conns={proc().conns} onSelect={(conn) => setSel({ app: appPath, conn })} />
                                   <Show when={proc().conns.length === 0}>
                                     <tr class="conn-row"><td colSpan={8} class="conn-empty">no active connections</td></tr>
@@ -330,6 +332,29 @@ export function Activity() {
         {(s) => <ConnDetails app={s.app} conn={s.conn} onClose={() => setSel(null)} />}
       </Show>
     </section>
+  );
+}
+
+function ProcessDetails(props: { pid: number; path: string; online: boolean; total: { sent: number; recv: number } }) {
+  const [parents] = createResource(() => props.online, async () =>
+    invoke<{ pid: number; path: string }[]>("process_parents", { pid: props.pid, path: props.path }).catch(() => []),
+  );
+  return (
+    <tr class="process-details">
+      <td colSpan={8}>
+        <div>{props.path}</div>
+        <div>Downloaded {bytes(props.total.recv)} · Uploaded {bytes(props.total.sent)}</div>
+        <Show when={props.online} fallback="Offline">
+          <Show when={!parents.loading} fallback="Checking parent process…">
+            <For each={parents()} fallback="Parent process unavailable">
+              {(parent, index) => (
+                <div>{index() === 0 ? "Parent" : "Ancestor"} · {parent.path} (PID {parent.pid})</div>
+              )}
+            </For>
+          </Show>
+        </Show>
+      </td>
+    </tr>
   );
 }
 
