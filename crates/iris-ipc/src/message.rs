@@ -39,7 +39,9 @@ use std::net::IpAddr;
 /// v23 adds what a suspicious or threat-feed alert flagged, threat-feed
 /// alerts as watch reasons, "this is fine" and auto-isolation in the
 /// suspicious behaviour switches, and addresses blocked for every app.
-pub const PROTOCOL_VERSION: u32 = 23;
+/// v24 adds the DNS and proxy change watchers and the host name lookup for
+/// alert cards.
+pub const PROTOCOL_VERSION: u32 = 24;
 
 /// conditions that quietly undermine the engine, for the UI to surface
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -356,6 +358,12 @@ pub enum ClientMessage {
         entry: String,
         blocked: bool,
     },
+    /// the host name each address was last looked up as, from the engine's
+    /// own DNS log; never a network lookup. read-only
+    HostNames {
+        req: u64,
+        addrs: Vec<IpAddr>,
+    },
 }
 
 /// a service -> UI message: either an unsolicited push (`Tick`, `Alert`,
@@ -437,4 +445,6 @@ pub enum Reply {
     /// one answer per batch lookup entry, in order: what the feeds say, or
     /// why the entry could not be checked
     FeedLookups(Vec<Result<iris_core::FeedLookup, String>>),
+    /// one entry per asked address, in order; none when iris saw no lookup
+    HostNames(Vec<Option<String>>),
 }

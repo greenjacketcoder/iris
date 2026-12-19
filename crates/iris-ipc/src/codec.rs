@@ -333,4 +333,29 @@ mod tests {
         write_frame(&mut buffer, &found).unwrap();
         assert_eq!(read_frame::<_, ServerMessage>(&mut Cursor::new(buffer)).unwrap(), Some(found));
     }
+
+    #[test]
+    fn host_names_and_the_new_watchers_survive_a_binary_frame() {
+        use crate::message::Reply;
+        let asked = ClientMessage::HostNames { req: 4, addrs: vec!["192.0.2.7".parse().unwrap()] };
+        let mut buffer = Vec::new();
+        write_frame(&mut buffer, &asked).unwrap();
+        assert_eq!(read_frame::<_, ClientMessage>(&mut Cursor::new(buffer)).unwrap(), Some(asked));
+        let named = ServerMessage::Reply { req: 4, result: Reply::HostNames(vec![Some("updates.example".into()), None]) };
+        let mut buffer = Vec::new();
+        write_frame(&mut buffer, &named).unwrap();
+        assert_eq!(read_frame::<_, ServerMessage>(&mut Cursor::new(buffer)).unwrap(), Some(named));
+        for reason in [iris_core::WatchReason::DnsChanged, iris_core::WatchReason::ProxyChanged] {
+            let alert = ServerMessage::Alert(iris_core::Alert {
+                id: 1,
+                at_ms: 0,
+                kind: iris_core::AlertKind::Watch { reason, app: None, message: "m".into(), detail: None },
+                acknowledged: false,
+                triage: iris_core::AlertTriage::New,
+            });
+            let mut buffer = Vec::new();
+            write_frame(&mut buffer, &alert).unwrap();
+            assert_eq!(read_frame::<_, ServerMessage>(&mut Cursor::new(buffer)).unwrap(), Some(alert));
+        }
+    }
 }

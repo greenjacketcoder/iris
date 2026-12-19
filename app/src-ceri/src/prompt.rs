@@ -28,10 +28,12 @@ const WATCH_POLL: Duration = Duration::from_secs(1);
 #[derive(Default)]
 pub struct PromptState {
     count: AtomicUsize,
+    /// the stack's measured height in css pixels, as the page last reported
+    /// it; none before the first report
+    height: Mutex<Option<f64>>,
     visibility_lock: Mutex<()>,
     /// card rectangles in css pixels; everything outside them passes input through
     hit_region: Mutex<Vec<HitRect>>,
-    snoozed: AtomicBool,
     /// a watcher is waiting for exclusive fullscreen or presentation mode to end
     deferred: AtomicBool,
     /// bumped each time a host is built or torn down, so a watcher can tell
@@ -64,6 +66,8 @@ pub struct InfoCard {
 #[derive(serde::Serialize)]
 pub struct PromptCards {
     decisions: Vec<Alert>,
+    /// the host name each decision's address was looked up as, by alert id
+    hosts: std::collections::HashMap<i64, String>,
     info: Vec<InfoCard>,
     error: Option<String>,
 }
@@ -98,8 +102,13 @@ fn current_scale() -> f64 {
 /// the host window's physical size for `count` cards at `scale`. sizing in
 /// physical pixels (css * ratio) lands the CSS viewport at the card's authored
 /// 420px width whatever the surface scale, so the card never clips.
-fn host_size(count: usize, scale: f64) -> (f64, f64) {
-    (CARD_WIDTH * scale, stack_height(count) * scale)
+/// the page's measured `height` wins, capped at the tallest stack, so a short
+/// card never sits in a full card's window; `count` cards of the most a card
+/// may take stand in until it reports
+fn host_size(count: usize, height: Option<f64>, scale: f64) -> (f64, f64) {
+    let measured = height.filter(|height| height.is_finite() && *height > 0.0);
+    let height = measured.map_or_else(|| stack_height(count), |height| height.min(stack_height(MAX_CARDS)));
+    (CARD_WIDTH * scale, height * scale)
 }
 
 /// a decision arrived; surface it unless cards are snoozed
@@ -140,10 +149,11 @@ pub fn mode_changed(app: &ceri::AppHandle) {
     }
 }
 
-/// queue a short-lived card that needs no answer; its id, unless snoozed
+/// queue a short-lived card that needs no answer; its id, unless snoozed or
+/// windows is set to do not disturb
 pub fn push_info(app: &ceri::AppHandle, title: String, body: String, rank: crate::notify::Rank, alert: Option<Alert>) -> Option<u64> {
     let state = &*STATE;
-    if state.snoozed.load(Ordering::Acquire) {
+    if crate::notify::held(&crate::prefs::current(), crate::clock::now_ms(), do_not_disturb) {
         return None;
     }
     let id = state.next_info.fetch_add(1, Ordering::Relaxed);
@@ -209,7 +219,7 @@ fn request_host(app: &ceri::AppHandle) {
 /// build the host if it is down, or tell the live one to re-read its cards
 fn ensure_host(app: &ceri::AppHandle) {
     let state = &*STATE;
-    if state.snoozed.load(Ordering::Acquire) {
+    if snoozed() {
         return;
     }
     let _visibility_guard = state
@@ -226,7 +236,7 @@ fn ensure_host(app: &ceri::AppHandle) {
 
     let monitor = crate::primary_monitor(app);
     let scale = monitor.as_ref().map(crate::monitor_scale).unwrap_or_else(current_scale);
-    let size = host_size(1, scale);
+    let size = host_size(1, None, scale);
     let (width, height) = logical_size(size, monitor.as_ref());
     state
         .hit_region
@@ -234,6 +244,7 @@ fn ensure_host(app: &ceri::AppHandle) {
         .unwrap_or_else(|error| error.into_inner())
         .clear();
     state.count.store(0, Ordering::Release);
+    *state.height.lock().unwrap_or_else(|error| error.into_inner()) = None;
     state.shown.store(false, Ordering::Release);
     let generation = state.generation.fetch_add(1, Ordering::AcqRel) + 1;
     windows.open(WindowConfig {
@@ -287,6 +298,7 @@ fn close_host(app: &ceri::AppHandle, generation: Option<u64>) {
         .unwrap_or_else(|error| error.into_inner())
         .clear();
     state.count.store(0, Ordering::Release);
+    *state.height.lock().unwrap_or_else(|error| error.into_inner()) = None;
     state.shown.store(false, Ordering::Release);
     state.generation.fetch_add(1, Ordering::AcqRel);
     if let Some(windows) = app.windows() {
@@ -355,12 +367,11 @@ pub async fn prompt_cards() -> PromptCards {
     let state = &*STATE;
     // outside Ask nothing waits on an answer, so no decision card shows
     let decisions = if crate::notify::mode() == Some(iris_core::FirewallMode::Ask) { decisions } else { Vec::new() };
-    let set_aside = state.set_aside.lock().unwrap_or_else(|error| error.into_inner());
-    let decisions = newest_per_app(decisions)
-        .into_iter()
-        .filter(|alert| !set_aside.contains(&alert.id))
-        .collect();
-    drop(set_aside);
+    let decisions: Vec<Alert> = {
+        let set_aside = state.set_aside.lock().unwrap_or_else(|error| error.into_inner());
+        newest_per_app(decisions).into_iter().filter(|alert| !set_aside.contains(&alert.id)).collect()
+    };
+    let hosts = decision_hosts(&decisions).await;
     let info = state
         .info
         .lock()
@@ -370,9 +381,27 @@ pub async fn prompt_cards() -> PromptCards {
         .collect();
     PromptCards {
         decisions,
+        hosts,
         info,
         error,
     }
+}
+
+/// names for the decisions' addresses from the engine's DNS log; an address
+/// iris never saw looked up keeps showing as itself
+async fn decision_hosts(decisions: &[Alert]) -> std::collections::HashMap<i64, String> {
+    let asked: Vec<(i64, std::net::IpAddr)> = decisions
+        .iter()
+        .filter_map(|alert| match &alert.kind {
+            iris_core::AlertKind::NewApp { remote: Some(remote), .. } => Some((alert.id, remote.addr)),
+            _ => None,
+        })
+        .collect();
+    if asked.is_empty() {
+        return Default::default();
+    }
+    let names = crate::ipc::host_names(asked.iter().map(|(_, addr)| *addr).collect()).await.unwrap_or_default();
+    asked.into_iter().zip(names).filter_map(|((id, _), name)| Some((id, name?))).collect()
 }
 
 /// one card per app and direction, the newest: answering it decides what that
@@ -442,25 +471,87 @@ fn presentation_blocked() -> bool {
     false
 }
 
-pub fn snoozed() -> bool {
-    STATE.snoozed.load(Ordering::Acquire)
+/// whether windows asks apps to hold notifications: its quiet time, or focus
+/// assist / do not disturb. read once, as a card is about to show
+#[cfg(windows)]
+pub fn do_not_disturb() -> bool {
+    use windows::Win32::UI::Shell::{SHQueryUserNotificationState, QUNS_QUIET_TIME};
+    matches!(unsafe { SHQueryUserNotificationState() }, Ok(state) if state == QUNS_QUIET_TIME) || focus_assist_on()
 }
 
-/// snoozing drops the host and any info cards; resuming surfaces the
-/// decisions that queued meanwhile
-pub fn set_snoozed(app: &ceri::AppHandle, snoozed: bool) {
-    let state = &*STATE;
-    state.snoozed.store(snoozed, Ordering::Release);
-    if snoozed {
-        state
-            .info
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .clear();
+#[cfg(not(windows))]
+pub fn do_not_disturb() -> bool {
+    false
+}
+
+/// focus assist (do not disturb on Windows 11) publishes its profile as a
+/// notification state the shell reads too: 0 off, 1 priority only, 2 alarms only
+#[cfg(windows)]
+fn focus_assist_on() -> bool {
+    #[link(name = "ntdll")]
+    extern "system" {
+        fn NtQueryWnfStateData(
+            state: *const u64,
+            type_id: *const core::ffi::c_void,
+            scope: *const core::ffi::c_void,
+            stamp: *mut u32,
+            buffer: *mut core::ffi::c_void,
+            size: *mut u32,
+        ) -> i32;
+    }
+    // WNF_SHEL_QUIETHOURS_ACTIVE_PROFILE_CHANGED
+    const QUIET_HOURS_PROFILE: u64 = 0x0D83_063E_A3BF_1C75;
+    let (mut stamp, mut profile, mut size) = (0u32, 0u32, std::mem::size_of::<u32>() as u32);
+    let status = unsafe {
+        NtQueryWnfStateData(
+            &QUIET_HOURS_PROFILE,
+            std::ptr::null(),
+            std::ptr::null(),
+            &mut stamp,
+            (&mut profile as *mut u32).cast(),
+            &mut size,
+        )
+    };
+    status >= 0 && size as usize >= std::mem::size_of::<u32>() && profile != 0
+}
+
+pub fn snoozed() -> bool {
+    crate::notify::snoozed_at(&crate::prefs::current(), crate::clock::now_ms())
+}
+
+/// snooze every card until `until_ms`, or resume them with a time already
+/// past. snoozing drops the host and any info cards; resuming, by hand or when
+/// the time comes, surfaces the decisions that queued meanwhile. alerts keep
+/// being recorded throughout
+pub fn snooze_until(app: &ceri::AppHandle, until_ms: u64) {
+    crate::prefs::update(|prefs| prefs.snooze_until_ms = until_ms);
+    if snoozed() {
+        STATE.info.lock().unwrap_or_else(|error| error.into_inner()).clear();
         close_host(app, None);
     } else {
         reconcile(app);
     }
+    snooze_changed(app);
+}
+
+/// reflect the snooze in the tray and the settings page, and wake when it ends.
+/// also called at launch, since a snooze outlives a restart
+pub fn snooze_changed(app: &ceri::AppHandle) {
+    let until = crate::prefs::current().snooze_until_ms;
+    crate::refresh_snooze_menu(app, until);
+    app.emit_to("main", "snooze-changed", until);
+    if !snoozed() {
+        return;
+    }
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(until.saturating_sub(crate::clock::now_ms())));
+        // a later snooze or resume superseded this one
+        if crate::prefs::current().snooze_until_ms == until {
+            reconcile(&handle);
+            snooze_changed(&handle);
+        }
+    });
 }
 
 /// the frontend's measured card rectangles; only these pixels take input. the
@@ -483,7 +574,7 @@ pub fn set_prompt_hit_region(app: ceri::AppHandle, rects: Vec<HitRect>) {
     apply_hit_region(windows);
     if has_cards
         && !state.shown.load(Ordering::Acquire)
-        && !state.snoozed.load(Ordering::Acquire)
+        && !snoozed()
         && !presentation_blocked()
     {
         show_without_focus(windows);
@@ -566,7 +657,7 @@ fn physical_rects(rects: &[HitRect], scale: f64) -> Vec<(i32, i32, i32, i32)> {
 }
 
 /// the page's card count; zero tears the host down
-pub fn resize_connection_prompts(app: ceri::AppHandle, count: usize) {
+pub fn resize_connection_prompts(app: ceri::AppHandle, count: usize, height: Option<f64>) {
     let state = &*STATE;
     let _visibility_guard = state
         .visibility_lock
@@ -581,6 +672,7 @@ pub fn resize_connection_prompts(app: ceri::AppHandle, count: usize) {
     }
     let count = count.min(MAX_CARDS);
     state.count.store(count, Ordering::Release);
+    *state.height.lock().unwrap_or_else(|error| error.into_inner()) = height;
     fit_host(&app, windows, count, None);
     apply_hit_region(windows);
 }
@@ -683,7 +775,8 @@ fn fit_host(app: &ceri::AppHandle, windows: &WindowControl, count: usize, scale:
     let scale = scale
         .or_else(|| monitor.as_ref().map(crate::monitor_scale))
         .unwrap_or_else(current_scale);
-    let size = host_size(count, scale);
+    let height = *STATE.height.lock().unwrap_or_else(|error| error.into_inner());
+    let size = host_size(count, height, scale);
     windows.act(LABEL, WindowAction::PhysicalSize(size.0.round() as u32, size.1.round() as u32));
     if let Some(monitor) = &monitor {
         let (x, y) = corner_position(monitor, size);
@@ -718,7 +811,7 @@ fn trailing_edge(origin: i32, available: u32, extent: f64, margin: i32) -> i32 {
 mod tests {
     use super::{
         any_waiting, corner_position, evict, host_size, newest_per_app, physical_rects, stack_height, trailing_edge,
-        HitRect, InfoCard, MAX_INFO,
+        HitRect, InfoCard, MAX_CARDS, MAX_INFO,
     };
     use crate::notify::Rank;
     use iris_core::FirewallMode;
@@ -826,13 +919,24 @@ mod tests {
             ..ceri::Monitor::default()
         };
         // physical (1903, 969) over the monitor's scale
-        assert_eq!(corner_position(&monitor, host_size(1, 1.5)), (1269, 646));
+        assert_eq!(corner_position(&monitor, host_size(1, None, 1.5)), (1269, 646));
     }
 
     #[test]
     fn scales_the_host_in_physical_pixels() {
-        assert_eq!(host_size(1, 1.5), (630.0, 384.0));
-        assert_eq!(host_size(2, 1.5), (630.0, 783.0));
+        assert_eq!(host_size(1, None, 1.5), (630.0, 384.0));
+        assert_eq!(host_size(2, None, 1.5), (630.0, 783.0));
+    }
+
+    #[test]
+    fn the_host_fits_the_measured_stack() {
+        // one short card: its own height, not a full card's
+        assert_eq!(host_size(1, Some(120.0), 1.5), (630.0, 180.0));
+        // a measured stack never outgrows the most cards the host shows
+        assert_eq!(host_size(3, Some(5000.0), 1.0).1, stack_height(MAX_CARDS));
+        // nothing usable measured: the count stands in
+        assert_eq!(host_size(2, Some(0.0), 1.0).1, stack_height(2));
+        assert_eq!(host_size(2, Some(f64::NAN), 1.0).1, stack_height(2));
     }
 
     #[cfg(windows)]

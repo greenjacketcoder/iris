@@ -108,6 +108,7 @@ fn run_service() -> anyhow::Result<()> {
         let engine = Engine::new();
         let (enrich, panels, supervisor) = crate::plugins::build(store.clone(), engine.clone());
         crate::monitor::spawn(engine.clone(), rules.clone(), store.clone(), enrich.clone());
+        crate::netwatch::spawn(engine.clone(), store.clone());
         tokio::select! {
             r = supervisor.serve() => {
                 tracing::error!("plugin host ended: {r:?}");
