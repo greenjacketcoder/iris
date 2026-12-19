@@ -639,8 +639,16 @@ async fn handle(
                     }
                     ClientMessage::SearchHistory { req, query } => {
                         let store = store.clone();
+                        // the store lock is let go between the logs, so the
+                        // tick and alert writers can run in the gaps
                         let page = tokio::task::spawn_blocking(move || {
-                            store.lock().unwrap_or_else(|e| e.into_inner()).search_history(&query)
+                            let lock = || store.lock().unwrap_or_else(|e| e.into_inner());
+                            let mut search = iris_store::HistorySearch::new(&query);
+                            search.resolve_names(&lock());
+                            for kind in search.kinds() {
+                                search.read(&lock(), kind);
+                            }
+                            search.finish()
                         })
                         .await
                         .unwrap_or_default();

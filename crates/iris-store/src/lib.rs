@@ -16,6 +16,7 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::path::Path;
 
 mod history;
+pub use history::HistorySearch;
 
 const LAST_SEEN_WRITE_INTERVAL_MS: u64 = 60_000;
 
