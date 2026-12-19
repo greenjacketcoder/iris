@@ -6,7 +6,7 @@
 
 use iris_core::{
     AdapterKind, Alert, AlertKind, AlertTriage, AppId, BlockedConnection, DnsLookup, Direction, Endpoint, Granularity,
-    HostUsage, KnownApp, ProposalState, Protocol, Rule, RuleAction, RuleProposal, StatsTick,
+    HostHistory, HostUsage, KnownApp, ProposalState, Protocol, Rule, RuleAction, RuleProposal, StatsTick,
     UsageBucket, UsageQuery,
 };
 use rusqlite::{params, Connection, OptionalExtension};
@@ -170,6 +170,11 @@ ALTER TABLE alerts ADD COLUMN triage INTEGER NOT NULL DEFAULT 0;
 UPDATE alerts SET triage = 1 WHERE acknowledged = 1;
 ";
 
+/// v14: alerts by time, for the graph's drill-down into one moment
+const SCHEMA_V14_ALERT_TIME: &str = "
+CREATE INDEX IF NOT EXISTS alerts_at ON alerts(at_ms);
+";
+
 /// most rows a host breakdown returns, biggest first
 const HOST_USAGE_LIMIT: i64 = 500;
 
@@ -177,7 +182,7 @@ const HOST_USAGE_LIMIT: i64 = 500;
 const BLOCKED_KEEP: i64 = 5000;
 
 /// bump when the schema changes; drives the migration ladder in [`Store::migrate`]
-const SCHEMA_VERSION: i64 = 13;
+const SCHEMA_VERSION: i64 = 14;
 
 /// most DNS lookup rows kept, newest first
 const DNS_KEEP: i64 = 5000;
@@ -452,6 +457,9 @@ impl Store {
         }
         if version < 13 {
             self.conn.execute_batch(SCHEMA_V13_ALERT_TRIAGE)?;
+        }
+        if version < 14 {
+            self.conn.execute_batch(SCHEMA_V14_ALERT_TIME)?;
         }
         if version < SCHEMA_VERSION {
             self.conn
@@ -837,6 +845,36 @@ impl Store {
             tracing::warn!("could not read host usage: {error}");
             Vec::new()
         })
+    }
+
+    /// every host one app has exchanged data with, biggest first, with the
+    /// first and last hour it was seen. walks the app's primary-key range
+    pub fn host_history(&self, app: &AppId) -> Vec<HostHistory> {
+        self.write_unwritten();
+        self.conn
+            .prepare_cached(
+                "SELECT host, MIN(bucket), MAX(bucket), SUM(sent), SUM(recv) FROM host_usage
+                 WHERE path = ?1 GROUP BY host ORDER BY SUM(sent) + SUM(recv) DESC LIMIT ?2",
+            )
+            .and_then(|mut statement| {
+                statement
+                    .query_map(params![app.as_str(), HOST_USAGE_LIMIT], |r| {
+                        Ok(HostHistory {
+                            host: r.get(0)?,
+                            first_ms: r.get::<_, i64>(1)? as u64,
+                            last_ms: r.get::<_, i64>(2)? as u64,
+                            bytes: iris_core::ByteCounts {
+                                sent: r.get::<_, i64>(3)? as u64,
+                                recv: r.get::<_, i64>(4)? as u64,
+                            },
+                        })
+                    })?
+                    .collect()
+            })
+            .unwrap_or_else(|error| {
+                tracing::warn!("could not read host history: {error}");
+                Vec::new()
+            })
     }
 
     /// every host an app has exchanged data with, as recorded so far
@@ -1232,7 +1270,13 @@ impl Store {
         } else {
             "1 = 1"
         };
-        self.list_alerts_where(condition, false)
+        self.list_alerts_where(condition, [], false)
+    }
+
+    /// alerts raised at or after `from_ms` and before `to_ms`, newest first
+    pub fn alerts_between(&self, from_ms: u64, to_ms: u64) -> Vec<Alert> {
+        let (from, to) = (from_ms.min(i64::MAX as u64) as i64, to_ms.min(i64::MAX as u64) as i64);
+        self.list_alerts_where("at_ms >= ?1 AND at_ms < ?2", [from, to], false)
     }
 
     /// pending connection decisions that may be shown in the prompt surface.
@@ -1241,11 +1285,12 @@ impl Store {
     pub fn list_prompt_alerts(&self) -> Vec<Alert> {
         self.list_alerts_where(
             "acknowledged = 0 AND kind LIKE '{\"kind\":\"new_app\",%'",
+            [],
             true,
         )
     }
 
-    fn list_alerts_where(&self, condition: &str, promptable_only: bool) -> Vec<Alert> {
+    fn list_alerts_where(&self, condition: &str, args: impl rusqlite::Params, promptable_only: bool) -> Vec<Alert> {
         let sql = format!(
             "SELECT id, at_ms, kind, acknowledged, triage FROM alerts WHERE {condition} ORDER BY id DESC LIMIT 500"
         );
@@ -1253,7 +1298,7 @@ impl Store {
             Ok(s) => s,
             Err(_) => return Vec::new(),
         };
-        let Ok(mut rows) = stmt.query([]) else {
+        let Ok(mut rows) = stmt.query(args) else {
             return Vec::new();
         };
         // Parse the JSON while SQLite still owns the text. A malformed row
@@ -1821,6 +1866,76 @@ mod tests {
 
         store.prune_usage(2 * hour);
         assert_eq!(store.host_usage(None, 0, 3 * hour).len(), 1);
+    }
+
+    #[test]
+    fn a_minute_window_reads_its_hour_of_hosts_and_nothing_past_it() {
+        use iris_core::{ByteCounts, HostUsage};
+        let mut store = super::Store::open_in_memory().expect("store");
+        let app = super::AppId::from_path("c:\\apps\\game.exe");
+        let row = |host: &str| HostUsage { app: app.clone(), host: host.into(), bytes: ByteCounts { sent: 1, recv: 1 } };
+        let hour = 3_600_000;
+        store.record_host_usage(hour - 1, &[row("before.example")]);
+        store.record_host_usage(hour + 5, &[row("during.example")]);
+        store.record_host_usage(2 * hour, &[row("after.example")]);
+        // the last minute of the hour: hosts are kept per hour, so that hour's
+        // bucket answers, and the next hour's does not
+        let minute = store.host_usage(None, 2 * hour - 60_000, 2 * hour);
+        assert_eq!(minute.iter().map(|r| r.host.as_str()).collect::<Vec<_>>(), ["during.example"]);
+    }
+
+    #[test]
+    fn host_history_sums_each_host_across_hours_with_first_and_last_seen() {
+        use iris_core::{ByteCounts, HostUsage};
+        let mut store = super::Store::open_in_memory().expect("store");
+        let app = super::AppId::from_path("c:\\apps\\game.exe");
+        let other = super::AppId::from_path("c:\\apps\\other.exe");
+        let row = |app: &super::AppId, host: &str, recv| HostUsage {
+            app: app.clone(),
+            host: host.into(),
+            bytes: ByteCounts { sent: 2, recv },
+        };
+        let hour = 3_600_000;
+        store.record_host_usage(hour + 5, &[row(&app, "cdn.example", 10), row(&other, "cdn.example", 999)]);
+        store.record_host_usage(3 * hour + 7, &[row(&app, "cdn.example", 20), row(&app, "203.0.113.9", 500)]);
+
+        let history = store.host_history(&app);
+        assert_eq!(history.len(), 2);
+        assert_eq!(history[0].host, "203.0.113.9");
+        assert_eq!((history[0].first_ms, history[0].last_ms), (3 * hour, 3 * hour));
+        assert_eq!(history[1].host, "cdn.example");
+        assert_eq!((history[1].first_ms, history[1].last_ms), (hour, 3 * hour));
+        assert_eq!(history[1].bytes, ByteCounts { sent: 4, recv: 30 });
+        assert!(store.host_history(&super::AppId::from_path("c:\\none.exe")).is_empty());
+    }
+
+    #[test]
+    fn alerts_between_includes_the_start_and_excludes_the_end() {
+        let s = Store::open_in_memory().unwrap();
+        let kind = |message: &str| AlertKind::Plugin { source: "t".into(), message: message.into() };
+        s.insert_alert(&kind("before"), 59_999);
+        s.insert_alert(&kind("first"), 60_000);
+        s.insert_alert(&kind("last"), 119_999);
+        s.insert_alert(&kind("after"), 120_000);
+        let messages: Vec<String> = s
+            .alerts_between(60_000, 120_000)
+            .into_iter()
+            .map(|alert| match alert.kind {
+                AlertKind::Plugin { message, .. } => message,
+                _ => unreachable!(),
+            })
+            .collect();
+        assert_eq!(messages, ["last", "first"]);
+        assert!(s.alerts_between(0, 0).is_empty());
+        let plan: String = s
+            .conn
+            .query_row(
+                "EXPLAIN QUERY PLAN SELECT id FROM alerts WHERE at_ms >= 1 AND at_ms < 2 ORDER BY id DESC",
+                [],
+                |r| r.get(3),
+            )
+            .unwrap();
+        assert!(plan.contains("alerts_at"), "{plan}");
     }
 
     #[test]

@@ -6,59 +6,100 @@ import { AppIcon } from "../components/AppIcon";
 import { adapterLabel, engine, type AppSample } from "../lib/engine";
 import { rate } from "../lib/format";
 import { fileName } from "../lib/path";
+import { dayLabel, dayWindow, firstDay, isoDay, momentLabel, openMoment, type Granularity } from "../lib/drill";
 
 const RANGES = ["5m", "1h", "24h", "7d"] as const;
 type GraphRange = (typeof RANGES)[number];
 const NO_CONSUMERS = [] as const;
 
-// One pair of byte totals per occupied time bucket, oldest first.
-type GraphBucket = [sent: number, recv: number];
+// Byte totals per occupied time bucket, oldest first.
+type GraphBucket = [start: number, sent: number, recv: number];
 
 // history windows past the live 5m ring come from the usage rollups: pick the
 // bucket granularity, then turn each bucket's byte total back into an average
 // rate (bytes/sec) so the same graph renders history and live data the same way
-const HISTORY: Record<string, { granularity: string; ms: number; widthSec: number }> = {
+const HISTORY: Record<string, { granularity: Granularity; ms: number; widthSec: number }> = {
   "1h": { granularity: "minute", ms: 3_600_000, widthSec: 60 },
   "24h": { granularity: "hour", ms: 86_400_000, widthSec: 3_600 },
   "7d": { granularity: "day", ms: 7 * 86_400_000, widthSec: 86_400 },
 };
+// a picked day plots its hours, the resolution hosts are kept at
+const DAY = { granularity: "hour", widthSec: 3_600 } as const;
+
+interface History {
+  view: string;
+  samples: Sample[];
+  /// each sample's bucket start
+  starts: number[];
+}
 
 
 // the scope: a live, scrolling picture of bandwidth, with the apps driving it
 // right now listed underneath.
 export function Graph() {
   const [range, setRange] = createSignal<GraphRange>("5m");
+  // a picked past day replaces the range while set
+  const [day, setDay] = createSignal<string | null>(null);
+  const view = () => (day() ? `day:${day()}` : range());
+  const pickRange = (r: GraphRange) => {
+    setDay(null);
+    setRange(r);
+  };
+  const pickDay = (value: string) => {
+    if (dayWindow(value, Date.now())) setDay(value);
+  };
+  const granularity = (): Granularity => (day() ? DAY.granularity : HISTORY[range()]?.granularity ?? "minute");
 
   const [history] = createResource(
-    () => ({ range: range(), online: engine.online() }),
-    async ({ range: r }): Promise<{ range: GraphRange; samples: Sample[] }> => {
-      const cfg = HISTORY[r];
-      if (!cfg) return { range: r, samples: [] }; // 5m uses the live ring, not history
+    () => ({ view: view(), day: day(), range: range(), online: engine.online() }),
+    async ({ view: v, day: d, range: r }): Promise<History> => {
       const now = Date.now();
+      const window = d ? dayWindow(d, now) : null;
+      const cfg = d ? { ...DAY, ms: 0 } : HISTORY[r];
+      if (!cfg || (d && !window)) return { view: v, samples: [], starts: [] }; // 5m uses the live ring
       try {
         const buckets = await invoke<GraphBucket[]>("get_graph_usage", {
-          fromMs: now - cfg.ms,
-          toMs: now,
+          fromMs: window ? window[0] : now - cfg.ms,
+          toMs: window ? window[1] : now,
           granularity: cfg.granularity,
         });
-        const samples = buckets.map(([sent, recv]) => ({
+        const samples = buckets.map(([, sent, recv]) => ({
           sent: sent / cfg.widthSec,
           recv: recv / cfg.widthSec,
         }));
-        return { range: r, samples };
+        return { view: v, samples, starts: buckets.map(([start]) => start) };
       } catch {
-        return { range: r, samples: [] };
+        return { view: v, samples: [], starts: [] };
       }
     },
   );
 
   // A refresh retains the last result. Keep it on reconnect, but don't
   // show it or its peak under another window while that one is loading.
-  const series = (): Sample[] => {
-    const selected = range();
-    if (selected === "5m") return engine.ring();
+  const current = (): History | undefined => {
     const result = history();
-    return result?.range === selected ? result.samples : [];
+    return result?.view === view() ? result : undefined;
+  };
+  const series = (): Sample[] => (view() === "5m" ? engine.ring() : current()?.samples ?? []);
+  // the start of a point's bucket. live samples are about a second apart,
+  // newest last, so they open the minute they fall in
+  const startOf = (index: number): number | undefined =>
+    view() === "5m" ? Date.now() - (engine.ring().length - 1 - index) * 1000 : current()?.starts[index];
+  const pick = (index: number) => {
+    const at = startOf(index);
+    if (at !== undefined) openMoment(at, granularity());
+  };
+  const describe = (index: number) => {
+    const at = startOf(index);
+    const sample = series()[index];
+    if (at === undefined || !sample) return "";
+    return `${momentLabel(at, granularity())}: ${rate(sample.recv)} received, ${rate(sample.sent)} sent`;
+  };
+  const today = () => isoDay(Date.now());
+  const yesterday = () => {
+    const d = new Date();
+    d.setDate(d.getDate() - 1);
+    return isoDay(d.getTime());
   };
   // Keep the chart subscribed to every frame for DPR changes, but
   // don't rescan an identical ring or rank an unchanged compact list.
@@ -115,23 +156,41 @@ export function Graph() {
             <For each={RANGES}>
               {(r) => (
                 <button
-                  classList={{ on: range() === r }}
-                  aria-pressed={range() === r}
-                  onClick={() => setRange(r)}
+                  classList={{ on: !day() && range() === r }}
+                  aria-pressed={!day() && range() === r}
+                  onClick={() => pickRange(r)}
                 >
                   {r}
                 </button>
               )}
             </For>
           </div>
+          <div class="seg" role="group" aria-label="day">
+            <For each={[["Today", today], ["Yesterday", yesterday]] as const}>
+              {([label, value]) => (
+                <button classList={{ on: day() === value() }} aria-pressed={day() === value()} onClick={() => pickDay(value())}>
+                  {label}
+                </button>
+              )}
+            </For>
+          </div>
+          <input
+            class="day-pick"
+            type="date"
+            aria-label="Pick a day"
+            min={firstDay(Date.now())}
+            max={today()}
+            value={day() ?? ""}
+            onChange={(event) => pickDay(event.currentTarget.value)}
+          />
         </div>
       </div>
 
-      <BandwidthGraph height={300} data={series} />
+      <BandwidthGraph height={300} data={series} onPick={pick} describe={describe} />
 
       <div class="scope-foot">
         <span class="label">Window</span>
-        <b>{range()}</b>
+        <b>{day() ? dayLabel(day()!, Date.now()) : range()}</b>
         <span class="sp" />
         <span class="label">Peak</span>
         <b>{peak() > 0 ? rate(peak()) : "–"}</b>
