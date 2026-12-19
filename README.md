@@ -126,16 +126,18 @@ Based on upstream Iris 0.3.0. This fork adds, on top:
 
 Still to do: test the threat-feed blocks, the domain-feed and DNS checks, the
 DNS log's per-app attribution and the reworked notification cards with the
-engine running in a VM, and publish this fork's first release. Open
+engine running in a VM. Open
 work is in [GitHub issues](https://github.com/greenjacketcoder/iris/issues).
 
 ## Quick start
 
+**Requires Windows 10 or 11 on an x64 processor (Intel or AMD).**
+32-bit Windows and Windows on ARM are unsupported.
+
 Download the latest `Iris-Setup-<version>.exe` from the
 [Releases page](https://github.com/greenjacketcoder/iris/releases), run it and
 approve the administrator prompt. It installs the app and the background engine
-together. If no release is listed yet, build from source (see
-[Development](#development)).
+together.
 
 - **Updating**: run the newer setup. It stops the engine, replaces both parts
   and starts it again; your rules and history stay.
@@ -146,8 +148,8 @@ together. If no release is listed yet, build from source (see
   run a Windows service named `IrisEngine`, so whichever you install last
   replaces the other, and they can't run side by side.
 - The setup is not code-signed, so Windows SmartScreen may say "Windows
-  protected your PC". Choose **More info**, then **Run anyway**. To check the
-  download first, compare its SHA-256 with `SHA256SUMS.txt` on the release page:
+  protected your PC". Only proceed if you trust the source. Compare the
+  download's SHA-256 with `SHA256SUMS.txt` on the release page using
   `Get-FileHash .\Iris-Setup-<version>.exe`.
 
 If the engine is not running, the app offers to install it.
