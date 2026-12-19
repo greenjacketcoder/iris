@@ -736,6 +736,9 @@ impl RuleStore {
 
     /// add (or replace) a rule for an app, direction, and scope and enforce it now
     pub fn add(&mut self, rule: Rule) -> anyhow::Result<StoredRule> {
+        if rule.scope.remote.is_some_and(|cidr| !cidr.is_valid()) {
+            anyhow::bail!("the address range's prefix is wider than the address");
+        }
         // take each rule in the slot out of force before dropping it, so a
         // failure leaves the store matching what the firewall enforces
         let mut replaced = Vec::new();
@@ -1179,6 +1182,18 @@ pub(crate) mod tests {
         assert!(store.list().is_empty());
         assert!(dir.join("rules.json.corrupt").exists());
         assert!(!dir.join("rules.json").exists());
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_rule_with_a_prefix_wider_than_its_address_is_refused() {
+        let dir = scratch("wide-prefix");
+        let mut store = open(&dir);
+        let remote = iris_core::Cidr { addr: "1.2.3.4".parse().unwrap(), prefix: 200 };
+        let wide = Rule { scope: RuleScope { remote: Some(remote), ..RuleScope::default() }, ..rule(r"C:\apps\a.exe") };
+        assert!(store.add(wide).is_err());
+        assert!(store.list().is_empty());
         drop(store);
         std::fs::remove_dir_all(&dir).unwrap();
     }
