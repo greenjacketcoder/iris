@@ -8,44 +8,6 @@ use std::net::IpAddr;
 
 /// bump when the wire shape changes incompatibly. the UI refuses to drive a
 /// service whose protocol differs, so a partial update never mismatches schemas.
-/// v2 added the enrichment channel (annotations for endpoints/apps); v3 added
-/// the per-adapter breakdown carried in every tick; v4 added plugin management;
-/// v5 added rule proposals and plugin panels.
-/// v6 added durable app inventory and compact host summaries.
-/// v7 added bulk app forget, install state on the inventory, and the delegated
-/// rule-management grant that replaces a UAC prompt per rule change.
-/// v8 separates promptable alerts from decisions deferred during fullscreen.
-/// v9 adds the byte-capture degraded push.
-/// v10 adds rule scopes and lifetimes, and the firewall mode.
-/// v11 adds per-host usage history.
-/// v12 adds network profiles.
-/// v13 adds per-app upload caps.
-/// v14 adds the engine health query.
-/// v15 always sends rule scopes, lifetimes, and profile modes, which bincode
-/// could not decode while they were skipped when empty, and adds data quotas.
-/// v16 adds download caps.
-/// v17 adds per-connection rates.
-/// v18 carries the firewall mode in every tick, adds a totals-only tick
-/// subscription, removes the unused connection list and prompt suppression
-/// messages, lets a prompt answer carry a host scope and a lifetime, adds
-/// the addresses a host name resolved to, adds the blocked-connection log,
-/// lets an app's data quota slow it instead of blocking it, and reports which
-/// outbound-blocking firewall profiles group policy sets.
-/// v19 adds the threat-feed blocklists.
-/// v20 adds feed exceptions, domain feeds, the feed lookup, suspicious
-/// behaviour switches, and alert triage.
-/// v21 adds the localhost-only switch to the suspicious behaviour switches.
-/// v22 adds the batch feed lookup, hash lists and custom feed URLs.
-/// v23 adds what a suspicious or threat-feed alert flagged, threat-feed
-/// alerts as watch reasons, "this is fine" and auto-isolation in the
-/// suspicious behaviour switches, and addresses blocked for every app.
-/// v24 adds the history search, history retention and diagnostics.
-/// v25 adds alerts by time window and an app's host history, for the graph
-/// drill-down.
-/// v26 adds the DNS and proxy change watchers and the host name lookup for
-/// alert cards.
-/// v27 adds the skipped-line count to each feed, and a typed reply for a
-/// connection decision that is no longer pending.
 pub const PROTOCOL_VERSION: u32 = 27;
 
 /// conditions that quietly undermine the engine, for the UI to surface

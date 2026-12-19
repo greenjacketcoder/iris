@@ -18,8 +18,8 @@ export type FeedState = {
   feeds: Feed[];
   auto_refresh: boolean;
   exceptions: string[];
-  // addresses and networks the user blocked for every app; older engines send none
-  blocked?: string[];
+  // addresses and networks the user blocked for every app
+  blocked: string[];
 };
 
 export const listFeeds = () => invoke<FeedState>("list_feeds");

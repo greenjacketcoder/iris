@@ -84,7 +84,7 @@ try {
   /* host events unavailable (tests, plain browser) */
 }
 
-// before 0.2.0 these lived only in this webview's storage
+// webview-only keys from upstream 0.1.x, carried over once so an upgrade keeps them
 const LEGACY_KEYS = ["settings.notifications", "settings.trayGraph", "settings.infoCards"];
 const legacy = (key: string): unknown => {
   try {
@@ -104,7 +104,7 @@ void host<HostPrefs | null>("host_prefs").then((prefs) => {
     setQuietUntil(prefs.quiet_until_ms ?? 0);
     setSnoozeUntil(prefs.snooze_until_ms ?? 0);
   } else {
-    // the host has saved nothing yet: carry over what an older version kept here
+    // the host has saved nothing yet: carry over what 0.1.x kept here
     const notifications = legacy("settings.notifications");
     if (typeof notifications === "boolean") setShowNotifications(notifications);
     const cards = legacy("settings.infoCards");

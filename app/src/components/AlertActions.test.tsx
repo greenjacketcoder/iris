@@ -70,7 +70,7 @@ describe("which actions an alert offers", () => {
   });
 
   it("other alerts get no actions", () => {
-    const quota: Alert = { id: 1, at_ms: 0, acknowledged: false, kind: { kind: "watch", reason: "new_host", app: BOT, message: "m" } };
+    const quota: Alert = { id: 1, at_ms: 0, acknowledged: false, triage: "new", kind: { kind: "watch", reason: "new_host", app: BOT, message: "m", detail: null } };
     const view = mount(quota);
     expect(view.labels()).toEqual([]);
     view.done();

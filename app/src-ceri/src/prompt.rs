@@ -466,22 +466,12 @@ fn presentation_blocked() -> bool {
     )
 }
 
-#[cfg(not(windows))]
-fn presentation_blocked() -> bool {
-    false
-}
-
 /// whether windows asks apps to hold notifications: its quiet time, or focus
 /// assist / do not disturb. read once, as a card is about to show
 #[cfg(windows)]
 pub fn do_not_disturb() -> bool {
     use windows::Win32::UI::Shell::{SHQueryUserNotificationState, QUNS_QUIET_TIME};
     matches!(unsafe { SHQueryUserNotificationState() }, Ok(state) if state == QUNS_QUIET_TIME) || focus_assist_on()
-}
-
-#[cfg(not(windows))]
-pub fn do_not_disturb() -> bool {
-    false
 }
 
 /// focus assist (do not disturb on Windows 11) publishes its profile as a
@@ -636,9 +626,6 @@ fn apply_hit_region(windows: &WindowControl) {
         }
     });
 }
-
-#[cfg(not(windows))]
-fn apply_hit_region(_windows: &WindowControl) {}
 
 /// css rectangles to physical (left, top, right, bottom), dropping empty ones
 fn physical_rects(rects: &[HitRect], scale: f64) -> Vec<(i32, i32, i32, i32)> {

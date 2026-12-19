@@ -734,7 +734,7 @@ mod tests {
             fresh_backlog(&alerts, mode, &prefs, NOW).map(|alert| alert.id).collect()
         };
         assert_eq!(ids(Some(FirewallMode::Notify), 0), vec![1, 2, 3, 4]);
-        // Ask leaves its prompts to the decision cards, as before
+        // Ask leaves its prompts to the decision cards
         assert_eq!(ids(Some(FirewallMode::Ask), 0), vec![2, 3, 4]);
         assert_eq!(ids(Some(FirewallMode::Notify), 3), vec![4]);
         assert!(ids(Some(FirewallMode::Notify), 4).is_empty());

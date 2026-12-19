@@ -361,7 +361,7 @@ export function Threats() {
         </For>
       </div>
 
-      <Show when={(feeds()?.blocked?.length ?? 0) > 0}>
+      <Show when={(feeds()?.blocked.length ?? 0) > 0}>
         <div class="set-group">
           <div class="set-section">Blocked addresses</div>
           <div class="set-row">

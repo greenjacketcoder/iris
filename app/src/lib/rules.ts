@@ -209,8 +209,3 @@ export async function removeRule(id: number): Promise<void> {
   await invoke("rule_remove", { id });
   await refreshRules();
 }
-
-export async function setRuleEnabled(id: number, enabled: boolean): Promise<void> {
-  await invoke("rule_set_enabled", { id, enabled });
-  await refreshRules();
-}

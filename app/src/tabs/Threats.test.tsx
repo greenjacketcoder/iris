@@ -11,7 +11,7 @@ const sections = (host: HTMLElement) => Array.from(host.querySelectorAll(".set-s
 
 it("renders the threat sections in order: lookup first, export last", async () => {
   vi.mocked(invoke).mockImplementation(async (name) => {
-    if (name === "list_feeds") return { feeds: [], auto_refresh: false, exceptions: ["203.0.113.7"] };
+    if (name === "list_feeds") return { feeds: [], auto_refresh: false, exceptions: ["203.0.113.7"], blocked: [] };
     if (name === "heuristics") return { bad_port: true, beaconing: true, dns_long_label: true, dns_random: true, dns_flood: false };
     return null;
   });
@@ -43,7 +43,7 @@ it("checks a pasted list in one engine call and adds and removes lists by URL", 
   const hashes = { ...custom, id: "malwarebazaar", name: "abuse.ch MalwareBazaar file hashes", kind: "hash", url: null, custom: false };
   vi.mocked(invoke).mockReset();
   vi.mocked(invoke).mockImplementation(async (name) => {
-    if (name === "list_feeds") return { feeds: [custom, hashes], auto_refresh: false, exceptions: [] };
+    if (name === "list_feeds") return { feeds: [custom, hashes], auto_refresh: false, exceptions: [], blocked: [] };
     if (name === "feed_lookup_many") return [{ Ok: { feeds: ["custom-1"], exception: null } }, { Err: "bad is not an IP address" }];
     return null;
   });

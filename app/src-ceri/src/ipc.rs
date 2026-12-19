@@ -447,8 +447,7 @@ struct HostRow {
 
 fn host_summary(rows: Vec<iris_core::HostUsage>) -> HostSummary {
     const SHOWN: usize = 12;
-    // Meter scale includes the hidden rows. Round each count like JS Number
-    // before adding, even for values beyond the exact integer range.
+    // the meter scale includes the hidden rows
     let peak = rows
         .iter()
         .map(|r| r.bytes.sent as f64 + r.bytes.recv as f64)
@@ -597,8 +596,7 @@ pub async fn get_usage(
 fn graph_buckets(rows: Vec<UsageBucket>) -> Vec<[f64; 3]> {
     let mut buckets = BTreeMap::<u64, [f64; 2]>::new();
     for row in rows {
-        // Match the old JS Map's Number keys and per-row addition, even
-        // above the safe integer range. The second cast gives an Ord key.
+        // the webview reads keys as f64; the second cast gives an Ord key
         let key = row.bucket_start_ms as f64 as u64;
         let [sent, recv] = buckets.entry(key).or_default();
         *sent += row.bytes.sent as f64;
@@ -701,7 +699,6 @@ fn usage_totals(rows: Vec<UsageBucket>) -> Vec<AppUsageTotal> {
             totals.push(AppUsageTotal::default());
             totals.len() - 1
         });
-        // Preserve the per-row Number rounding of the old JS accumulator.
         totals[slot].sent += row.bytes.sent as f64;
         totals[slot].recv += row.bytes.recv as f64;
     }

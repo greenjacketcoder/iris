@@ -34,6 +34,7 @@ describe("alertsCsv", () => {
         id: 1,
         at_ms: Date.UTC(2026, 0, 2, 3, 4, 5),
         acknowledged: false,
+        triage: "new",
         kind: { kind: "new_app", app: "C:\\apps\\a,b.exe", remote: { addr: "203.0.113.7", port: 443, protocol: "tcp" }, direction: "outbound" },
       },
       { id: 2, at_ms: 0, acknowledged: true, triage: "ignored", kind: { kind: "plugin", source: "p", message: "=cmd|' /C calc'!A0" } },
@@ -63,7 +64,7 @@ describe("history queries", () => {
   });
 
   it("export pages through every matching alert before saving", async () => {
-    const alert = (id: number): Alert => ({ id, at_ms: id, acknowledged: true, kind: { kind: "plugin", source: "p", message: `m${id}` } });
+    const alert = (id: number): Alert => ({ id, at_ms: id, acknowledged: true, triage: "resolved", kind: { kind: "plugin", source: "p", message: `m${id}` } });
     vi.mocked(invoke).mockImplementation(async (command, args) => {
       if (command === "save_download") return "C:\\Downloads\\iris-alerts.csv";
       // other commands (app display names) are not part of this test

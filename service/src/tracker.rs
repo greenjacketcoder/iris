@@ -66,25 +66,10 @@ impl Tracker {
         }
     }
 
-    #[cfg(not(has_platform))]
-    pub fn new(agg: Arc<Mutex<Aggregator>>) -> Self {
-        Tracker {
-            agg,
-            ticks: 0,
-            offline_since: HashMap::new(),
-            conn_history: HashMap::new(),
-            host_usage: Vec::new(),
-        }
-    }
-
     fn snapshot(&mut self) -> Snapshot {
         #[cfg(has_platform)]
         {
             self.conns.by_pid()
-        }
-        #[cfg(not(has_platform))]
-        {
-            HashMap::new()
         }
     }
 
@@ -244,8 +229,6 @@ impl Tracker {
 
             #[cfg(has_platform)]
             let service = self.svc.get(ps.pid).map(|names| names.join(", "));
-            #[cfg(not(has_platform))]
-            let service: Option<String> = None;
 
             let proc = ProcSample {
                 pid: ps.pid,
@@ -429,8 +412,6 @@ mod tests {
         let agg = Arc::new(Mutex::new(Aggregator::new(std::time::Instant::now())));
         #[cfg(has_platform)]
         let mut tracker = Tracker::new(agg, crate::platform::new_map());
-        #[cfg(not(has_platform))]
-        let mut tracker = Tracker::new(agg);
 
         let snapshot = |host: &str| {
             let conn = Conn {
@@ -467,8 +448,6 @@ mod tests {
         let agg = Arc::new(Mutex::new(Aggregator::new(std::time::Instant::now())));
         #[cfg(has_platform)]
         let mut tracker = Tracker::new(agg.clone(), crate::platform::new_map());
-        #[cfg(not(has_platform))]
-        let mut tracker = Tracker::new(agg.clone());
 
         let conn = |last: u8, host: Option<&str>| Conn {
             remote: Endpoint {

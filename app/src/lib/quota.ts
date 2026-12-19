@@ -86,8 +86,8 @@ export async function setQuota(path: string | null, limit: QuotaLimit | null) {
   await refreshQuotas();
 }
 
-// the data plan used to live in this webview's storage; hand it to the engine
-// once, the first time the engine answers without one
+// a data plan upstream 0.1.x left in webview storage goes to the engine once, the first
+// time the engine answers without one
 const LEGACY_CAP = "settings.dataCapGb";
 const LEGACY_DAY = "settings.billingResetDay";
 async function migrateLegacyPlan() {
