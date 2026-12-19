@@ -9,3 +9,4 @@ app/dist
 !.env.example
 .claude
 .vscode
+dist/
