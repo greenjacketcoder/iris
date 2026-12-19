@@ -108,9 +108,7 @@ fn join_windows(args: &[String]) -> Result<String, String> {
 }
 
 #[cfg(windows)]
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
+use iris_core::wide;
 
 #[cfg(all(test, windows))]
 mod tests {

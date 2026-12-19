@@ -123,21 +123,8 @@ impl std::io::Write for RollingLog {
     }
 }
 
-// empty entries are skipped as `EnvFilter` skipped them: `Targets` reads one
-// as every target at trace
-fn log_targets(default: Targets) -> Targets {
-    let from_env = std::env::var("RUST_LOG").ok().and_then(|dirs| {
-        let dirs: Vec<_> = dirs.split(',').filter(|d| !d.is_empty()).collect();
-        if dirs.is_empty() {
-            return Some(Targets::new());
-        }
-        dirs.join(",").parse().ok()
-    });
-    from_env.unwrap_or(default)
-}
-
 fn init_logging(to_file: bool) {
-    let targets = log_targets(Targets::new().with_default(tracing::Level::INFO));
+    let targets = iris_core::log_filter(Targets::new().with_default(tracing::Level::INFO));
     if to_file && paths::ensure_data_dir().is_ok() {
         let dir = paths::log_dir();
         let _ = std::fs::create_dir_all(&dir);
@@ -186,10 +173,7 @@ pub(crate) fn open_rules(store: &Arc<Mutex<Store>>) -> anyhow::Result<Arc<Mutex<
     // a state file restored from its backup, or set aside, is worth a look
     for message in durable::take_notes() {
         let kind = iris_core::AlertKind::Plugin { source: "Iris".into(), message };
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |elapsed| elapsed.as_millis() as u64);
-        store.lock().unwrap_or_else(|error| error.into_inner()).insert_alert(&kind, now);
+        store.lock().unwrap_or_else(|error| error.into_inner()).insert_alert(&kind, iris_core::now_ms());
     }
 
     // the saved firewall mode, notify (allow, then report) unless the user chose

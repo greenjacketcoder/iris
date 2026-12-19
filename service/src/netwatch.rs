@@ -110,11 +110,7 @@ fn start<S: Source + Send + 'static>(
     }
 }
 
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_millis() as u64)
-}
+use iris_core::now_ms;
 
 #[cfg(has_platform)]
 impl Source for crate::platform::DnsWatch {

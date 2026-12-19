@@ -9,7 +9,6 @@ use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::RwLock;
-use std::time::{SystemTime, UNIX_EPOCH};
 use windows::Win32::NetworkManagement::IpHelper::{
     IF_TYPE_ETHERNET_CSMACD, IF_TYPE_IEEE80211, IF_TYPE_PPP, IF_TYPE_PROP_VIRTUAL,
     IF_TYPE_SOFTWARE_LOOPBACK, IF_TYPE_TUNNEL,
@@ -18,12 +17,7 @@ use windows::Win32::NetworkManagement::IpHelper::{
 /// how long a lookup miss must wait before it may trigger another enumeration
 const MISS_REFRESH_MS: u64 = 2_000;
 
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
-}
+use iris_core::now_ms;
 
 pub struct AdapterMap {
     by_ip: RwLock<HashMap<IpAddr, AdapterKind>>,

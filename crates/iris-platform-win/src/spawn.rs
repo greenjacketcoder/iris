@@ -79,9 +79,7 @@ impl Drop for RestrictedChild {
     }
 }
 
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
+use iris_core::wide;
 
 /// a cryptographically-random hex token, used to authenticate a spawned plugin
 /// back to the service. falls back to an empty string only if the OS RNG fails,
