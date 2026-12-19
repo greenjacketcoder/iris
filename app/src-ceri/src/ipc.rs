@@ -188,6 +188,8 @@ pub enum EngineCmd {
     LookupFeedsBatch(Vec<String>),
     AddCustomFeed(String, iris_core::FeedKind),
     RemoveCustomFeed(String),
+    /// block (true) or unblock an address for every app
+    AddressBlock(bool, String),
     SearchHistory(iris_core::HistoryQuery),
     GetRetention,
     SetRetention(iris_core::Retention),
@@ -959,6 +961,7 @@ async fn session(app: &AppHandle, rx: &mut mpsc::Receiver<Command>) -> anyhow::R
                     EngineCmd::LookupFeedsBatch(queries) => ClientMessage::LookupFeedsBatch { req, queries },
                     EngineCmd::AddCustomFeed(url, kind) => ClientMessage::AddCustomFeed { req, url, kind },
                     EngineCmd::RemoveCustomFeed(id) => ClientMessage::RemoveCustomFeed { req, id },
+                    EngineCmd::AddressBlock(blocked, entry) => ClientMessage::SetAddressBlock { req, entry, blocked },
                     EngineCmd::SearchHistory(query) => ClientMessage::SearchHistory { req, query },
                     EngineCmd::GetRetention => ClientMessage::GetRetention { req },
                     EngineCmd::SetRetention(retention) => ClientMessage::SetRetention { req, retention },

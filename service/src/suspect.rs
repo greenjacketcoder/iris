@@ -5,7 +5,7 @@
 //! one is rate limited, and each can be switched off in the Threats tab.
 
 use crate::watch::registrable;
-use iris_core::{AlertKind, AppId, Direction, Heuristics, StatsTick, WatchReason};
+use iris_core::{AlertKind, AppId, Direction, Flagged, Heuristics, Protocol, StatsTick, WatchReason};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::IpAddr;
 
@@ -158,8 +158,13 @@ fn is_intranet_probe(host: &str) -> bool {
         .any(|suffix| host.strip_suffix(suffix).and_then(|rest| rest.strip_suffix('.')).is_some_and(|label| !label.is_empty() && !label.contains('.')))
 }
 
-fn watch(reason: WatchReason, app: &AppId, message: String) -> AlertKind {
-    AlertKind::Watch { reason, app: Some(app.clone()), message }
+fn watch(reason: WatchReason, app: &AppId, message: String, detail: Flagged) -> AlertKind {
+    AlertKind::Watch { reason, app: Some(app.clone()), message, detail: Some(detail) }
+}
+
+/// a looked-up name, for the alert's response actions
+fn named(host: &str) -> Flagged {
+    Flagged { host: Some(host.to_string()), ..Flagged::default() }
 }
 
 impl Suspects {
@@ -172,7 +177,7 @@ impl Suspects {
     }
 
     /// look over one tick's connections for bad ports and beacons
-    pub fn observe_tick(&mut self, tick: &StatsTick, on: Heuristics) -> Vec<AlertKind> {
+    pub fn observe_tick(&mut self, tick: &StatsTick, on: &Heuristics) -> Vec<AlertKind> {
         let mut alerts = Vec::new();
         let mut open = HashSet::new();
         let mut contacted = HashSet::new();
@@ -198,6 +203,12 @@ impl Suspects {
                             "{} connected to {ip} on port {port}, {why}. This may be malware, or a program that really uses that port",
                             app.app.file_name()
                         ),
+                        Flagged {
+                            addr: Some(ip),
+                            remote_port: Some(port),
+                            local_port: (conn.remote.protocol == Protocol::Tcp).then_some(conn.local_port),
+                            ..Flagged::default()
+                        },
                     ));
                 }
             }
@@ -244,11 +255,12 @@ impl Suspects {
                 app.file_name(),
                 (interval + 500) / 1000
             ),
+            Flagged { addr: Some(ip), ..Flagged::default() },
         ))
     }
 
     /// look over lookups the DNS log just took in, as (app path, host)
-    pub fn observe_lookups(&mut self, lookups: &[(String, String)], now: u64, on: Heuristics) -> Vec<AlertKind> {
+    pub fn observe_lookups(&mut self, lookups: &[(String, String)], now: u64, on: &Heuristics) -> Vec<AlertKind> {
         let mut alerts = Vec::new();
         if self.floods.len() > FLOOD_TRACKED_CAP {
             self.floods.retain(|_, (start, _)| now.saturating_sub(*start) < FLOOD_WINDOW_MS);
@@ -273,6 +285,7 @@ impl Suspects {
                                 "{} looked up a name under {domain} with a {long}-character part. Very long names may be data being sent out hidden in DNS",
                                 app.file_name()
                             ),
+                            named(&domain),
                         ));
                     }
                 }
@@ -285,6 +298,7 @@ impl Suspects {
                         "{} looked up {host}, a name that looks randomly made up. Malware may invent names like this to find its controller",
                         app.file_name()
                     ),
+                    named(host),
                 ));
             }
             if on.dns_flood && host != &domain {
@@ -304,6 +318,7 @@ impl Suspects {
                             "{} looked up {FLOOD_NAMES} different names under {domain} within a minute. This may be data being tunneled through DNS",
                             app.file_name()
                         ),
+                        named(&domain),
                     ));
                 }
             }
@@ -333,7 +348,17 @@ mod tests {
     use iris_core::{AppSample, ByteCounts, Conn, ConnState, Endpoint, ProcSample, Protocol};
 
     const ALL: Heuristics =
-        Heuristics { bad_port: true, beaconing: true, dns_long_label: true, dns_random: true, dns_flood: true, quiet_localhost: false };
+        Heuristics {
+            bad_port: true,
+            beaconing: true,
+            dns_long_label: true,
+            dns_random: true,
+            dns_flood: true,
+            quiet_localhost: false,
+            fine: Vec::new(),
+            isolate_bad_port: false,
+            isolate_threat_feed: false,
+        };
 
     fn tick(at_ms: u64, conns: &[(&str, u16, u16)]) -> StatsTick {
         let conns = conns
@@ -389,18 +414,20 @@ mod tests {
     #[test]
     fn a_known_bad_port_alerts_once_and_only_off_the_lan() {
         let mut suspects = Suspects::default();
-        let alerts = suspects.observe_tick(&tick(0, &[("198.51.100.7", 4444, 50000), ("192.168.1.5", 4444, 50001), ("198.51.100.8", 443, 50002)]), ALL);
+        let alerts = suspects.observe_tick(&tick(0, &[("198.51.100.7", 4444, 50000), ("192.168.1.5", 4444, 50001), ("198.51.100.8", 443, 50002)]), &ALL);
         assert_eq!(reasons(&alerts), [WatchReason::SuspiciousPort]);
         let AlertKind::Watch { message, .. } = &alerts[0] else { unreachable!() };
         assert!(message.starts_with("agent.exe connected to 198.51.100.7 on port 4444"), "{message}");
         assert!(message.contains("may be"));
-        assert!(suspects.observe_tick(&tick(1000, &[("198.51.100.9", 4444, 50003)]), ALL).is_empty());
+        let AlertKind::Watch { detail: Some(detail), .. } = &alerts[0] else { unreachable!() };
+        assert_eq!((detail.addr, detail.remote_port, detail.local_port), (Some("198.51.100.7".parse().unwrap()), Some(4444), Some(50000)));
+        assert!(suspects.observe_tick(&tick(1000, &[("198.51.100.9", 4444, 50003)]), &ALL).is_empty());
         let off = Heuristics { bad_port: false, ..ALL };
-        assert!(Suspects::default().observe_tick(&tick(0, &[("198.51.100.7", 4444, 50000)]), off).is_empty());
+        assert!(Suspects::default().observe_tick(&tick(0, &[("198.51.100.7", 4444, 50000)]), &off).is_empty());
     }
 
     /// a fresh connection at each of `times`, gone again the tick after
-    fn run(times: &[u64], on: Heuristics) -> Vec<WatchReason> {
+    fn run(times: &[u64], on: &Heuristics) -> Vec<WatchReason> {
         let mut suspects = Suspects::default();
         let mut found = Vec::new();
         for (n, &at) in times.iter().enumerate() {
@@ -413,14 +440,14 @@ mod tests {
     #[test]
     fn a_steady_check_in_is_beaconing_and_an_irregular_one_is_not() {
         let steady: Vec<u64> = (0..8).map(|n| n * 60_000).collect();
-        assert_eq!(run(&steady, ALL), [WatchReason::Beaconing]);
+        assert_eq!(run(&steady, &ALL), [WatchReason::Beaconing]);
         // a second's jitter either way, as ticks see it
-        assert_eq!(run(&[0, 31_000, 60_000, 91_000, 120_000, 150_000], ALL), [WatchReason::Beaconing]);
-        assert!(run(&[0, 60_000, 100_000, 190_000, 240_000, 330_000, 360_000], ALL).is_empty());
-        assert!(run(&steady[..5], ALL).is_empty(), "five contacts are not enough");
+        assert_eq!(run(&[0, 31_000, 60_000, 91_000, 120_000, 150_000], &ALL), [WatchReason::Beaconing]);
+        assert!(run(&[0, 60_000, 100_000, 190_000, 240_000, 330_000, 360_000], &ALL).is_empty());
+        assert!(run(&steady[..5], &ALL).is_empty(), "five contacts are not enough");
         let fast: Vec<u64> = (0..8).map(|n| n * 5_000).collect();
-        assert!(run(&fast, ALL).is_empty(), "under ten seconds is a busy app, not a beacon");
-        assert!(run(&steady, Heuristics { beaconing: false, ..ALL }).is_empty());
+        assert!(run(&fast, &ALL).is_empty(), "under ten seconds is a busy app, not a beacon");
+        assert!(run(&steady, &Heuristics { beaconing: false, ..ALL }).is_empty());
     }
 
     #[test]
@@ -429,8 +456,8 @@ mod tests {
         for n in 0..8u64 {
             let mut cdn = tick(n * 60_000, &[("203.0.113.7", 443, 40000 + n as u16)]);
             cdn.apps[0].processes[0].conns[0].host = Some("a1.dl.delivery.mp.microsoft.com".into());
-            assert!(suspects.observe_tick(&cdn, ALL).is_empty());
-            assert!(suspects.observe_tick(&tick(n * 60_000 + 1000, &[]), ALL).is_empty());
+            assert!(suspects.observe_tick(&cdn, &ALL).is_empty());
+            assert!(suspects.observe_tick(&tick(n * 60_000 + 1000, &[]), &ALL).is_empty());
         }
     }
 
@@ -438,7 +465,7 @@ mod tests {
     fn a_connection_held_open_is_one_contact() {
         let mut suspects = Suspects::default();
         for n in 0..10 {
-            assert!(suspects.observe_tick(&tick(n * 60_000, &[("203.0.113.7", 443, 40000)]), ALL).is_empty());
+            assert!(suspects.observe_tick(&tick(n * 60_000, &[("203.0.113.7", 443, 40000)]), &ALL).is_empty());
         }
     }
 
@@ -471,21 +498,21 @@ mod tests {
             "outlook.office365.com",
             "login.microsoftonline.com",
         ] {
-            assert!(Suspects::default().observe_lookups(&lookups(&[benign]), 0, ALL).is_empty(), "{benign}");
+            assert!(Suspects::default().observe_lookups(&lookups(&[benign]), 0, &ALL).is_empty(), "{benign}");
         }
         for dga in ["xjwqkzpvbrtnmhgf.com", "qwhkzrtplmnbvcx.net", "kq3v9zjx7wp2rtnb.biz", "plmzdtrkqwvb.ru"] {
-            let found = reasons(&Suspects::default().observe_lookups(&lookups(&[dga]), 0, ALL));
+            let found = reasons(&Suspects::default().observe_lookups(&lookups(&[dga]), 0, &ALL));
             assert_eq!(found, [WatchReason::DnsRandomName], "{dga}");
         }
-        assert!(Suspects::default().observe_lookups(&lookups(&["xjwqkzpvbrtnmhgf.com"]), 0, Heuristics { dns_random: false, ..ALL }).is_empty());
+        assert!(Suspects::default().observe_lookups(&lookups(&["xjwqkzpvbrtnmhgf.com"]), 0, &Heuristics { dns_random: false, ..ALL }).is_empty());
     }
 
     #[test]
     fn chrome_intranet_probes_under_a_local_suffix_are_not_random_names() {
         for probe in ["xjwqkzpvbrtnmhgf.lan", "xjwqkzpvbrtnmhgf.local.", "xjwqkzpvbrtnmhgf.home.arpa", "xjwqkzpvbrtnmhgf.localdomain"] {
-            assert!(Suspects::default().observe_lookups(&lookups(&[probe]), 0, ALL).is_empty(), "{probe}");
+            assert!(Suspects::default().observe_lookups(&lookups(&[probe]), 0, &ALL).is_empty(), "{probe}");
         }
-        let deeper = reasons(&Suspects::default().observe_lookups(&lookups(&["xjwqkzpvbrtnmhgf.corp.lan"]), 0, ALL));
+        let deeper = reasons(&Suspects::default().observe_lookups(&lookups(&["xjwqkzpvbrtnmhgf.corp.lan"]), 0, &ALL));
         assert_eq!(deeper, [WatchReason::DnsRandomName]);
     }
 
@@ -494,9 +521,9 @@ mod tests {
         let long = format!("{}.t.example.com", "a".repeat(51));
         let fine = format!("{}.t.example.com", "a".repeat(50));
         let mut suspects = Suspects::default();
-        assert!(suspects.observe_lookups(&lookups(&[&fine]), 0, ALL).is_empty());
-        assert_eq!(reasons(&suspects.observe_lookups(&lookups(&[&long]), 0, ALL)), [WatchReason::DnsLongName]);
-        assert!(suspects.observe_lookups(&lookups(&[&format!("b{long}")]), 0, ALL).is_empty());
+        assert!(suspects.observe_lookups(&lookups(&[&fine]), 0, &ALL).is_empty());
+        assert_eq!(reasons(&suspects.observe_lookups(&lookups(&[&long]), 0, &ALL)), [WatchReason::DnsLongName]);
+        assert!(suspects.observe_lookups(&lookups(&[&format!("b{long}")]), 0, &ALL).is_empty());
     }
 
     #[test]
@@ -504,13 +531,13 @@ mod tests {
         let names: Vec<String> = (0..FLOOD_NAMES).map(|n| format!("q{n}.t.example.com")).collect();
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
         let mut suspects = Suspects::default();
-        assert!(suspects.observe_lookups(&lookups(&names[..FLOOD_NAMES - 1]), 0, ALL).is_empty());
-        assert_eq!(reasons(&suspects.observe_lookups(&lookups(&names[FLOOD_NAMES - 1..]), 30_000, ALL)), [WatchReason::DnsFlood]);
+        assert!(suspects.observe_lookups(&lookups(&names[..FLOOD_NAMES - 1]), 0, &ALL).is_empty());
+        assert_eq!(reasons(&suspects.observe_lookups(&lookups(&names[FLOOD_NAMES - 1..]), 30_000, &ALL)), [WatchReason::DnsFlood]);
         // spread over more than a minute, the same names are no flood
         let mut slow = Suspects::default();
-        assert!(slow.observe_lookups(&lookups(&names[..FLOOD_NAMES / 2]), 0, ALL).is_empty());
-        assert!(slow.observe_lookups(&lookups(&names[FLOOD_NAMES / 2..]), 61_000, ALL).is_empty());
-        assert!(Suspects::default().observe_lookups(&lookups(&names), 0, Heuristics { dns_flood: false, ..ALL }).is_empty());
+        assert!(slow.observe_lookups(&lookups(&names[..FLOOD_NAMES / 2]), 0, &ALL).is_empty());
+        assert!(slow.observe_lookups(&lookups(&names[FLOOD_NAMES / 2..]), 61_000, &ALL).is_empty());
+        assert!(Suspects::default().observe_lookups(&lookups(&names), 0, &Heuristics { dns_flood: false, ..ALL }).is_empty());
     }
 
     #[test]

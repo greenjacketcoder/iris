@@ -322,12 +322,16 @@ impl RuleStore {
     }
 
     pub fn heuristics(&self) -> iris_core::Heuristics {
-        self.heuristics
+        self.heuristics.clone()
     }
 
-    /// switch suspicious-behaviour checks on or off. they only warn, so this
-    /// needs no elevation
+    /// switch suspicious-behaviour checks on or off, and keep the user's
+    /// "this is fine" answers and auto-isolation choices. the server decides
+    /// which changes need elevation
     pub fn set_heuristics(&mut self, heuristics: iris_core::Heuristics) -> anyhow::Result<()> {
+        if heuristics.fine.len() > iris_core::FINE_MAX {
+            anyhow::bail!("there are already {} apps marked fine", iris_core::FINE_MAX);
+        }
         write_atomic(&heuristics_path(&self.path), &serde_json::to_vec(&heuristics)?)?;
         self.heuristics = heuristics;
         Ok(())
@@ -415,6 +419,17 @@ impl RuleStore {
         })
     }
 
+    /// block an address or network for every app, or lift that block. put
+    /// back if the firewall refuses the rebuilt filters
+    pub fn set_address_block(&mut self, entry: &str, blocked: bool) -> anyhow::Result<()> {
+        if !self.feeds.set_blocked(entry, blocked)? {
+            return Ok(());
+        }
+        self.apply_feeds().inspect_err(|_| {
+            let _ = self.feeds.set_blocked(entry, !blocked);
+        })
+    }
+
     pub fn set_feed_refresh(&mut self, enabled: bool) -> anyhow::Result<()> {
         self.feeds.set_auto_refresh(enabled)
     }
@@ -434,7 +449,7 @@ impl RuleStore {
         let Some(wfp) = self.wfp.as_mut() else {
             anyhow::bail!("firewall enforcement is unavailable");
         };
-        wfp.set_feed_blocks(self.feeds.ranges())?;
+        wfp.set_feed_blocks(self.feeds.enforced())?;
         Ok(())
     }
 
@@ -483,7 +498,7 @@ impl RuleStore {
                 if let Some(app) = reached.app.as_ref().filter(|_| blocks) {
                     self.block_for_quota(app, reached.until_ms);
                 }
-                AlertKind::Watch { reason: WatchReason::Quota, app: reached.app.clone(), message: reached.message() }
+                AlertKind::Watch { detail: None, reason: WatchReason::Quota, app: reached.app.clone(), message: reached.message() }
             })
             .collect();
         self.sync_throttles(now_ms);
@@ -1174,10 +1189,30 @@ pub(crate) mod tests {
         let dir = scratch("heuristics");
         let mut store = open(&dir);
         assert_eq!(store.heuristics(), iris_core::Heuristics::default());
-        let off = iris_core::Heuristics { beaconing: false, ..iris_core::Heuristics::default() };
-        store.set_heuristics(off).unwrap();
+        let fine = iris_core::Fine { app: AppId::from_path("C:/a.exe"), check: WatchReason::Beaconing };
+        let off = iris_core::Heuristics { beaconing: false, fine: vec![fine.clone()], isolate_bad_port: true, ..iris_core::Heuristics::default() };
+        store.set_heuristics(off.clone()).unwrap();
+        let too_many = iris_core::Heuristics { fine: vec![fine; iris_core::FINE_MAX + 1], ..iris_core::Heuristics::default() };
+        assert!(store.set_heuristics(too_many).is_err());
         drop(store);
         assert_eq!(open(&dir).heuristics(), off);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn an_address_block_reaches_the_firewall_and_is_taken_back_if_refused() {
+        let dir = scratch("address-block");
+        let mut store = open(&dir);
+        store.set_address_block("198.51.100.9", true).unwrap();
+        assert_eq!(firewall(&mut store).feed_ranges, 1);
+        assert!(!store.feed_hit(&"198.51.100.9".parse().unwrap()), "not a threat-feed listing");
+        firewall(&mut store).fail_next_feed_blocks = true;
+        assert!(store.set_address_block("203.0.113.9", true).is_err());
+        assert_eq!(store.feeds().blocked, ["198.51.100.9/32"], "the refused block is taken back");
+        store.set_address_block("198.51.100.9", false).unwrap();
+        assert_eq!(firewall(&mut store).feed_ranges, 0);
+        drop(store);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

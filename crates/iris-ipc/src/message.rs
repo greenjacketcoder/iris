@@ -36,8 +36,11 @@ use std::net::IpAddr;
 /// behaviour switches, and alert triage.
 /// v21 adds the localhost-only switch to the suspicious behaviour switches.
 /// v22 adds the batch feed lookup, hash lists and custom feed URLs.
-/// v23 adds the history search, history retention and diagnostics.
-pub const PROTOCOL_VERSION: u32 = 23;
+/// v23 adds what a suspicious or threat-feed alert flagged, threat-feed
+/// alerts as watch reasons, "this is fine" and auto-isolation in the
+/// suspicious behaviour switches, and addresses blocked for every app.
+/// v24 adds the history search, history retention and diagnostics.
+pub const PROTOCOL_VERSION: u32 = 24;
 
 /// conditions that quietly undermine the engine, for the UI to surface
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -316,8 +319,8 @@ pub enum ClientMessage {
     GetHeuristics {
         req: u64,
     },
-    /// switch suspicious-behaviour checks. they only warn, so this is not
-    /// privileged
+    /// switch suspicious-behaviour checks. turning one on is not privileged;
+    /// turning one off, marking an app fine, or changing auto-isolation is
     SetHeuristics {
         req: u64,
         heuristics: Heuristics,
@@ -356,6 +359,13 @@ pub enum ClientMessage {
     RemoveCustomFeed {
         req: u64,
         id: String,
+    },
+    /// block an address or network for every app in both directions, or lift
+    /// that block. privileged
+    SetAddressBlock {
+        req: u64,
+        entry: String,
+        blocked: bool,
     },
     /// one page of the alert, blocked and DNS logs. read-only
     SearchHistory {

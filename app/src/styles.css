@@ -2025,7 +2025,7 @@ html {
 .protect-table th:nth-child(1) { width: 25%; }
 .protect-table th:nth-child(2) { width: 68px; }
 .protect-table th:nth-child(3),
-.protect-table th:nth-child(4) { width: 100px; }
+.protect-table th:nth-child(4) { width: calc(108px + 2 * var(--s3)); } /* the 108px .decision-select plus cell padding */
 .protect-table th:nth-child(5) { width: 21%; }
 .protect-table th:nth-child(6),
 .protect-table th:nth-child(7),
@@ -2671,6 +2671,38 @@ html {
 }
 .alert-triage-btn:hover {
   color: var(--text-strong);
+}
+/* response actions on a suspicious or threat-feed alert */
+.alert-actions {
+  margin-top: var(--s2);
+  cursor: default;
+}
+.alert-action-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1);
+}
+.alert-isolated {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  margin-bottom: var(--s2);
+  color: var(--text);
+}
+.alert-actions .alert-triage-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+.prompt-actions {
+  padding: 0 var(--s4) var(--s3);
+  font-size: var(--fz-sm);
+}
+.prompt-actions .alert-actions {
+  margin-top: 0;
+}
+.prompt-actions .alert-triage-btn {
+  height: 24px;
+  padding: 0 var(--s2);
 }
 .alert-decision-error {
   margin-top: var(--s2);

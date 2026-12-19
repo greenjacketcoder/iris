@@ -19,8 +19,48 @@ and keeps a history of how much each one uses. Nothing leaves your machine.
 </div>
 
 <p align="center">
-  <img src="docs/activity.png" alt="Activity: live per-app traffic" width="820"><br>
-  <img src="docs/graph.png" alt="Graph: bandwidth over time, per adapter" width="820">
+  <img src="docs/protect.png" alt="Protect: every app with its internet switch and inbound and outbound rules" width="820"><br>
+  <sub>Protect: every app, its internet switch, and its inbound and outbound rules</sub>
+</p>
+
+<p align="center">
+  <img src="docs/activity.png" alt="Activity: live per-app traffic, one app expanded to its processes" width="820"><br>
+  <sub>Activity: live traffic per app, down to each process</sub>
+</p>
+
+<p align="center">
+  <img src="docs/graph.png" alt="Graph: download and upload over time, per adapter" width="820"><br>
+  <sub>Graph: download and upload over time, per adapter</sub>
+</p>
+
+<p align="center">
+  <img src="docs/usage.png" alt="Usage: data plan, totals per adapter and per app" width="820"><br>
+  <sub>Usage: the data plan and what each app used</sub>
+</p>
+
+<p align="center">
+  <img src="docs/alerts.png" alt="Alerts: new apps, threat-feed blocks and suspicious behaviour" width="820"><br>
+  <sub>Alerts: new apps, threat-feed blocks and suspicious behaviour</sub>
+</p>
+
+<p align="center">
+  <img src="docs/threats.png" alt="Threats: look up an address and manage the threat feeds" width="820"><br>
+  <sub>Threats: look up an address and switch the threat feeds</sub>
+</p>
+
+<p align="center">
+  <img src="docs/settings.png" alt="Settings: display and notification options" width="820"><br>
+  <sub>Settings</sub>
+</p>
+
+<p align="center">
+  <img src="docs/notifications.png" alt="Notification cards: a threat-feed block above a card for three new apps" width="452"><br>
+  <sub>Notification cards: urgent ones stay on top; new apps are grouped into one card</sub>
+</p>
+
+<p align="center">
+  <img src="docs/protect-light.png" alt="Protect in the light theme" width="820"><br>
+  <sub>The light theme</sub>
 </p>
 
 ---
@@ -66,11 +106,20 @@ work is in [GitHub issues](https://github.com/greenjacketcoder/iris/issues).
 
 ## Quick start
 
-No release of this fork has been published yet, so build from source (see
-[Development](#development)). Once there is one, download it from the
-[Releases page](https://github.com/greenjacketcoder/iris/releases) and run the
-setup: it installs the app and the background engine together. If the engine
-is not running, the app offers to install it.
+Download the latest `Iris-Setup-<version>.exe` from the
+[Releases page](https://github.com/greenjacketcoder/iris/releases), run it and
+approve the administrator prompt. It installs the app and the background engine
+together. If no release is listed yet, build from source (see
+[Development](#development)).
+
+- **Updating**: run the newer setup. It stops the engine, replaces both parts
+  and starts it again; your rules and history stay.
+- **Uninstalling**: Settings, Apps, Iris. It removes the engine and every Iris
+  firewall filter, and asks whether to keep your rules and history.
+- The setup is not code-signed, so Windows SmartScreen may warn before it runs.
+  Each release lists SHA-256 checksums in `SHA256SUMS.txt`.
+
+If the engine is not running, the app offers to install it.
 
 **It starts in Notify mode.** Every app keeps working and Iris reports each
 new one, grouping apps that show up together into one card, so installing it
@@ -130,14 +179,21 @@ iris-engine.exe --clear-firewall
   domains, URLs) and MD5, SHA-1 or SHA-256 file hashes against hash lists you
   import (abuse.ch MalwareBazaar exports need a personal key, so there is no
   download for them). You can add up to 10 address or domain lists of your
-  own by their https URL.
+  own by their https URL. Addresses you block from an alert are listed there
+  too, with a Remove button.
 - **Suspicious behaviour**: alerts, labelled Suspicious, when an app connects
   out to a port malware is known for (1337, 4444, 5555, 6667, 12345, 31337),
   checks in with one server like clockwork (six or more contacts 10 seconds to
   an hour apart, within 10%), or looks up DNS names with a part over 50
   characters, names that look randomly made up, or 60 different names under
   one domain in a minute. They are guesses and say so; each check has its own
-  switch in the Threats tab, on by default.
+  switch in the Threats tab, on by default. Each suspicious or threat-feed
+  alert, and its card, can isolate the app for an hour, block it, block the
+  address for every app (for a DNS alert, the addresses the name resolved
+  to, since Iris filters by address), cut the live connection, or mark the
+  app fine for that check. Known-bad ports and threat-feed hits can also
+  isolate the app on their own, off by default; Windows, its service host and
+  Iris itself are never isolated.
 - **Triage**: mark alerts new, resolved or ignored, and filter by state.
   Reading an alert resolves it.
 - **DNS log**: which app looked up which host name, when, and how often.
@@ -268,6 +324,10 @@ cd app && pnpm test && pnpm build                    # frontend tests and types
 ```
 
 CI runs all of these on every push. Details in [CONTRIBUTING.md](CONTRIBUTING.md).
+
+`installer\build.ps1` builds everything and writes the setup, a portable zip
+and `SHA256SUMS.txt` to `dist\`; it needs Inno Setup 6
+(`winget install JRSoftware.InnoSetup`), or pass `-StageOnly` to skip the setup.
 
 ## Requirements
 
