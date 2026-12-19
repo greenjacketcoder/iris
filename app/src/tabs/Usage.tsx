@@ -1,4 +1,5 @@
-import { createEffect, createMemo, createResource, createSignal, For, Show } from "solid-js";
+import { createEffect, createMemo, createResource, createSignal, For, onMount, Show } from "solid-js";
+import { appName, refreshKnownApps } from "../lib/apps";
 import { invoke, revealItemInDir } from "../lib/host";
 import { Icon } from "../components/Icon";
 import { AppIcon } from "../components/AppIcon";
@@ -48,6 +49,7 @@ function since(span: Span): number {
 
 // historical data usage per app, backed by the SQLite rollup store.
 export function Usage() {
+  onMount(() => void refreshKnownApps());
   const [span, setSpan] = persisted<Span>("usage.span", "day");
 
   // key on the engine's online state too, so history loads once the service
@@ -228,7 +230,7 @@ export function Usage() {
         <div class="tile"><div class="k">Uploaded</div><div class="v">{bytes(totalUp())}</div></div>
         <div class="tile">
           <div class="k">Top app</div>
-          <div class="v" style={{ "font-size": "var(--fz-h)" }}>{list()[0] ? fileName(list()[0].app) : "–"}</div>
+          <div class="v" style={{ "font-size": "var(--fz-h)", "font-family": "var(--ui)" }}>{list()[0] ? appName(list()[0].app) : "–"}</div>
         </div>
       </div>
 
@@ -275,7 +277,7 @@ export function Usage() {
               >
                 <AppIcon path={a.app} />
                 <div class="meta">
-                  <span class="name">{fileName(a.app)}</span>
+                  <span class="name">{appName(a.app)}</span>
                   <div class="meter"><span style={{ width: `${((a.sent + a.recv) / peak()) * 100}%` }} /></div>
                 </div>
                 <span class="grow" />

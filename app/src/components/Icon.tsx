@@ -29,6 +29,14 @@ const paths: Record<string, () => JSX.Element> = {
       <circle cx="8" cy="8" r="2.1" />
     </>
   ),
+  target: () => (
+    <>
+      <circle cx="8" cy="8" r="5.6" />
+      <circle cx="8" cy="8" r="2" />
+      <path d="M8 1v2.4M8 12.6V15M1 8h2.4M12.6 8H15" />
+    </>
+  ),
+  flag: () => <path d="M3.5 14.5V2M3.5 2.6h8.2l-1.9 3 1.9 3H3.5" />,
   globe: () => (
     <>
       <circle cx="8" cy="8" r="6.2" />

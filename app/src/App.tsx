@@ -31,7 +31,7 @@ const TABS: Tab[] = [
   { id: "graph", label: "Graph", icon: "graph", view: Graph },
   { id: "usage", label: "Usage", icon: "clock", view: Usage },
   { id: "alerts", label: "Alerts", icon: "bell", view: Alerts },
-  { id: "threats", label: "Threats", icon: "eye", view: Threats },
+  { id: "threats", label: "Threats", icon: "target", view: Threats },
   { id: "plugins", label: "Plugins", icon: "plug", view: Plugins },
   { id: "settings", label: "Settings", icon: "settings", view: Settings },
 ];
@@ -266,13 +266,10 @@ export function App() {
       <footer class="sb">
         <span class="cell">
           <span class="lamp" classList={{ live: engine.online(), off: !engine.online() }} />
-          engine <b>{engine.online() ? "online" : "offline"}</b>
-        </span>
-        <span class="cell">
-          section <b>{current().label}</b>
+          {engine.online() ? "Engine running" : "Engine not running"}
         </span>
         <span class="sp" />
-        <span class="cell">iris v{__APP_VERSION__}</span>
+        <span class="cell">Iris {__APP_VERSION__}</span>
       </footer>
     </div>
   );

@@ -10,7 +10,6 @@ import {
   blockedSummary,
   dayRange,
   decideAlert,
-  fileName,
   initAlerts,
   inRange,
   listBlocked,
@@ -27,6 +26,8 @@ import {
 } from "../lib/alerts";
 import { persisted } from "../lib/persist";
 import { addException, feedAlertTarget, isAddress } from "../lib/feeds";
+import { appName, refreshKnownApps } from "../lib/apps";
+import { sentence } from "../lib/format";
 
 const FILTERS = ["all", "new apps", "blocks", "dns", "flags"] as const;
 const TRIAGE_FILTERS = ["any", "new", "resolved", "ignored"] as const;
@@ -74,6 +75,7 @@ export function Alerts() {
   onMount(() => {
     initAlerts();
     refreshAlerts();
+    void refreshKnownApps();
     visibleClock(30_000, setNow, { since: now() });
   });
 
@@ -209,8 +211,8 @@ export function Alerts() {
   const flagRow = (a: Alert, k: Extract<Alert["kind"], { kind: "plugin" }>) => (
     <div class="row alert" classList={{ unread: !a.acknowledged }} onClick={() => ackAlert(a.id)}>
       <span class="unread-dot" />
-      <span class="alert-badge block">
-        <Icon name="eye" size={13} />
+      <span class="alert-badge flag">
+        <Icon name="flag" />
       </span>
       <div class="alert-body">{k.message}</div>
       <Show when={feedAlertTarget(a)}>
@@ -247,8 +249,8 @@ export function Alerts() {
   const watchRow = (a: Alert, k: Extract<Alert["kind"], { kind: "watch" }>) => (
     <div class="row alert" classList={{ unread: !a.acknowledged }} onClick={() => ackAlert(a.id)}>
       <span class="unread-dot" />
-      <span class="alert-badge block">
-        <Icon name="eye" size={13} />
+      <span class="alert-badge">
+        <Icon name="eye" />
       </span>
       <Show when={k.app}>{(path) => <AppIcon path={path()} />}</Show>
       <div class="alert-body">{k.message}</div>
@@ -266,11 +268,11 @@ export function Alerts() {
     <div class="row alert">
       <span class="unread-dot" />
       <span class="alert-badge block">
-        <Icon name="block" size={13} />
+        <Icon name="block" />
       </span>
       <AppIcon path={b().app} />
       <div class="alert-body">
-        <b>{fileName(b().app)}</b> {blockedSummary(b())}
+        <b>{appName(b().app)}</b> {blockedSummary(b())}
       </div>
       <div class="alert-when">
         <span class="alert-cat">Blocked connection</span>
@@ -282,10 +284,12 @@ export function Alerts() {
   const dnsRow = (d: () => DnsLookup) => (
     <div class="row alert">
       <span class="unread-dot" />
-      <span class="alert-badge">DNS</span>
+      <span class="alert-badge">
+        <Icon name="globe" />
+      </span>
       <AppIcon path={d().app} />
       <div class="alert-body">
-        <b>{fileName(d().app)}</b> looked up {d().host}
+        <b>{appName(d().app)}</b> looked up {d().host}
         {d().count > 1 ? `, ${d().count} times` : ""}.
       </div>
       <div class="alert-when">
@@ -338,13 +342,12 @@ export function Alerts() {
       <div class="head">
         <div class="titles">
           <h2>Alerts</h2>
-          <span class="sub">first-seen apps, blocks, and flags</span>
         </div>
         <div class="actions">
           <div class="seg" role="group" aria-label="filter">
             <For each={FILTERS}>
               {(f) => (
-                <button classList={{ on: filter() === f }} aria-pressed={filter() === f} onClick={() => setFilter(f)}>{f}</button>
+                <button classList={{ on: filter() === f }} aria-pressed={filter() === f} onClick={() => setFilter(f)}>{f === "dns" ? "DNS" : sentence(f)}</button>
               )}
             </For>
           </div>
@@ -355,7 +358,7 @@ export function Alerts() {
               disabled={filter() === "blocks" || filter() === "dns"}
               onChange={(e) => setTriageFilter(e.currentTarget.value as (typeof TRIAGE_FILTERS)[number])}
             >
-              <For each={TRIAGE_FILTERS}>{(t) => <option value={t}>{t === "any" ? "any state" : t}</option>}</For>
+              <For each={TRIAGE_FILTERS}>{(t) => <option value={t}>{t === "any" ? "Any state" : sentence(t)}</option>}</For>
             </select>
           </label>
           <button class="btn" onClick={ackAll}>
@@ -368,18 +371,18 @@ export function Alerts() {
           <Icon name="search" />
           <input
             type="search"
-            placeholder="search app, host, or message"
+            placeholder="Search alerts"
             aria-label="Search apps, hosts, or messages"
             value={query()}
             onInput={(e) => setQuery(e.currentTarget.value)}
           />
         </label>
         <label class="field alerts-date">
-          <span>from</span>
+          <span>From</span>
           <input type="date" aria-label="from date" value={from()} onInput={(e) => setFrom(e.currentTarget.value)} />
         </label>
         <label class="field alerts-date">
-          <span>to</span>
+          <span>To</span>
           <input type="date" aria-label="to date" value={to()} onInput={(e) => setTo(e.currentTarget.value)} />
         </label>
         <Show when={searching()}>
@@ -424,11 +427,11 @@ export function Alerts() {
                 >
                   <span class="unread-dot" />
                   <span class="alert-badge" classList={{ block: blocked }}>
-                    {blocked ? <Icon name="block" size={13} /> : "NEW"}
+                    <Icon name={blocked ? "block" : "bell"} />
                   </span>
                   <AppIcon path={k.app} />
                   <div class="alert-body">
-                    <b>{fileName(k.app)}</b> {title(a)}
+                    <b>{appName(k.app)}</b> {title(a)}
                   </div>
                   <Show when={needsDecision(a)}>
                     <div class="alert-decisions">

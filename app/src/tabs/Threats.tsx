@@ -23,9 +23,15 @@ import {
 
 const noun = (feed: Feed) => ({ ip: "addresses", domain: "domains", hash: "hashes" })[feed.kind];
 
+// "today 11:52", "1 day ago", "5 days ago"
+const updatedText = (ms: number) => {
+  const age = ageText(ms, Date.now());
+  return age === "today" ? `today ${new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : age;
+};
+
 const feedStatus = (feed: Feed) =>
   feed.updated_ms !== null
-    ? `${feed.entries.toLocaleString()} ${noun(feed)}, updated ${new Date(feed.updated_ms).toLocaleString()}.`
+    ? `${feed.entries.toLocaleString()} ${noun(feed)} · updated ${updatedText(feed.updated_ms)}`
     : feed.url
       ? `Not loaded. Download ${feed.url} and import it.`
       : "Not loaded. Its publisher needs a free account key to download it, so download it yourself and import it.";
@@ -34,8 +40,8 @@ const feedStatus = (feed: Feed) =>
 type Section = "feeds" | "exceptions" | "export";
 
 const LIST_KINDS: { id: "ip" | "domain"; label: string }[] = [
-  { id: "ip", label: "addresses" },
-  { id: "domain", label: "domains" },
+  { id: "ip", label: "Addresses" },
+  { id: "domain", label: "Domains" },
 ];
 
 // the Threats tab: lookup, the lists and their switches, the refresh switch,
@@ -134,7 +140,6 @@ export function Threats() {
       <div class="head">
         <div class="titles">
           <h2>Threats</h2>
-          <span class="sub">blocklists, lookups and suspicious-behaviour checks</span>
         </div>
       </div>
 
@@ -232,8 +237,7 @@ export function Threats() {
                 </span>
                 <span class="set-desc">
                   {feedStatus(feed)}
-                  <Show when={feed.updated_ms !== null}> ({ageText(feed.updated_ms!, Date.now())})</Show>
-                  <Show when={stale(feed)}> This list is old, so it may miss current threats; refresh or import it again.</Show>
+                  <Show when={stale(feed)}>. This list is old, so it may miss current threats; refresh or import it again.</Show>
                 </span>
                 <Show when={feed.error}><span class="set-desc">Last refresh failed, the previous list stays: {feed.error}</span></Show>
               </div>

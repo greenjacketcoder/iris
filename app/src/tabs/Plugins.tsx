@@ -1,6 +1,7 @@
 import { createEffect, createSignal, For, Show } from "solid-js";
 import { Icon } from "../components/Icon";
 import { engine } from "../lib/engine";
+import { sentence } from "../lib/format";
 import { capLabel, grantAndEnable, plugins, refreshPlugins, setEnabled, type PluginInfo } from "../lib/plugins";
 
 // installed plugins: their declared powers, the consent they were granted, and
@@ -46,7 +47,7 @@ export function Plugins() {
       <div class="head">
         <div class="titles">
           <h2>Plugins</h2>
-          <span class="sub">out-of-process enrichers, sandboxed and consented</span>
+          <span class="sub">Sandboxed, and off until you approve them</span>
         </div>
       </div>
 
@@ -62,9 +63,9 @@ export function Plugins() {
             <h3>{engine.online() ? "No plugins installed" : "Waiting for the engine"}</h3>
             <Show when={engine.online()}>
               <p>
-                Plugins extend Iris with extra endpoint intelligence. Each runs in its own
-                restricted process and only with the powers you approve. Installed plugins live
-                under ProgramData\Iris\plugins and appear here to review and enable.
+                Plugins add extra detail about the addresses and apps Iris sees. Each is sandboxed
+                and stays off until you approve what it may do. Installed plugins live under
+                ProgramData\Iris\plugins and appear here to review.
               </p>
             </Show>
           </div>
@@ -81,11 +82,11 @@ export function Plugins() {
                   <span class="name">
                     {p.name} <span class="ver">{p.version}</span>
                   </span>
-                  <span class="path">{p.description || p.id}</span>
+                  <span class="desc">{p.description || p.id}</span>
                   <div class="caps">
-                    <For each={p.capabilities}>{(c) => <span class="cap">{capLabel(c)}</span>}</For>
+                    <For each={p.capabilities}>{(c) => <span class="cap">{sentence(capLabel(c))}</span>}</For>
                     <Show when={p.egress.length > 0}>
-                      <span class="cap net">reaches {p.egress.length} host{p.egress.length === 1 ? "" : "s"}</span>
+                      <span class="cap net">Reaches {p.egress.length} host{p.egress.length === 1 ? "" : "s"}</span>
                     </Show>
                   </div>
                 </div>
@@ -94,7 +95,7 @@ export function Plugins() {
                   when={p.granted}
                   fallback={
                     <button class="btn" onClick={() => setConsent(p)}>
-                      Review &amp; enable
+                      Review and enable
                     </button>
                   }
                 >
@@ -105,7 +106,7 @@ export function Plugins() {
                     aria-label={`${p.name} plugin`}
                     disabled={toggling().has(p.id)}
                     onClick={() => toggle(p, !p.enabled)}
-                    title={p.enabled ? "enabled" : "disabled"}
+                    title={p.enabled ? "On" : "Off"}
                   >
                     <span class="knob" />
                   </button>
@@ -120,13 +121,13 @@ export function Plugins() {
         {(p) => (
           <div class="panel picker consent">
             <div class="picker-head">
-              <span class="label">allow {p.name}?</span>
-              <button class="iconbtn" onClick={() => setConsent(null)} aria-label="close"><Icon name="x" /></button>
+              <span class="label">Allow {p.name}?</span>
+              <button class="iconbtn" onClick={() => setConsent(null)} aria-label="Close"><Icon name="x" /></button>
             </div>
             <div class="consent-body">
               <p class="consent-lead">This plugin will be able to:</p>
               <ul class="consent-list">
-                <For each={p.capabilities}>{(c) => <li><Icon name="check" size={13} /> {capLabel(c)}</li>}</For>
+                <For each={p.capabilities}>{(c) => <li><Icon name="check" size={13} /> {sentence(capLabel(c))}</li>}</For>
               </ul>
               <Show when={p.egress.length > 0}>
                 <p class="consent-lead">And connect to:</p>
@@ -135,8 +136,8 @@ export function Plugins() {
                 </ul>
               </Show>
               <p class="consent-note">
-                It runs in a restricted process and cannot change firewall rules or reach anything
-                else. You can turn it off at any time.
+                It is sandboxed: it cannot change firewall rules or reach anything else. You can
+                turn it off at any time.
               </p>
             </div>
             <div class="consent-actions">

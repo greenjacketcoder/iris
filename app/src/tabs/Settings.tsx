@@ -29,9 +29,9 @@ const CARD_KINDS: { id: InfoKind; name: string; desc: string }[] = [
 ];
 
 const MODE_OPTS: { id: FirewallMode; label: string }[] = [
-  { id: "ask", label: "ask" },
-  { id: "notify", label: "allow + notify" },
-  { id: "lockdown", label: "lockdown" },
+  { id: "ask", label: "Ask" },
+  { id: "notify", label: "Allow and notify" },
+  { id: "lockdown", label: "Lockdown" },
 ];
 
 const MODE_DESC: Record<FirewallMode, string> = {
@@ -41,8 +41,8 @@ const MODE_DESC: Record<FirewallMode, string> = {
 };
 
 const UNIT_OPTS: { id: RateUnits; label: string }[] = [
-  { id: "bytes", label: "bytes/s" },
-  { id: "bits", label: "bits/s" },
+  { id: "bytes", label: "Bytes/s" },
+  { id: "bits", label: "Bits/s" },
 ];
 
 export function Settings() {
@@ -194,7 +194,6 @@ export function Settings() {
       <div class="head">
         <div class="titles">
           <h2>Settings</h2>
-          <span class="sub">display, notifications, startup, and the engine</span>
         </div>
       </div>
 
@@ -317,7 +316,7 @@ export function Settings() {
           <label class="field">
             <input
               aria-label="New profile name"
-              placeholder="profile for this network"
+              placeholder="Profile for this network"
               value={profileName()}
               onInput={(event) => setProfileName(event.currentTarget.value)}
               onKeyDown={(event) => event.key === "Enter" && addProfile()}
@@ -346,7 +345,7 @@ export function Settings() {
                       disabled={busy() === "profiles"}
                       onClick={() => void setProfileMode(profile.name, option)}
                     >
-                      {option ? MODE_OPTS.find((choice) => choice.id === option)?.label : "global mode"}
+                      {option ? MODE_OPTS.find((choice) => choice.id === option)?.label : "Global mode"}
                     </button>
                   )}
                 </For>
