@@ -214,12 +214,10 @@ pub(crate) async fn run_engine(stop: impl std::future::Future<Output = ()>) -> a
 
 #[cfg(windows)]
 pub(crate) async fn watch_rules(rules: Arc<Mutex<RuleStore>>) -> anyhow::Result<()> {
+    let refreshing = Arc::new(std::sync::atomic::AtomicBool::new(false));
     loop {
         tokio::time::sleep(std::time::Duration::from_secs(10)).await;
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|elapsed| elapsed.as_millis() as u64)
-            .unwrap_or(0);
+        let now = iris_core::now_ms();
         // read outside the lock and off the reactor: resolving the gateway's
         // hardware address can wait on an arp reply
         let network = tokio::task::spawn_blocking(crate::platform::current_network)
@@ -228,21 +226,47 @@ pub(crate) async fn watch_rules(rules: Arc<Mutex<RuleStore>>) -> anyhow::Result<
         // the rule lock can be held across a powershell round-trip by a cap
         // change, so wait for it on a blocking thread too
         let rules = rules.clone();
+        let refreshing = refreshing.clone();
         let _ = tokio::task::spawn_blocking(move || {
-            rules.lock().unwrap_or_else(|error| error.into_inner()).tend(network, now);
-            // the opt-in daily feed refresh. downloads run outside the lock; a
-            // slow one only delays the next tend, at most once a day
-            let due = rules.lock().unwrap_or_else(|error| error.into_inner()).feeds_due(now);
-            for feed in due {
-                let downloaded = feeds::download(&feed);
-                let mut rules = rules.lock().unwrap_or_else(|error| error.into_inner());
-                match rules.feed_refreshed(&feed.id, downloaded, now) {
-                    Ok(()) => tracing::info!(feed = %feed.id, "threat feed refreshed"),
-                    Err(error) => tracing::warn!(feed = %feed.id, "threat feed refresh failed, keeping the last list: {error}"),
-                }
+            let due = {
+                let mut locked = rules.lock().unwrap_or_else(|error| error.into_inner());
+                locked.tend(network, now);
+                locked.feeds_due(now)
+            };
+            if !due.is_empty() && !refreshing.swap(true, std::sync::atomic::Ordering::AcqRel) {
+                refresh_feeds(rules, due, now, refreshing);
             }
         })
         .await;
+    }
+}
+
+/// the opt-in daily feed refresh, on a thread of its own: up to 17 downloads
+/// of 30 s each must not hold up rule expiry, quotas or profile switches, and
+/// a detached thread does not hold up a service stop either
+#[cfg(windows)]
+fn refresh_feeds(rules: Arc<Mutex<RuleStore>>, due: Vec<feeds::Source>, now: u64, refreshing: Arc<std::sync::atomic::AtomicBool>) {
+    /// clears the in-progress flag however the batch ends, a panic included
+    struct Done(Arc<std::sync::atomic::AtomicBool>);
+    impl Drop for Done {
+        fn drop(&mut self) {
+            self.0.store(false, std::sync::atomic::Ordering::Release);
+        }
+    }
+    let done = Done(refreshing);
+    let spawned = std::thread::Builder::new().name("feed-refresh".into()).spawn(move || {
+        let _done = done;
+        let downloads: Vec<_> = due.into_iter().map(|feed| {
+            let downloaded = feeds::download(&feed);
+            (feed, downloaded)
+        }).collect();
+        if let Err(error) = rules.lock().unwrap_or_else(|error| error.into_inner()).feeds_refreshed(downloads, now) {
+            tracing::warn!("could not apply the refreshed threat feeds: {error}");
+        }
+    });
+    // a thread that never started dropped its closure, and the flag with it
+    if let Err(error) = spawned {
+        tracing::warn!("could not start the threat feed refresh: {error}");
     }
 }
 

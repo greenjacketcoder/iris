@@ -157,7 +157,7 @@ impl FeedBook {
         builtin.chain(self.saved.custom.iter().cloned()).collect()
     }
 
-    fn source(&self, id: &str) -> anyhow::Result<Source> {
+    pub(crate) fn source(&self, id: &str) -> anyhow::Result<Source> {
         self.sources().into_iter().find(|feed| feed.id == id).ok_or_else(|| anyhow::anyhow!("no threat feed named {id}"))
     }
 
