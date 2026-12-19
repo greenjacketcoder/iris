@@ -24,6 +24,8 @@ const KINDS: { id: HistoryKind | null; label: string }[] = [
 
 // typing waits this long before the engine is asked
 const SEARCH_DELAY_MS = 250;
+// rows kept on the page; past this, a narrower search beats a longer list
+const MAX_ROWS = 1_000;
 
 const when = (ms: number) =>
   new Date(ms).toLocaleString([], { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
@@ -51,7 +53,7 @@ export function History() {
     try {
       const page = await searchHistory(filter(), append ? entries().length : 0);
       if (mine !== generation) return;
-      setEntries(append ? [...entries(), ...page.entries] : page.entries);
+      setEntries((current) => (append ? current.concat(page.entries) : page.entries));
       setMore(page.more);
     } catch (reason) {
       if (mine === generation) setError(String(reason));
@@ -205,9 +207,14 @@ export function History() {
         </div>
         <Show when={more()}>
           <div class="rows-more">
-            <button class="btn" disabled={loading()} onClick={() => void load(true)}>
-              {loading() ? "Loading…" : "Load more"}
-            </button>
+            <Show
+              when={entries().length < MAX_ROWS}
+              fallback={<span>Showing the first {MAX_ROWS.toLocaleString()}. Refine the search or the dates to see older entries.</span>}
+            >
+              <button class="btn" disabled={loading()} onClick={() => void load(true)}>
+                {loading() ? "Loading…" : "Load more"}
+              </button>
+            </Show>
           </div>
         </Show>
       </Show>
