@@ -200,7 +200,7 @@ pub async fn feed_import(id: String, kind: iris_core::FeedKind) -> Result<Option
         return Err("that file is too large to be a threat feed".into());
     }
     let text = std::fs::read_to_string(&path).map_err(|e| format!("cannot read the file: {e}"))?;
-    let count = iris_core::feed::parse_list(kind, &text)?.len();
+    let count = iris_core::feed::parse_list(kind, &text)?.0.len();
 
     let args = vec!["--feed-import".into(), id.clone(), path.to_string_lossy().into_owned()];
     mutate(EngineCmd::ImportFeed(id, text), args).await?;

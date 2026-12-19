@@ -135,6 +135,9 @@ pub struct FeedInfo {
     /// added by the user by URL, so it can be removed
     #[serde(default)]
     pub custom: bool,
+    /// unusable lines the list in force skipped
+    #[serde(default)]
+    pub skipped: u32,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -185,13 +188,62 @@ pub fn parse_exception(text: &str) -> Result<Exception, String> {
         .ok_or_else(|| format!("{} is not an IP address, network, or domain", text.trim()))
 }
 
-/// parse a list with the parser its kind needs, as normalized entries
-pub fn parse_list(kind: FeedKind, text: &str) -> Result<Vec<String>, String> {
+/// parse a list with the parser its kind needs, as normalized entries and
+/// how many lines were skipped as unusable
+pub fn parse_list(kind: FeedKind, text: &str) -> Result<(Vec<String>, usize), String> {
     match kind {
-        FeedKind::Ip => parse_feed(text).map(|list| list.iter().map(ToString::to_string).collect()),
-        FeedKind::Domain => crate::domainfeed::parse_domain_feed(text),
-        FeedKind::Hash => parse_hash_feed(text),
+        FeedKind::Ip => feed_lines(text).map(|(list, skipped)| (list.iter().map(ToString::to_string).collect(), skipped)),
+        FeedKind::Domain => crate::domainfeed::domain_lines(text),
+        FeedKind::Hash => hash_lines(text),
     }
+}
+
+/// read a list line by line. text after a `comments` character and blank
+/// lines are ignored; `read` turns a line into an entry, ignores it (None), or
+/// says why it is unusable. an unusable line is skipped and counted, so one
+/// stray entry does not cost the whole list, but more unusable lines than
+/// entries means the format is not what was expected (an error page, a
+/// changed layout), and blocking from a partial read would silently block
+/// less, so the list is refused. errors never quote the text, which can come
+/// from any server
+pub(crate) fn parse_lines<T>(
+    text: &str,
+    comments: &[char],
+    mut read: impl FnMut(&str) -> Result<Option<T>, &'static str>,
+) -> Result<(Vec<T>, usize), String> {
+    if text.len() > FEED_MAX_BYTES {
+        return Err(format!("the list is larger than {} MB", FEED_MAX_BYTES / (1024 * 1024)));
+    }
+    let mut entries = Vec::new();
+    let mut skipped = 0;
+    let mut first_bad = None;
+    for (index, line) in text.lines().enumerate() {
+        let entry = line.split(comments).next().unwrap_or("").trim();
+        if entry.is_empty() {
+            continue;
+        }
+        match read(entry) {
+            Ok(Some(item)) => entries.push(item),
+            Ok(None) => {}
+            Err(why) => {
+                skipped += 1;
+                first_bad.get_or_insert((index + 1, why));
+            }
+        }
+    }
+    match first_bad {
+        Some((line, why)) if skipped > entries.len() => {
+            Err(format!("line {line}: {why} ({skipped} of {} lines unusable)", skipped + entries.len()))
+        }
+        _ => Ok((entries, skipped)),
+    }
+}
+
+fn too_many<T>(entries: &[T]) -> Result<(), String> {
+    if entries.len() > FEED_MAX_ENTRIES {
+        return Err(format!("the list has more than {FEED_MAX_ENTRIES} entries"));
+    }
+    Ok(())
 }
 
 /// an MD5, SHA-1 or SHA-256 as lowercase hex. None for anything else
@@ -200,30 +252,19 @@ pub fn parse_hash(text: &str) -> Option<String> {
     (matches!(hash.len(), 32 | 40 | 64) && hash.bytes().all(|b| b.is_ascii_hexdigit())).then(|| hash.to_ascii_lowercase())
 }
 
-/// parse a hash list strictly: every non-comment line one hash. duplicates
-/// collapse
+/// parse a hash list: one hash per non-comment line, unusable lines
+/// skipped (see [`parse_lines`]). duplicates collapse
 pub fn parse_hash_feed(text: &str) -> Result<Vec<String>, String> {
-    if text.len() > FEED_MAX_BYTES {
-        return Err(format!("the list is larger than {} MB", FEED_MAX_BYTES / (1024 * 1024)));
-    }
-    let mut seen = std::collections::HashSet::new();
-    for (index, line) in text.lines().enumerate() {
-        let entry = line.split('#').next().unwrap_or("").trim();
-        if entry.is_empty() {
-            continue;
-        }
-        let hash = parse_hash(entry).ok_or_else(|| {
-            let shown: String = entry.chars().take(40).collect();
-            format!("line {}: not an MD5, SHA-1 or SHA-256 hash: {shown}", index + 1)
-        })?;
-        if seen.len() == FEED_MAX_ENTRIES && !seen.contains(&hash) {
-            return Err(format!("the list has more than {FEED_MAX_ENTRIES} entries"));
-        }
-        seen.insert(hash);
-    }
-    let mut hashes: Vec<String> = seen.into_iter().collect();
+    hash_lines(text).map(|(hashes, _)| hashes)
+}
+
+fn hash_lines(text: &str) -> Result<(Vec<String>, usize), String> {
+    let (mut hashes, skipped) =
+        parse_lines(text, &['#'], |entry| parse_hash(entry).map(Some).ok_or("not an MD5, SHA-1 or SHA-256 hash"))?;
     hashes.sort();
-    Ok(hashes)
+    hashes.dedup();
+    too_many(&hashes)?;
+    Ok((hashes, skipped))
 }
 
 /// a list URL the user adds: https only, a named host (no address, no
@@ -245,44 +286,56 @@ pub fn parse_feed_url(text: &str) -> Result<String, String> {
     if !port.is_empty() && port.parse::<u16>().is_err() {
         return refuse("not a valid port");
     }
-    if crate::domainfeed::parse_domain(host).is_none() {
+    let Some(host) = crate::domainfeed::parse_domain(host) else {
         return refuse("a list address needs a host name, not an IP address");
+    };
+    if is_local_name(&host) {
+        return refuse("a list address must be on the public internet");
     }
     Ok(format!("https://{rest}"))
 }
 
-/// parse a feed strictly: every non-comment line must be a public address or
-/// prefix no wider than /8 (v4) or /32 (v6). any other line refuses the whole
-/// text, since a partial read of a changed format would silently block less
+/// names that only ever resolve inside the machine or the LAN. checked
+/// without a lookup, so adding a list sends nothing; the refresh checks the
+/// addresses the name actually resolves to
+fn is_local_name(host: &str) -> bool {
+    const LOCAL: [&str; 8] = ["localhost", "local", "lan", "internal", "intranet", "home", "corp", "home.arpa"];
+    LOCAL.iter().any(|suffix| host == *suffix || host.strip_suffix(suffix).is_some_and(|rest| rest.ends_with('.')))
+}
+
+/// whether a list may be downloaded from `addr`: refused for loopback,
+/// private, link-local, carrier-grade NAT, multicast and unspecified
+/// addresses, so a list URL cannot reach into the machine or the LAN
+pub fn is_public_addr(addr: IpAddr) -> bool {
+    let width = if addr.is_ipv4() { 32 } else { 128 };
+    !touches_reserved(&Cidr { addr, prefix: width })
+}
+
+/// parse an address feed: every non-comment line a public address or prefix
+/// no wider than /8 (v4) or /32 (v6). unusable lines are skipped (see
+/// [`parse_lines`])
 pub fn parse_feed(text: &str) -> Result<Vec<Cidr>, String> {
-    if text.len() > FEED_MAX_BYTES {
-        return Err(format!("the list is larger than {} MB", FEED_MAX_BYTES / (1024 * 1024)));
+    feed_lines(text).map(|(entries, _)| entries)
+}
+
+fn feed_lines(text: &str) -> Result<(Vec<Cidr>, usize), String> {
+    // abuse.ch comments with '#', Spamhaus with ';'
+    let (entries, skipped) = parse_lines(text, &['#', ';'], |entry| parse_feed_entry(entry).map(Some))?;
+    too_many(&entries)?;
+    Ok((entries, skipped))
+}
+
+/// one address feed entry, or why it cannot be blocked
+pub fn parse_feed_entry(entry: &str) -> Result<Cidr, &'static str> {
+    let cidr = Cidr::parse(entry).ok_or("not an IP address or network")?;
+    let min = if cidr.addr.is_ipv4() { MIN_PREFIX_V4 } else { MIN_PREFIX_V6 };
+    if cidr.prefix < min {
+        return Err("network too wide to block");
     }
-    let mut entries = Vec::new();
-    for (index, line) in text.lines().enumerate() {
-        // abuse.ch comments with '#', Spamhaus with ';'
-        let entry = line.split(['#', ';']).next().unwrap_or("").trim();
-        if entry.is_empty() {
-            continue;
-        }
-        let refuse = |why: &str| {
-            let shown: String = entry.chars().take(40).collect();
-            format!("line {}: {why}: {shown}", index + 1)
-        };
-        let cidr = Cidr::parse(entry).ok_or_else(|| refuse("not an IP address or network"))?;
-        let min = if cidr.addr.is_ipv4() { MIN_PREFIX_V4 } else { MIN_PREFIX_V6 };
-        if cidr.prefix < min {
-            return Err(refuse("network too wide to block"));
-        }
-        if touches_reserved(&cidr) {
-            return Err(refuse("not a public address"));
-        }
-        if entries.len() == FEED_MAX_ENTRIES {
-            return Err(format!("the list has more than {FEED_MAX_ENTRIES} entries"));
-        }
-        entries.push(cidr);
+    if touches_reserved(&cidr) {
+        return Err("not a public address");
     }
-    Ok(entries)
+    Ok(cidr)
 }
 
 /// non-public v4 blocks a feed entry must not overlap: this host, private,
@@ -532,9 +585,13 @@ mod tests {
     }
 
     #[test]
-    fn one_malformed_line_refuses_the_whole_list() {
-        let error = parse_feed("1.2.3.4\n<html><body>rate limited</body></html>\n").unwrap_err();
+    fn a_stray_line_is_skipped_and_counted_but_a_mostly_bad_list_is_refused() {
+        let (entries, skipped) = parse_list(FeedKind::Ip, "1.2.3.4\n10.0.0.1\n5.6.7.8\n").unwrap();
+        assert_eq!((entries, skipped), (vec!["1.2.3.4/32".to_string(), "5.6.7.8/32".to_string()], 1));
+        let error = parse_feed("1.2.3.4\n<html><body>\nrate limited secret-token\n</body></html>\n").unwrap_err();
         assert!(error.starts_with("line 2:"), "{error}");
+        assert!(!error.contains("secret-token") && !error.contains("html"), "a parse error must not quote the response: {error}");
+        assert_eq!(parse_list(FeedKind::Hash, &format!("{}\nnope\n", "a".repeat(64))).unwrap().1, 1);
         assert!(parse_feed("1.2.3.4,443\n").is_err());
         assert!(parse_feed("1.2.3.4/33\n").is_err());
         assert!(parse_feed("999.1.1.1\n").is_err());
@@ -546,6 +603,17 @@ mod tests {
             assert!(parse_feed(entry).is_err(), "{entry} should be refused");
         }
         assert!(parse_feed("8.0.0.0/8\n2001:db8::/32\n172.15.255.255\n192.169.0.0/16\n").is_ok());
+    }
+
+    #[test]
+    fn a_list_url_must_name_a_public_host() {
+        assert!(parse_feed_url("https://lists.example.org/drop.txt").is_ok());
+        for bad in ["https://localhost/x", "https://nas.local/x", "https://router.lan/x", "https://svc.internal/x", "https://a.home.arpa/x", "https://10.0.0.1/x"] {
+            assert!(parse_feed_url(bad).is_err(), "{bad} should be refused");
+        }
+        for (addr, public) in [("8.8.8.8", true), ("127.0.0.1", false), ("192.168.1.1", false), ("169.254.1.1", false), ("100.64.0.1", false), ("0.0.0.0", false), ("::1", false), ("fe80::1", false), ("2606:4700::1111", true)] {
+            assert_eq!(is_public_addr(ip(addr)), public, "{addr}");
+        }
     }
 
     #[test]
@@ -658,7 +726,7 @@ mod tests {
             }
             assert_eq!(feed_source(feed.id), Some(feed));
         }
-        assert_eq!(parse_list(FeedKind::Domain, "https://a.example.com/x\n").unwrap().len(), 1);
+        assert_eq!(parse_list(FeedKind::Domain, "https://a.example.com/x\n").unwrap().0.len(), 1);
         assert!(parse_list(FeedKind::Domain, "198.51.100.7\n").is_ok());
         assert!(parse_list(FeedKind::Ip, "a.example.com\n").is_err());
         assert!(feed_source("nope").is_none());
