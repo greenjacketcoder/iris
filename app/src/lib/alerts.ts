@@ -28,7 +28,9 @@ export type AlertKind =
         | "dns_random_name"
         | "dns_flood"
         | "threat_feed"
-        | "threat_feed_domain";
+        | "threat_feed_domain"
+        | "dns_changed"
+        | "proxy_changed";
       app: string | null;
       message: string;
       // what a suspicious or threat-feed alert flagged; older engines send none

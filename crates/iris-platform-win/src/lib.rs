@@ -16,6 +16,8 @@ mod egress;
 #[cfg(windows)]
 mod etw;
 #[cfg(windows)]
+mod netconfig;
+#[cfg(windows)]
 mod netevent;
 #[cfg(windows)]
 mod network;
@@ -35,11 +37,13 @@ pub use adapters::AdapterMap;
 #[cfg(windows)]
 pub use conn::{kill_connection, ConnCounter};
 #[cfg(windows)]
-pub use dns::{addresses_of, new_map, DnsMap};
+pub use dns::{addresses_of, names_of, new_map, DnsMap};
 #[cfg(windows)]
 pub use egress::{AppPin, PluginNet};
 #[cfg(windows)]
 pub use etw::Monitor;
+#[cfg(windows)]
+pub use netconfig::{DnsWatch, ProxyWatch, Settings};
 #[cfg(windows)]
 pub use netevent::DeniedConnection as PendingConnection;
 #[cfg(windows)]

@@ -76,6 +76,10 @@ pub enum WatchReason {
     ThreatFeed,
     /// an app looked up a name a domain feed lists
     ThreatFeedDomain,
+    /// the DNS servers configured on an adapter changed
+    DnsChanged,
+    /// the WinHTTP proxy or the desktop user's proxy settings changed
+    ProxyChanged,
 }
 
 /// the most "this is fine" answers kept; each costs a path on the elevated
@@ -350,5 +354,14 @@ mod tests {
             assert_eq!(serde_json::to_string(&alert).unwrap(), expected);
             assert_eq!(serde_json::from_str::<AlertKind>(expected).unwrap(), alert);
         }
+    }
+
+    #[test]
+    fn the_settings_watchers_store_as_plain_watch_rows() {
+        let stored = r#"{"kind":"watch","reason":"proxy_changed","app":null,"message":"Proxy changed from off to on."}"#;
+        let kind: AlertKind = serde_json::from_str(stored).unwrap();
+        assert!(matches!(kind, AlertKind::Watch { reason: WatchReason::ProxyChanged, .. }));
+        assert_eq!(serde_json::to_string(&kind).unwrap(), stored.replace('}', r#","detail":null}"#));
+        assert_eq!(serde_json::to_string(&WatchReason::DnsChanged).unwrap(), r#""dns_changed""#);
     }
 }

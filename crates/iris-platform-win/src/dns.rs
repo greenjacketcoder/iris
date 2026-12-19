@@ -68,9 +68,31 @@ pub fn addresses_of(map: &DnsMap, host: &str) -> Vec<IpAddr> {
     addresses
 }
 
+/// the name each address was looked up as, none for an address iris never
+/// saw resolved
+pub fn names_of(map: &DnsMap, addrs: &[IpAddr]) -> Vec<Option<String>> {
+    let Ok(guard) = map.lock() else {
+        return vec![None; addrs.len()];
+    };
+    addrs.iter().map(|addr| guard.get(&normalize(*addr)).cloned()).collect()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{addresses_of, new_map, record_results, IpAddr};
+    use super::{addresses_of, names_of, new_map, record_results, IpAddr};
+
+    #[test]
+    fn names_come_from_the_log_and_unknown_addresses_have_none() {
+        let map = new_map();
+        record_results(&map, "updates.example", "type: 5 cdn.example;::ffff:192.0.2.7;");
+        let known: IpAddr = "192.0.2.7".parse().unwrap();
+        let mapped: IpAddr = "::ffff:192.0.2.7".parse().unwrap();
+        let unknown: IpAddr = "198.51.100.1".parse().unwrap();
+        assert_eq!(
+            names_of(&map, &[known, mapped, unknown]),
+            vec![Some("updates.example".into()), Some("updates.example".into()), None]
+        );
+    }
 
     #[test]
     fn a_full_map_keeps_the_newest_names() {

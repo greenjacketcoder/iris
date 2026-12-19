@@ -2,6 +2,7 @@
 //! window, exposes the command surface the UI needs, runs a tray icon, and
 //! bridges the UI to the privileged engine service over the named-pipe IPC.
 
+mod clock;
 mod elevate;
 mod icon;
 mod ipc;
@@ -59,6 +60,42 @@ const MODES: [(FirewallMode, &str, &str); 3] = [
     (FirewallMode::Lockdown, "mode-lockdown", "Lockdown: block everything"),
 ];
 
+/// the tray's snooze choices and how long each lasts from `now`
+fn snooze_end(span: &str, now: u64) -> Option<u64> {
+    const HOUR_MS: u64 = 3_600_000;
+    match span {
+        "snooze-1h" => Some(now + HOUR_MS),
+        "snooze-8h" => Some(now + 8 * HOUR_MS),
+        "snooze-tomorrow" => Some(clock::next_morning(now, clock::local_offset_ms())),
+        "snooze-off" => Some(0),
+        _ => None,
+    }
+}
+
+/// snooze or resume the cards: "snooze-1h", "snooze-8h", "snooze-tomorrow" or
+/// "snooze-off". returns when the snooze ends (0 for none)
+fn snooze_cards(app: &ceri::AppHandle, span: &str) -> Result<u64, String> {
+    let until = snooze_end(span, clock::now_ms()).ok_or_else(|| format!("unknown snooze: {span}"))?;
+    prompt::snooze_until(app, until);
+    Ok(until)
+}
+
+/// say in the tray whether cards are snoozed and until when
+pub(crate) fn refresh_snooze_menu(app: &ceri::AppHandle, until: u64) {
+    let Some(tray) = app.tray() else {
+        return;
+    };
+    let now = clock::now_ms();
+    let snoozed = until > now;
+    let status = if snoozed {
+        format!("Snoozed until {}", clock::until_label(until, now, clock::local_offset_ms()))
+    } else {
+        "Cards are on".to_string()
+    };
+    tray.set_text("snooze-status", &status);
+    tray.set_enabled("snooze-off", snoozed);
+}
+
 /// tick the tray entry for `mode` and untick the others
 pub(crate) fn refresh_mode_menu(app: &ceri::AppHandle, mode: FirewallMode) {
     if let Some(tray) = app.tray() {
@@ -102,6 +139,9 @@ const MAIN_COMMANDS: &[&str] = &[
     "set_notifications_enabled",
     "set_info_cards",
     "host_prefs",
+    "snooze_cards",
+    "end_quiet_day",
+    "theme_changed",
     "set_firewall_mode",
     "resize_connection_prompts",
     "report_display_scale",
@@ -255,6 +295,7 @@ pub fn run() {
             ipc::spawn(app.clone(), cmd_rx);
             let prefs = prefs::load();
             notify::apply_enabled(prefs.notifications);
+            prompt::snooze_changed(app);
             traygraph::apply_enabled(app, prefs.tray_graph);
             if let Err(error) = startup::repair_launch_at_login() {
                 tracing::warn!("could not refresh launch at login: {error}");
@@ -322,7 +363,7 @@ fn commands(app: ceri::App) -> ceri::App {
         .blocking_json_command("diagnostics", ceri::command!(|| wait(ipc::diagnostics())))
         .blocking_json_command(
             "resize_connection_prompts",
-            ceri::command!(|count: usize| prompt::resize_connection_prompts(handle(), count)),
+            ceri::command!(|count: usize, height: Option<f64>| prompt::resize_connection_prompts(handle(), count, height)),
         )
         .blocking_json_command(
             "set_prompt_hit_region",
@@ -391,6 +432,12 @@ fn commands(app: ceri::App) -> ceri::App {
             ceri::command!(|cards: prefs::InfoCards| notify::set_info_cards(cards)),
         )
         .blocking_json_command("host_prefs", ceri::command!(|| prefs::host_prefs()))
+        .blocking_json_command("snooze_cards", ceri::command!(|span: String| snooze_cards(&handle(), &span)))
+        .blocking_json_command("end_quiet_day", ceri::command!(|| notify::end_quiet_day()))
+        .blocking_json_command(
+            "theme_changed",
+            ceri::command!(|pref: String| handle().emit_to(prompt::LABEL, "theme-changed", pref)),
+        )
         .blocking_json_command(
             "report_display_scale",
             ceri::command!(|call, scale: f64| report_display_scale(handle(), &call.window, scale)),
@@ -639,7 +686,17 @@ fn tray_menu() -> Vec<MenuItem> {
     vec![
         MenuItem::new("show", "Show Iris"),
         MenuItem::submenu("Firewall mode", modes),
-        MenuItem::check("pause-prompts", "Pause connection prompts", prompt::snoozed()),
+        MenuItem::submenu(
+            "Snooze cards",
+            vec![
+                MenuItem::new("snooze-status", "Cards are on").disabled(),
+                MenuItem::Separator,
+                MenuItem::new("snooze-1h", "For 1 hour"),
+                MenuItem::new("snooze-8h", "For 8 hours"),
+                MenuItem::new("snooze-tomorrow", "Until tomorrow"),
+                MenuItem::new("snooze-off", "Resume cards").disabled(),
+            ],
+        ),
         MenuItem::Separator,
         MenuItem::new("quit", "Quit"),
     ]
@@ -652,8 +709,9 @@ fn tray_event(app: &ceri::AppHandle, event: TrayEvent) {
     };
     match id.as_str() {
         "show" => reveal(app),
-        // the check item has flipped itself by now, as the pause it stands for does here
-        "pause-prompts" => prompt::set_snoozed(app, !prompt::snoozed()),
+        id if id.starts_with("snooze-") => {
+            let _ = snooze_cards(app, id);
+        }
         "quit" => app.exit(),
         id => {
             if let Some((mode, _, _)) = MODES.iter().find(|(_, mode_id, _)| *mode_id == id) {

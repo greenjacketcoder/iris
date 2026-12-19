@@ -2,6 +2,7 @@ import { createEffect, createSignal, For, onMount, Show } from "solid-js";
 import { invoke } from "../lib/host";
 import { Icon } from "../components/Icon";
 import { QuietLocalhost } from "./QuietLocalhost";
+import { CardTiming } from "./CardTiming";
 import { Diagnostics, HistorySettings } from "./HistorySettings";
 import { engine } from "../lib/engine";
 import { checkNow } from "../lib/updater";
@@ -23,7 +24,11 @@ import {
 
 const CARD_KINDS: { id: InfoKind; name: string; desc: string }[] = [
   { id: "new_app", name: "First-seen apps", desc: "An app reaches the network for the first time." },
-  { id: "watch", name: "Watcher alerts", desc: "An app changed on disk, a traffic spike, a new destination, a new gateway, suspicious behaviour, or a threat-feed hit." },
+  { id: "suspicious", name: "Suspicious behaviour", desc: "A known-bad port, regular check-ins to one server, or odd DNS lookups." },
+  { id: "threat", name: "Threat-feed hits", desc: "An app reached an address or looked up a name a threat feed lists." },
+  { id: "dns", name: "DNS server changes", desc: "The DNS servers set on a network adapter changed." },
+  { id: "proxy", name: "Proxy changes", desc: "The system or your user proxy settings changed." },
+  { id: "watch", name: "Other watcher alerts", desc: "An app changed on disk, a traffic spike, a new destination or a new gateway." },
   { id: "quota", name: "Data quotas", desc: "An app spent its quota and is blocked or slowed until the period resets." },
   { id: "caps", name: "Download limits paused", desc: "An anti-cheat started, so download limits stepped aside." },
   { id: "plugin", name: "Plugin alerts", desc: "Messages raised by installed plugins." },
@@ -255,6 +260,7 @@ export function Settings() {
             )}
           </For>
         </Show>
+        <CardTiming />
         <QuietLocalhost />
         <div class="set-row">
           <div class="set-meta">

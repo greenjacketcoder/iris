@@ -94,17 +94,90 @@ fn informs_in(mode: Option<FirewallMode>, alert: &Alert) -> bool {
     !is_prompt(alert) || matches!(mode, Some(FirewallMode::Notify | FirewallMode::Lockdown))
 }
 
+fn is_suspicious(reason: iris_core::WatchReason) -> bool {
+    use iris_core::WatchReason::*;
+    matches!(reason, SuspiciousPort | Beaconing | DnsLongName | DnsRandomName | DnsFlood)
+}
+
+fn is_threat_reason(reason: iris_core::WatchReason) -> bool {
+    use iris_core::WatchReason::*;
+    matches!(reason, ThreatFeed | ThreatFeedDomain)
+}
+
+/// threat-feed hits stored before v23 arrive as alerts from the built-in feed source
+fn is_threat(source: &str) -> bool {
+    source.starts_with("Threat feed")
+}
+
 /// whether the user wants a passing card for this kind of alert
 fn wanted(cards: &crate::prefs::InfoCards, alert: &Alert) -> bool {
     use iris_core::WatchReason;
     match &alert.kind {
         AlertKind::NewApp { .. } => cards.new_app,
         AlertKind::Blocked { .. } => true,
+        AlertKind::Plugin { source, .. } if is_threat(source) => cards.threat,
         AlertKind::Plugin { .. } => cards.plugin,
         AlertKind::Watch { reason: WatchReason::Quota, .. } => cards.quota,
         AlertKind::Watch { reason: WatchReason::CapsPaused, .. } => cards.caps,
+        AlertKind::Watch { reason: WatchReason::DnsChanged, .. } => cards.dns,
+        AlertKind::Watch { reason: WatchReason::ProxyChanged, .. } => cards.proxy,
+        AlertKind::Watch { reason, .. } if is_threat_reason(*reason) => cards.threat,
+        AlertKind::Watch { reason, .. } if is_suspicious(*reason) => cards.suspicious,
         AlertKind::Watch { .. } => cards.watch,
     }
+}
+
+/// a fresh install's first day, while every app is new
+fn quiet_day(prefs: &crate::prefs::HostPrefs, now: u64) -> bool {
+    now < prefs.quiet_until_ms
+}
+
+pub fn snoozed_at(prefs: &crate::prefs::HostPrefs, now: u64) -> bool {
+    now < prefs.snooze_until_ms
+}
+
+/// no passing card shows while snoozed or while windows is set to do not
+/// disturb; `dnd` is asked only when the snooze has not already decided
+pub fn held(prefs: &crate::prefs::HostPrefs, now: u64, dnd: impl FnOnce() -> bool) -> bool {
+    snoozed_at(prefs, now) || dnd()
+}
+
+/// whether a passing card pops for this alert now. a held card is not lost:
+/// every alert is recorded in the Alerts tab either way
+fn pops(
+    alert: &Alert,
+    mode: Option<FirewallMode>,
+    prefs: &crate::prefs::HostPrefs,
+    now: u64,
+    dnd: impl FnOnce() -> bool,
+) -> bool {
+    let new_app = matches!(alert.kind, AlertKind::NewApp { .. });
+    informs_in(mode, alert)
+        && wanted(&prefs.info_cards, alert)
+        && !(new_app && quiet_day(prefs, now))
+        && !held(prefs, now, dnd)
+}
+
+/// the first new-app card the quiet day holds back is replaced, once, by a
+/// card that says why
+fn quiet_note(app: &ceri::AppHandle, alert: &Alert, prefs: &crate::prefs::HostPrefs, now: u64) {
+    let held_back = matches!(alert.kind, AlertKind::NewApp { .. })
+        && quiet_day(prefs, now)
+        && !prefs.quiet_note_shown
+        && informs_in(mode(), alert)
+        && prefs.info_cards.new_app;
+    if !held_back {
+        return;
+    }
+    let body = "For Iris's first day, new apps go to Alerts without a card. You can turn the cards on sooner in Settings.";
+    if crate::prompt::push_info(app, "Quiet first day".into(), body.into(), Rank::Normal, None).is_some() {
+        crate::prefs::update(|prefs| prefs.quiet_note_shown = true);
+    }
+}
+
+/// end the quiet first day now
+pub fn end_quiet_day() {
+    crate::prefs::update(|prefs| prefs.quiet_until_ms = 0);
 }
 
 fn enabled() -> bool {
@@ -133,14 +206,10 @@ pub enum Rank {
 }
 
 fn rank_of(alert: &Alert) -> Rank {
-    use iris_core::WatchReason::*;
     match &alert.kind {
         AlertKind::NewApp { .. } => Rank::NewApp,
-        AlertKind::Watch {
-            reason: SuspiciousPort | Beaconing | DnsLongName | DnsRandomName | DnsFlood | ThreatFeed | ThreatFeedDomain,
-            ..
-        } => Rank::Urgent,
-        AlertKind::Plugin { source, .. } if source.starts_with("Threat feed") => Rank::Urgent,
+        AlertKind::Watch { reason, .. } if is_suspicious(*reason) || is_threat_reason(*reason) => Rank::Urgent,
+        AlertKind::Plugin { source, .. } if is_threat(source) => Rank::Urgent,
         _ => Rank::Normal,
     }
 }
@@ -154,32 +223,68 @@ fn friendly(app: &iris_core::AppId) -> String {
     }
 }
 
-fn destination(remote: &iris_core::Endpoint) -> String {
-    std::net::SocketAddr::new(remote.addr, remote.port).to_string()
+/// the host name iris saw the address looked up as, else the address
+fn destination(remote: &iris_core::Endpoint, host: Option<&str>) -> String {
+    match host {
+        Some(host) => format!("{host}:{}", remote.port),
+        None => std::net::SocketAddr::new(remote.addr, remote.port).to_string(),
+    }
 }
 
 /// a new app's one-line story. only a mode that holds nothing reaches here
 /// with an endpoint, so the connection has already happened
-fn new_app_line(name: &str, remote: Option<&iris_core::Endpoint>, direction: Option<iris_core::Direction>) -> String {
+fn new_app_line(
+    name: &str,
+    remote: Option<&iris_core::Endpoint>,
+    direction: Option<iris_core::Direction>,
+    host: Option<&str>,
+) -> String {
     match (remote, direction) {
         (Some(remote), Some(iris_core::Direction::Inbound)) => {
-            format!("{name} already accepted a connection from {}", destination(remote))
+            format!("{name} already accepted a connection from {}", destination(remote, host))
         }
-        (Some(remote), _) => format!("{name} is already connected to {}", destination(remote)),
+        (Some(remote), _) => format!("{name} is already connected to {}", destination(remote, host)),
         (None, _) => format!("{name} connected for the first time"),
+    }
+}
+
+/// the address a card names, if any
+fn remote_of(alert: &Alert) -> Option<std::net::IpAddr> {
+    match &alert.kind {
+        AlertKind::NewApp { remote: Some(remote), .. } | AlertKind::Blocked { remote, .. } => Some(remote.addr),
+        _ => None,
     }
 }
 
 /// toast a live alert as it arrives from the engine.
 pub fn alert_toast(app: &ceri::AppHandle, alert: &Alert) {
-    if !enabled()
-        || !informs_in(mode(), alert)
-        || !wanted(&crate::prefs::current().info_cards, alert)
-        || !first_sighting(alert.id)
-    {
+    if !enabled() {
+        return;
+    }
+    let prefs = crate::prefs::current();
+    let now = crate::clock::now_ms();
+    if !pops(alert, mode(), &prefs, now, crate::prompt::do_not_disturb) {
+        quiet_note(app, alert, &prefs, now);
+        return;
+    }
+    if !first_sighting(alert.id) {
         return;
     }
     mark_announced(alert.id);
+    let Some(addr) = remote_of(alert) else {
+        return present(app, alert, None);
+    };
+    // the name comes from the engine's own DNS log; nothing goes out
+    let (app, alert) = (app.clone(), alert.clone());
+    crate::runtime().spawn(async move {
+        let host = crate::ipc::host_names(vec![addr]).await.ok().and_then(|names| names.into_iter().next().flatten());
+        present(&app, &alert, host);
+    });
+}
+
+/// raise the card for an alert that passed the checks
+fn present(app: &ceri::AppHandle, alert: &Alert, host: Option<String>) {
+    let host = host.as_deref();
     let (title, body) = match &alert.kind {
         AlertKind::Plugin { source, message } => (source.clone(), message.clone()),
         AlertKind::Watch { reason, message, .. } => (
@@ -197,6 +302,8 @@ pub fn alert_toast(app: &ceri::AppHandle, alert: &Alert) {
                 iris_core::WatchReason::DnsFlood => "Suspicious: DNS flood",
                 iris_core::WatchReason::ThreatFeed => "Threat feed",
                 iris_core::WatchReason::ThreatFeedDomain => "Threat feed (domain)",
+                iris_core::WatchReason::DnsChanged => "DNS servers changed",
+                iris_core::WatchReason::ProxyChanged => "Proxy settings changed",
             }
             .to_string(),
             message.clone(),
@@ -207,7 +314,7 @@ pub fn alert_toast(app: &ceri::AppHandle, alert: &Alert) {
             direction,
         } => {
             let name = friendly(path);
-            let line = new_app_line(&name, remote.as_ref(), *direction);
+            let line = new_app_line(&name, remote.as_ref(), *direction, host);
             let first = STATE
                 .new_apps
                 .lock()
@@ -220,7 +327,7 @@ pub fn alert_toast(app: &ceri::AppHandle, alert: &Alert) {
         }
         AlertKind::Blocked { app, remote } => (
             "Connection blocked".to_string(),
-            format!("Iris blocked {} from reaching {}", friendly(app), destination(remote)),
+            format!("Iris blocked {} from reaching {}", friendly(app), destination(remote, host)),
         ),
     };
     // a suspicious or threat-feed card carries its alert for the response actions
@@ -347,11 +454,12 @@ fn flush_new_apps(app: &ceri::AppHandle) {
 fn fresh_backlog<'a>(
     alerts: &'a [Alert],
     mode: Option<FirewallMode>,
-    cards: &'a crate::prefs::InfoCards,
-    announced_through: i64,
+    prefs: &'a crate::prefs::HostPrefs,
+    now: u64,
 ) -> impl Iterator<Item = &'a Alert> + 'a {
+    // snooze and do not disturb hold the summary card itself, not its count
     alerts.iter().filter(move |alert| {
-        alert.id > announced_through && !alert.acknowledged && informs_in(mode, alert) && wanted(cards, alert)
+        alert.id > prefs.announced_through && !alert.acknowledged && pops(alert, mode, prefs, now, || false)
     })
 }
 
@@ -367,7 +475,7 @@ pub fn announce_backlog(app: &ceri::AppHandle, alerts: &[Alert]) {
         .toasted
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    let count = fresh_backlog(alerts, mode(), &prefs.info_cards, prefs.announced_through)
+    let count = fresh_backlog(alerts, mode(), &prefs, crate::clock::now_ms())
         .filter(|alert| toasted.insert(alert.id))
         .count();
     drop(toasted);
@@ -460,14 +568,107 @@ mod tests {
         assert_eq!(friendly(&AppId("System".into())), "System");
         let remote = Endpoint { addr: "2001:db8::1".parse().unwrap(), port: 443, protocol: Protocol::Tcp };
         assert_eq!(
-            new_app_line("Edge", Some(&remote), Some(Direction::Outbound)),
+            new_app_line("Edge", Some(&remote), Some(Direction::Outbound), None),
             "Edge is already connected to [2001:db8::1]:443"
         );
         assert_eq!(
-            new_app_line("Edge", Some(&remote), Some(Direction::Inbound)),
+            new_app_line("Edge", Some(&remote), Some(Direction::Inbound), None),
             "Edge already accepted a connection from [2001:db8::1]:443"
         );
-        assert_eq!(new_app_line("Edge", None, None), "Edge connected for the first time");
+        assert_eq!(new_app_line("Edge", None, None, None), "Edge connected for the first time");
+    }
+
+    #[test]
+    fn names_the_host_iris_saw_looked_up_and_falls_back_to_the_address() {
+        let remote = Endpoint { addr: "203.0.113.7".parse().unwrap(), port: 443, protocol: Protocol::Tcp };
+        assert_eq!(destination(&remote, Some("updates.example")), "updates.example:443");
+        assert_eq!(destination(&remote, None), "203.0.113.7:443");
+        assert_eq!(
+            new_app_line("Edge", Some(&remote), Some(Direction::Outbound), Some("updates.example")),
+            "Edge is already connected to updates.example:443"
+        );
+        assert_eq!(remote_of(&new_app(1, true)), Some(remote.addr));
+        assert_eq!(remote_of(&new_app(1, false)), None);
+        assert_eq!(remote_of(&watch(1, WatchReason::DnsChanged)), None);
+    }
+
+    const NOW: u64 = 1_000_000;
+
+    fn prefs() -> crate::prefs::HostPrefs {
+        crate::prefs::HostPrefs::default()
+    }
+
+    #[test]
+    fn the_quiet_first_day_holds_only_new_app_cards() {
+        let quiet = crate::prefs::HostPrefs { quiet_until_ms: NOW + 1, ..prefs() };
+        let notify = Some(FirewallMode::Notify);
+        assert!(!pops(&new_app(1, true), notify, &quiet, NOW, || false));
+        assert!(!pops(&new_app(1, false), notify, &quiet, NOW, || false));
+        assert!(pops(&watch(2, WatchReason::Beaconing), notify, &quiet, NOW, || false));
+        assert!(pops(&new_app(1, true), notify, &quiet, NOW + 1, || false), "the day is over");
+        assert!(pops(&new_app(1, true), notify, &prefs(), NOW, || false), "older installs have no quiet day");
+    }
+
+    #[test]
+    fn a_snooze_holds_every_card_until_it_ends() {
+        let snoozed = crate::prefs::HostPrefs { snooze_until_ms: NOW + 60_000, ..prefs() };
+        assert!(snoozed_at(&snoozed, NOW));
+        assert!(!snoozed_at(&snoozed, NOW + 60_000));
+        assert!(!pops(&watch(1, WatchReason::Beaconing), Some(FirewallMode::Notify), &snoozed, NOW, || false));
+        assert!(pops(&watch(1, WatchReason::Beaconing), Some(FirewallMode::Notify), &snoozed, NOW + 60_000, || false));
+    }
+
+    #[test]
+    fn do_not_disturb_holds_cards_and_is_only_asked_when_it_matters() {
+        let notify = Some(FirewallMode::Notify);
+        assert!(!pops(&watch(1, WatchReason::DnsChanged), notify, &prefs(), NOW, || true));
+        assert!(pops(&watch(1, WatchReason::DnsChanged), notify, &prefs(), NOW, || false));
+        let snoozed = crate::prefs::HostPrefs { snooze_until_ms: NOW + 1, ..prefs() };
+        assert!(held(&snoozed, NOW, || panic!("a snooze already holds the card")));
+        let off = crate::prefs::HostPrefs {
+            info_cards: crate::prefs::InfoCards { dns: false, ..Default::default() },
+            ..prefs()
+        };
+        assert!(!pops(&watch(1, WatchReason::DnsChanged), notify, &off, NOW, || panic!("switched off first")));
+    }
+
+    #[test]
+    fn the_mode_still_decides_what_is_a_card() {
+        assert!(!pops(&new_app(1, true), Some(FirewallMode::Ask), &prefs(), NOW, || false), "Ask asks instead");
+        assert!(!pops(&new_app(1, true), None, &prefs(), NOW, || false));
+        assert!(pops(&new_app(1, true), Some(FirewallMode::Lockdown), &prefs(), NOW, || false));
+    }
+
+    #[test]
+    fn each_kind_has_its_own_switch() {
+        use crate::prefs::InfoCards;
+        let feed = Alert {
+            kind: AlertKind::Plugin { source: "Threat feed: abuse.ch".into(), message: "m".into() },
+            ..watch(1, WatchReason::NewHost)
+        };
+        let plugin = Alert { kind: AlertKind::Plugin { source: "Some plugin".into(), message: "m".into() }, ..feed.clone() };
+        type SwitchOff = fn(&mut InfoCards);
+        let cases: [(&Alert, SwitchOff); 9] = [
+            (&watch(1, WatchReason::ThreatFeed), |cards| cards.threat = false),
+            (&watch(1, WatchReason::ThreatFeedDomain), |cards| cards.threat = false),
+            (&new_app(1, true), |cards| cards.new_app = false),
+            (&watch(1, WatchReason::Beaconing), |cards| cards.suspicious = false),
+            (&watch(1, WatchReason::DnsFlood), |cards| cards.suspicious = false),
+            (&feed, |cards| cards.threat = false),
+            (&watch(1, WatchReason::DnsChanged), |cards| cards.dns = false),
+            (&watch(1, WatchReason::ProxyChanged), |cards| cards.proxy = false),
+            (&plugin, |cards| cards.plugin = false),
+        ];
+        for (alert, switch_off) in cases {
+            let mut cards = InfoCards::default();
+            assert!(wanted(&cards, alert), "{:?} is on by default", alert.kind);
+            switch_off(&mut cards);
+            assert!(!wanted(&cards, alert), "{:?} follows its own switch", alert.kind);
+        }
+        let threat_off = InfoCards { threat: false, ..InfoCards::default() };
+        assert!(wanted(&threat_off, &plugin), "a threat-feed switch leaves other plugins alone");
+        let suspicious_off = InfoCards { suspicious: false, ..InfoCards::default() };
+        assert!(wanted(&suspicious_off, &watch(1, WatchReason::TrafficSpike)));
     }
 
     #[test]
@@ -527,10 +728,10 @@ mod tests {
 
     #[test]
     fn the_backlog_leaves_out_what_was_already_announced() {
-        let cards = crate::prefs::InfoCards::default();
         let alerts = vec![new_app(1, true), watch(2, WatchReason::TrafficSpike), new_app(3, false), watch(4, WatchReason::Quota)];
         let ids = |mode, through| -> Vec<i64> {
-            fresh_backlog(&alerts, mode, &cards, through).map(|alert| alert.id).collect()
+            let prefs = crate::prefs::HostPrefs { announced_through: through, ..Default::default() };
+            fresh_backlog(&alerts, mode, &prefs, NOW).map(|alert| alert.id).collect()
         };
         assert_eq!(ids(Some(FirewallMode::Notify), 0), vec![1, 2, 3, 4]);
         // Ask leaves its prompts to the decision cards, as before

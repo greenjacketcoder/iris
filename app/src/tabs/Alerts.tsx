@@ -247,6 +247,8 @@ export function Alerts() {
     dns_flood: "Suspicious: DNS flood",
     threat_feed: "Threat feed",
     threat_feed_domain: "Threat feed (domain)",
+    dns_changed: "DNS servers changed",
+    proxy_changed: "Proxy settings changed",
   } as const;
 
   const watchRow = (a: Alert, k: Extract<Alert["kind"], { kind: "watch" }>) => (
