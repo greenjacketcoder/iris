@@ -80,3 +80,23 @@ it("says when the engine could not answer", async () => {
   openMoment(0, "hour");
   await vi.waitFor(() => expect(host.textContent).toContain("Couldn't load this moment"));
 });
+
+it("updates in place for another moment and leaves Esc in a text field alone", async () => {
+  vi.mocked(invoke).mockResolvedValue({ apps: { rows: [], hidden: 0 }, hosts: { rows: [], hidden: 0 }, alerts: { rows: [], hidden: 0 } });
+  const search = document.createElement("input");
+  document.body.append(search);
+  mount();
+  openMoment(0, "hour");
+  await settle();
+  const panel = host.querySelector("aside");
+
+  search.focus();
+  openMoment(7_200_000, "hour");
+  await settle();
+  expect(host.querySelector("aside")).toBe(panel);
+  expect(document.activeElement).toBe(search);
+
+  search.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  expect(drill()).not.toBeNull();
+  search.remove();
+});
