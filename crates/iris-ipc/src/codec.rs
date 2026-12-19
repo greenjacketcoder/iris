@@ -141,21 +141,21 @@ mod tests {
     }
 
     #[test]
-    fn watch_alert_keeps_its_variant_positions_and_appends_the_v23_detail() {
+    fn watch_alert_keeps_its_variant_positions_and_appends_the_detail() {
         let kind = AlertKind::Watch {
             reason: iris_core::WatchReason::Quota,
             app: None,
             message: "limit".into(),
             detail: None,
         };
-        // Watch and Quota stay variants 3 and 4; v23 appends the detail.
+        // Watch and Quota stay variants 3 and 4; the detail is appended last
         let bytes = bincode::serialize(&(3_u32, 4_u32, None::<AppId>, "limit", None::<iris_core::Flagged>)).unwrap();
         assert_eq!(bincode::serialize(&kind).unwrap(), bytes);
         assert_eq!(bincode::deserialize::<AlertKind>(&bytes).unwrap(), kind);
     }
 
     #[test]
-    fn a_flagged_threat_feed_alert_and_the_v23_messages_survive_a_binary_frame() {
+    fn a_flagged_threat_feed_alert_and_its_messages_survive_a_binary_frame() {
         use crate::message::Reply;
         use iris_core::{Fine, Flagged, Heuristics, WatchReason};
         let alert = ServerMessage::Alert(Alert {
