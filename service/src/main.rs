@@ -11,6 +11,7 @@ mod grant;
 #[cfg(windows)]
 mod install;
 mod monitor;
+mod netwatch;
 mod paths;
 #[cfg(has_platform)]
 mod platform;
@@ -212,6 +213,7 @@ pub(crate) async fn run_engine(stop: impl std::future::Future<Output = ()>) -> a
     let (enrich, panels, supervisor) = plugins::build(store.clone(), engine.clone());
     let rules = open_rules(&store)?;
     monitor::spawn(engine.clone(), rules.clone(), store.clone(), enrich.clone());
+    netwatch::spawn(engine.clone(), store.clone());
     let history = store.clone();
     let ended = tokio::select! {
         r = server::serve(engine, rules.clone(), store.clone(), enrich, panels) => r,

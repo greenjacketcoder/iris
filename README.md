@@ -168,6 +168,20 @@ iris-engine.exe --clear-firewall
   each info card has an Open button that shows Alerts. An optional switch,
   off by default, skips the first-seen alert for apps that only talk to this
   PC (localhost) until they reach anything else.
+- **Notification cards**: each kind of alert has its own card switch in
+  Settings; a switched-off kind is still listed in Alerts. For the first day
+  after installing, new apps go to Alerts without a card while Iris learns
+  what you run (Settings can end this early). Cards can be snoozed for an hour,
+  8 hours or until tomorrow morning from the tray or Settings, and the snooze
+  survives a restart. Cards also wait while Windows Do Not Disturb is on. They
+  name the host an address was looked up as, from Iris's own DNS log, and
+  follow the app's light or dark theme.
+- **DNS server changes**: an alert when the DNS servers on a network adapter
+  change, with the old and new servers. Malware changes them to send your
+  lookups somewhere else.
+- **Proxy changes**: an alert when the system proxy or your own proxy settings
+  change, with the old and new values. A rogue proxy can read or redirect your
+  traffic.
 - **Threat feeds**: the abuse.ch, Emerging Threats, CINS Score and Botvrij.eu
   IP lists, blocked for every app in both directions and merged into a handful
   of firewall filters. A blocked contact raises a Threat feed alert. Domain
@@ -225,6 +239,8 @@ IP or CIDR per line (with `#` comments) in `%ProgramData%\Iris\watchlist.txt`.
 | Suspicious behaviour | **Built, not yet run on a live engine.** Heuristics unit-tested with sample traffic; false-positive rate on real traffic unknown |
 | Alert triage, feed lookup, range export | **Built, not yet run on a live engine** |
 | History search, retention, alert CSV, diagnostics | **Built, not yet run on a live engine.** Search, pruning, CSV escaping and log redaction are unit-tested |
+| DNS and proxy change alerts | **Built, not yet run on a live engine.** Change detection and debouncing are unit-tested; the settings are read on this machine, but no live change event has been seen yet |
+| Do Not Disturb | **Built, not yet tried with Focus turned on.** Reads the Focus Assist state Windows shares with the shell |
 | DNS log | **Built, not yet run on a live engine.** Unverified that Windows reports the asking app rather than its DNS service |
 | Updates | Manual only: Check for updates opens the Releases page |
 

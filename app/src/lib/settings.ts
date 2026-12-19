@@ -1,4 +1,4 @@
-import { invoke } from "./host";
+import { invoke, listen } from "./host";
 import { createSignal } from "solid-js";
 import { persisted } from "./persist";
 
@@ -12,9 +12,19 @@ export type RateUnits = "bytes" | "bits";
 const [rateUnits, setRateUnits] = persisted<RateUnits>("settings.rateUnits", "bytes");
 
 // which kinds of passing card show; decision prompts always do
-export type InfoKind = "new_app" | "watch" | "quota" | "caps" | "plugin";
+export type InfoKind = "new_app" | "suspicious" | "threat" | "dns" | "proxy" | "watch" | "quota" | "caps" | "plugin";
 type InfoCards = Record<InfoKind, boolean>;
-const ALL_CARDS: InfoCards = { new_app: true, watch: true, quota: true, caps: true, plugin: true };
+const ALL_CARDS: InfoCards = {
+  new_app: true,
+  suspicious: true,
+  threat: true,
+  dns: true,
+  proxy: true,
+  watch: true,
+  quota: true,
+  caps: true,
+  plugin: true,
+};
 
 // the rust host acts on these and saves them so they hold from boot with this
 // webview closed; it owns them, and this module shows and edits its copy
@@ -22,8 +32,14 @@ interface HostPrefs {
   notifications: boolean;
   tray_graph: boolean;
   info_cards: InfoCards;
+  // unix ms; zero or past means none
+  quiet_until_ms?: number;
+  snooze_until_ms?: number;
 }
 const [showNotifications, setNotificationsSignal] = createSignal(true);
+// when the quiet first day and the card snooze end, in unix ms (0: not active)
+const [quietUntil, setQuietUntil] = createSignal(0);
+const [snoozeUntil, setSnoozeUntil] = createSignal(0);
 const [infoCards, setInfoCardsSignal] = createSignal<InfoCards>(ALL_CARDS);
 const [trayGraph, setTrayGraphSignal] = createSignal(true);
 
@@ -52,6 +68,22 @@ const setTrayGraph = (enabled: boolean): boolean => {
   return enabled;
 };
 
+export type SnoozeSpan = "snooze-1h" | "snooze-8h" | "snooze-tomorrow" | "snooze-off";
+const snoozeCards = async (span: SnoozeSpan) => {
+  const until = await host<number>("snooze_cards", { span });
+  if (until !== undefined) setSnoozeUntil(until);
+};
+const endQuietDay = () => {
+  setQuietUntil(0);
+  void host("end_quiet_day");
+};
+// the tray can snooze too, and a snooze ends on its own
+try {
+  void listen<number>("snooze-changed", ({ payload }) => setSnoozeUntil(payload)).catch(() => undefined);
+} catch {
+  /* host events unavailable (tests, plain browser) */
+}
+
 // before 0.2.0 these lived only in this webview's storage
 const LEGACY_KEYS = ["settings.notifications", "settings.trayGraph", "settings.infoCards"];
 const legacy = (key: string): unknown => {
@@ -69,6 +101,8 @@ void host<HostPrefs | null>("host_prefs").then((prefs) => {
     setNotificationsSignal(prefs.notifications);
     setInfoCardsSignal({ ...ALL_CARDS, ...prefs.info_cards });
     setTrayGraphSignal(prefs.tray_graph);
+    setQuietUntil(prefs.quiet_until_ms ?? 0);
+    setSnoozeUntil(prefs.snooze_until_ms ?? 0);
   } else {
     // the host has saved nothing yet: carry over what an older version kept here
     const notifications = legacy("settings.notifications");
@@ -95,4 +129,8 @@ export {
   setInfoCard,
   trayGraph,
   setTrayGraph,
+  quietUntil,
+  endQuietDay,
+  snoozeUntil,
+  snoozeCards,
 };

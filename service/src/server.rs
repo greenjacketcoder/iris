@@ -501,6 +501,13 @@ async fn handle(
                         };
                         reply(&mut send, req, Reply::HostAddresses(addresses)).await?;
                     }
+                    ClientMessage::HostNames { req, addrs } => {
+                        #[cfg(has_platform)]
+                        let names = crate::platform::names_of(&engine.dns, &addrs);
+                        #[cfg(not(has_platform))]
+                        let names = vec![None; addrs.len()];
+                        reply(&mut send, req, Reply::HostNames(names)).await?;
+                    }
                     ClientMessage::ListAlerts { req, unacked_only } => {
                         let store = store.clone();
                         let list = tokio::task::spawn_blocking(move || {
@@ -1356,6 +1363,7 @@ fn req_of(m: &ClientMessage) -> Option<u64> {
         | ClientMessage::GetAdapterUsage { req, .. }
         | ClientMessage::GetHostUsage { req, .. }
         | ClientMessage::HostAddresses { req, .. }
+        | ClientMessage::HostNames { req, .. }
         | ClientMessage::ListPlugins { req }
         | ClientMessage::GrantPlugin { req, .. }
         | ClientMessage::SetPluginEnabled { req, .. }

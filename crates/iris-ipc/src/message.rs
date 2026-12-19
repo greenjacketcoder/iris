@@ -42,7 +42,9 @@ use std::net::IpAddr;
 /// v24 adds the history search, history retention and diagnostics.
 /// v25 adds alerts by time window and an app's host history, for the graph
 /// drill-down.
-pub const PROTOCOL_VERSION: u32 = 25;
+/// v26 adds the DNS and proxy change watchers and the host name lookup for
+/// alert cards.
+pub const PROTOCOL_VERSION: u32 = 26;
 
 /// conditions that quietly undermine the engine, for the UI to surface
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -398,6 +400,12 @@ pub enum ClientMessage {
         req: u64,
         app: AppId,
     },
+    /// the host name each address was last looked up as, from the engine's
+    /// own DNS log; never a network lookup. read-only
+    HostNames {
+        req: u64,
+        addrs: Vec<IpAddr>,
+    },
 }
 
 /// a service -> UI message: either an unsolicited push (`Tick`, `Alert`,
@@ -484,4 +492,6 @@ pub enum Reply {
     Diagnostics(Diagnostics),
     /// one app's hosts with first and last seen, biggest first
     HostHistory(Vec<HostHistory>),
+    /// one entry per asked address, in order; none when iris saw no lookup
+    HostNames(Vec<Option<String>>),
 }

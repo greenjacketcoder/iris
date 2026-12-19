@@ -141,4 +141,6 @@ export const CHECK_NAMES: Record<WatchReason, string> = {
   dns_flood: "DNS floods",
   threat_feed: "Threat feed addresses",
   threat_feed_domain: "Threat feed domains",
+  dns_changed: "DNS server changes",
+  proxy_changed: "Proxy changes",
 };

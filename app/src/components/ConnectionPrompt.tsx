@@ -15,6 +15,7 @@ import { AppIcon } from "./AppIcon";
 import { AlertActions } from "./AlertActions";
 import { Icon } from "./Icon";
 import { sentence } from "../lib/format";
+import { useCardTheme } from "../lib/theme";
 
 // keep in sync with MAX_CARDS in prompt.rs
 const MAX_CARDS = 3;
@@ -29,14 +30,27 @@ const DURATIONS: Array<{ label: string; minutes?: number }> = [
 ];
 
 type Answer = { host: boolean; minutes?: number };
-type PromptCards = { decisions: Alert[]; info: InfoCard[]; error: string | null };
+// hosts: the name Iris saw each decision's address looked up as, by alert id
+type PromptCards = { decisions: Alert[]; hosts?: Record<string, string>; info: InfoCard[]; error: string | null };
 
-function destination(remote: Extract<AlertKind, { kind: "new_app" }>["remote"]): string {
-  return remote ? `${remote.addr}:${remote.port}` : "Network access";
+type Rect = { x: number; y: number; width: number; height: number };
+
+// the height the stacked cards take, gaps included; 0 with none
+export function stackHeight(rects: Rect[]): number {
+  if (rects.length === 0) return 0;
+  const top = Math.min(...rects.map((rect) => rect.y));
+  return Math.max(...rects.map((rect) => rect.y + rect.height)) - top;
+}
+
+// the looked-up host name when Iris saw one, else the address
+export function destination(remote: Extract<AlertKind, { kind: "new_app" }>["remote"], host?: string): string {
+  return remote ? `${host ?? remote.addr}:${remote.port}` : "Network access";
 }
 
 export function ConnectionPrompt() {
+  useCardTheme();
   const [decisions, setDecisions] = createSignal<Alert[]>([]);
+  const [hosts, setHosts] = createSignal<Record<string, string>>({});
   const [info, setInfo] = createSignal<InfoCard[]>([]);
   const [loadError, setLoadError] = createSignal<string>();
   // the host closes when the count reaches zero, so stay quiet until the
@@ -91,6 +105,7 @@ export function ConnectionPrompt() {
       const next = await invoke<PromptCards>("prompt_cards");
       if (sequence !== refreshSequence) return;
       setDecisions(next.decisions);
+      setHosts(next.hosts ?? {});
       setHidden((current) => new Set(next.decisions.filter((alert) => current.has(alert.id)).map((alert) => alert.id)));
       // a batch card that grew gets its full time again
       for (const card of next.info) {
@@ -108,15 +123,30 @@ export function ConnectionPrompt() {
   let stack: HTMLElement | undefined;
   // offset geometry forces layout and ignores any animation transform,
   // so the clip matches where each card settles, even before the host shows
-  const reportHitRegion = () => {
-    const rects = Array.from(stack?.querySelectorAll<HTMLElement>(".connection-prompt") ?? []).map((element) => ({
+  const cards = () => Array.from(stack?.querySelectorAll<HTMLElement>(".connection-prompt") ?? []);
+  const cardRects = (): Rect[] =>
+    cards().map((element) => ({
       x: element.offsetLeft,
       y: element.offsetTop,
       width: element.offsetWidth,
       height: element.offsetHeight,
     }));
-    void invoke("set_prompt_hit_region", { rects }).catch(() => undefined);
+  const reportHitRegion = () => {
+    void invoke("set_prompt_hit_region", { rects: cardRects() }).catch(() => undefined);
   };
+  // size the host to the cards as measured, then clip it to where they
+  // settled in the resized window
+  const fit = (count: number) => {
+    resizeQueue = resizeQueue
+      .then(() => invoke<void>("resize_connection_prompts", { count, height: stackHeight(cardRects()) || null }))
+      .then(reportHitRegion)
+      .catch(() => undefined);
+  };
+  const shownCount = () => visibleDecisions().length + visibleInfo().length + (loadError() ? 1 : 0);
+  // a card that grows or shrinks in place (a merged batch, an error, an
+  // action's result) refits the host without a change in count
+  const resized = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(() => fit(shownCount()));
+  onCleanup(() => resized?.disconnect());
 
   const timers = new Map<number, number>();
   const holdTimeout = (id: number) => {
@@ -200,12 +230,11 @@ export function ConnectionPrompt() {
 
   createEffect(() => {
     if (!loaded()) return;
-    const count = visibleDecisions().length + visibleInfo().length + (loadError() ? 1 : 0);
+    const count = shownCount();
     error();
-    resizeQueue = resizeQueue
-      .then(() => invoke<void>("resize_connection_prompts", { count }))
-      .then(reportHitRegion)
-      .catch(() => undefined);
+    fit(count);
+    resized?.disconnect();
+    for (const card of cards()) resized?.observe(card);
   });
 
   const decide = async (alert: Alert, action: "allow" | "block") => {
@@ -307,7 +336,7 @@ export function ConnectionPrompt() {
                 <span><b>{fileName(application().app)}</b><small>{application().app}</small></span>
               </div>
               <div class="prompt-target">
-                <span><small>Destination</small><b>{destination(application().remote)}</b></span>
+                <span><small>Destination</small><b>{destination(application().remote, hosts()[alert().id])}</b></span>
                 <span><small>Protocol</small><b>{application().remote?.protocol.toUpperCase() ?? "Unknown"}</b></span>
                 <span><small>Direction</small><b>{sentence(application().direction ?? "outbound")}</b></span>
               </div>
