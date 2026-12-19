@@ -1,5 +1,6 @@
 import { createSignal, For, onMount, Show } from "solid-js";
 import { invoke } from "../lib/host";
+import { logUnlessOffline } from "../lib/errors";
 import { Icon } from "../components/Icon";
 import { Suspicious } from "./Suspicious";
 import { unblockAddress } from "../lib/respond";
@@ -103,8 +104,8 @@ export function Threats() {
   const readFeeds = async () => {
     try {
       setFeeds(await listFeeds());
-    } catch {
-      /* engine offline */
+    } catch (error) {
+      logUnlessOffline("list_feeds", error);
     }
   };
   const changeFeeds = async (at: Section, run: () => Promise<string>) => {

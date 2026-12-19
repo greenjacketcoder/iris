@@ -1,4 +1,5 @@
-import { batch, createEffect, createSignal, For, Index, onCleanup, onMount, Show } from "solid-js";
+import { batch, createEffect, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { Key } from "@solid-primitives/keyed";
 import { invoke, listen } from "../lib/host";
 import {
   type Alert,
@@ -61,7 +62,7 @@ export function ConnectionPrompt() {
   const [hidden, setHidden] = createSignal<Set<number>>(new Set());
   const [busy, setBusy] = createSignal<Set<number>>(new Set());
   const [error, setError] = createSignal<{ id: number; message: string }>();
-  // cards render by slot, so each answer's choices are kept by alert id
+  // each answer's choices, by alert id
   const [answers, setAnswers] = createSignal<Record<number, Answer>>({});
   const answerFor = (id: number): Answer => answers()[id] ?? { host: false };
   const choose = (id: number, change: Partial<Answer>) =>
@@ -143,9 +144,21 @@ export function ConnectionPrompt() {
       .catch(() => undefined);
   };
   const shownCount = () => visibleDecisions().length + visibleInfo().length + (loadError() ? 1 : 0);
+  // one fit per burst of changes. a microtask, not a frame: the host may still
+  // be hidden, and a hidden window gets no animation frames
+  let fitQueued = false;
+  const queueFit = () => {
+    if (fitQueued) return;
+    fitQueued = true;
+    queueMicrotask(() => {
+      fitQueued = false;
+      fit(shownCount());
+    });
+  };
   // a card that grows or shrinks in place (a merged batch, an error, an
   // action's result) refits the host without a change in count
-  const resized = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(() => fit(shownCount()));
+  const resized = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(queueFit);
+  const observed = new Set<HTMLElement>();
   onCleanup(() => resized?.disconnect());
 
   const timers = new Map<number, number>();
@@ -230,11 +243,23 @@ export function ConnectionPrompt() {
 
   createEffect(() => {
     if (!loaded()) return;
-    const count = shownCount();
+    shownCount();
     error();
-    fit(count);
-    resized?.disconnect();
-    for (const card of cards()) resized?.observe(card);
+    const now = new Set(cards());
+    for (const card of observed) {
+      if (!now.has(card)) {
+        resized?.unobserve(card);
+        observed.delete(card);
+      }
+    }
+    const fresh = [...now].filter((card) => !observed.has(card));
+    for (const card of fresh) {
+      resized?.observe(card);
+      observed.add(card);
+    }
+    // observing a new card reports its size, which fits the host; a card that
+    // only left needs the fit asked for here
+    if (!resized || fresh.length === 0) queueFit();
   });
 
   const decide = async (alert: Alert, action: "allow" | "block") => {
@@ -267,9 +292,9 @@ export function ConnectionPrompt() {
 
   return (
     <main class="connection-prompt-stack" ref={stack}>
-      {/* index by slot: a refresh brings new objects, and keying on identity
-          would remount every card and replay its entry animation */}
-      <Index each={visibleInfo()}>
+      {/* keyed by id, not slot or object: a refresh brings new objects, and a
+          card must stay bound to its own alert when others arrive or leave */}
+      <Key each={visibleInfo()} by="id">
         {(card) => (
           <section
             class="connection-prompt info"
@@ -289,7 +314,7 @@ export function ConnectionPrompt() {
               </button>
             </header>
             <p class="prompt-body">{card().body}</p>
-            {/* keyed by alert id: a slot that moves to another card starts clean */}
+            {/* keyed by alert id: a card whose alert changes starts clean */}
             <Show when={card().alert?.id} keyed>
               {(_id: number) => (
                 <div class="prompt-actions">
@@ -299,7 +324,7 @@ export function ConnectionPrompt() {
             </Show>
           </section>
         )}
-      </Index>
+      </Key>
       <Show when={loadError()}>
         {(message) => (
           <section class="connection-prompt info" role="alert">
@@ -314,7 +339,7 @@ export function ConnectionPrompt() {
           </section>
         )}
       </Show>
-      <Index each={visibleDecisions()}>
+      <Key each={visibleDecisions()} by="id">
         {(alert) => {
           const application = () => alert().kind as Extract<AlertKind, { kind: "new_app" }>;
           return (
@@ -379,7 +404,7 @@ export function ConnectionPrompt() {
             </section>
           );
         }}
-      </Index>
+      </Key>
     </main>
   );
 }

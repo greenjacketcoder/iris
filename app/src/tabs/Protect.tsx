@@ -476,6 +476,11 @@ export function Protect() {
     return inactiveRows().slice(start, end);
   });
 
+  const forgetApp = (path: string) => {
+    setToolError("");
+    forgetKnownApp(path).catch((error) => setToolError(String(error)));
+  };
+
   const sweepInactive = async () => {
     const stale = inactiveRows();
     if (stale.length === 0 || ioBusy()) return;
@@ -930,6 +935,7 @@ export function Protect() {
                     changing={changing()}
                     choose={chooseDecision}
                     toggle={toggleInternet}
+                    forget={forgetApp}
                   />
                 )}
               </Key>
@@ -981,6 +987,7 @@ export function Protect() {
                         changing={changing()}
                         choose={chooseDecision}
                         toggle={toggleInternet}
+                        forget={forgetApp}
                       />
                     )}
                   </Key>
@@ -1011,6 +1018,7 @@ function AppRowView(props: {
   changing: string;
   choose: (row: AppRow, direction: Direction, decision: Decision) => Promise<void>;
   toggle: (row: AppRow) => Promise<void>;
+  forget: (path: string) => void;
 }) {
   const missing = () => props.row.installed === false;
   return (
@@ -1051,7 +1059,7 @@ function AppRowView(props: {
               class="protect-forget"
               aria-label={`remove ${fileName(props.row.app)} from Protect`}
               title="Remove from Protect"
-              onClick={() => void forgetKnownApp(props.row.app)}
+              onClick={() => props.forget(props.row.app)}
             >
               <Icon name="x" size={10} />
             </button>

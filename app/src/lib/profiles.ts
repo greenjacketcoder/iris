@@ -1,5 +1,6 @@
 import { createSignal } from "solid-js";
 import { invoke } from "./host";
+import { logUnlessOffline } from "./errors";
 import type { FirewallMode } from "./rules";
 
 export interface NetworkIdentity {
@@ -27,8 +28,8 @@ export const activeProfile = () => profileState()?.active ?? null;
 export async function refreshProfiles(): Promise<void> {
   try {
     setProfileState(await invoke<ProfileState>("get_profiles"));
-  } catch {
-    /* engine offline */
+  } catch (error) {
+    logUnlessOffline("get_profiles", error);
   }
 }
 
