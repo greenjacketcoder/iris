@@ -129,10 +129,7 @@ pub struct FeedBook {
 
 impl FeedBook {
     pub fn open(dir: PathBuf) -> FeedBook {
-        let saved = std::fs::read_to_string(dir.join("feeds.json"))
-            .ok()
-            .and_then(|json| serde_json::from_str(&json).ok())
-            .unwrap_or_default();
+        let saved = crate::durable::load_or_default(&dir.join("feeds.json"), "threat feed settings");
         let mut book = FeedBook {
             dir,
             saved,
@@ -382,7 +379,7 @@ impl FeedBook {
     }
 
     fn save(&self) -> anyhow::Result<()> {
-        crate::rules::write_atomic(&self.dir.join("feeds.json"), &serde_json::to_vec(&self.saved)?)
+        crate::durable::write_with_backup(&self.dir.join("feeds.json"), &serde_json::to_vec(&self.saved)?)
     }
 
     /// add a list the user names by URL, of `kind` addresses or domains. it
@@ -429,7 +426,7 @@ impl FeedBook {
         let feed = self.source(id)?;
         let list = parse_list(feed.kind, text).map_err(anyhow::Error::msg)?;
         let normalized: String = list.iter().map(|entry| format!("{entry}\n")).collect();
-        crate::rules::write_atomic(&self.list_path(&feed.id), normalized.as_bytes())?;
+        crate::durable::write_atomic(&self.list_path(&feed.id), normalized.as_bytes())?;
         let meta = self.saved.feeds.entry(feed.id).or_default();
         meta.entries = list.len() as u32;
         meta.updated_ms = Some(now_ms);

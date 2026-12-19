@@ -8,6 +8,7 @@ use iris_core::{
     NetworkIdentity, PortRange, Profile, ProfileState, Quota, QuotaAction, QuotaLimit, Rule, RuleAction,
     RuleLifetime, RuleScope, StoredRule, WatchReason,
 };
+use crate::durable::{load, load_or_default, write_with_backup, Loaded};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -25,41 +26,6 @@ struct Persisted {
     id: i64,
     rule: Rule,
     enabled: bool,
-}
-
-/// outcome of reading the rules file, keeping "no file yet" distinct from "file
-/// present but unreadable" so a corrupt file never masquerades as an empty rule
-/// set and silently drops all firewall enforcement.
-enum Loaded {
-    Empty,
-    Rules(Vec<Persisted>),
-    Corrupt,
-}
-
-fn load_persisted(path: &Path) -> Loaded {
-    match std::fs::read_to_string(path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Loaded::Empty,
-        Err(e) => {
-            tracing::error!("cannot read rules file {}: {e}", path.display());
-            Loaded::Corrupt
-        }
-        Ok(s) if s.trim().is_empty() => Loaded::Empty,
-        Ok(s) => match serde_json::from_str::<Vec<Persisted>>(&s) {
-            Ok(v) => Loaded::Rules(v),
-            Err(e) => {
-                tracing::error!("rules file {} is corrupt: {e}", path.display());
-                Loaded::Corrupt
-            }
-        },
-    }
-}
-
-fn back_up_corrupt(path: &Path) {
-    let bak = path.with_extension("json.corrupt");
-    match std::fs::rename(path, &bak) {
-        Ok(()) => tracing::warn!("moved corrupt rules file to {}", bak.display()),
-        Err(e) => tracing::error!("could not set aside corrupt rules file: {e}"),
-    }
 }
 
 pub struct RuleStore {
@@ -99,22 +65,7 @@ fn profiles_path(rules: &Path) -> PathBuf {
 }
 
 fn load_profiles(rules: &Path) -> SavedProfiles {
-    std::fs::read_to_string(profiles_path(rules))
-        .ok()
-        .and_then(|json| serde_json::from_str(&json).ok())
-        .unwrap_or_default()
-}
-
-/// write json beside the rules file through a temp file, so a crash mid-write
-/// never leaves a truncated one behind
-pub(crate) fn write_atomic(path: &Path, json: &[u8]) -> anyhow::Result<()> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, json)?;
-    std::fs::rename(&tmp, path)?;
-    Ok(())
+    load_or_default(&profiles_path(rules), "network profiles")
 }
 
 #[cfg(all(has_platform, not(test)))]
@@ -127,7 +78,6 @@ fn current_network() -> Option<NetworkIdentity> {
     None
 }
 
-/// the saved mode, or the notify default when none was saved or it is unreadable
 /// whether a feed exception is an address or network. only those change the
 /// firewall's feed filters; a domain exception only quiets domain-feed alerts
 fn is_range_exception(entry: &str) -> bool {
@@ -140,17 +90,18 @@ fn heuristics_path(rules: &Path) -> PathBuf {
 
 /// the saved suspicious-behaviour switches, or all on
 fn load_heuristics(rules: &Path) -> iris_core::Heuristics {
-    std::fs::read_to_string(heuristics_path(rules))
-        .ok()
-        .and_then(|json| serde_json::from_str(&json).ok())
-        .unwrap_or_default()
+    load_or_default(&heuristics_path(rules), "suspicious behaviour settings")
 }
 
+/// the saved mode, or the notify default on a fresh install. a damaged file
+/// with no good backup falls back to ask: guessing notify could silently
+/// downgrade a machine the user had set to ask or lockdown
 fn load_mode(rules: &Path) -> FirewallMode {
-    std::fs::read_to_string(mode_path(rules))
-        .ok()
-        .and_then(|json| serde_json::from_str(&json).ok())
-        .unwrap_or_default()
+    match load(&mode_path(rules), "firewall mode") {
+        Loaded::Ok(mode) => mode,
+        Loaded::Missing => FirewallMode::default(),
+        Loaded::Corrupt => FirewallMode::Ask,
+    }
 }
 
 impl RuleStore {
@@ -166,7 +117,7 @@ impl RuleStore {
         open_caps: fn() -> crate::caps::CapStore,
         open_quotas: fn() -> crate::quota::QuotaBook,
     ) -> anyhow::Result<Self> {
-        let loaded = load_persisted(&path);
+        let loaded = load::<Vec<Persisted>>(&path, "firewall rules");
 
         #[cfg(has_platform)]
         let mut wfp = Some(Wfp::open()?);
@@ -176,24 +127,21 @@ impl RuleStore {
         // with an empty in-memory set is the fail-safe. otherwise wipe stale
         // filters and re-apply from the file (the single source of truth).
         let persisted: Vec<Persisted> = match loaded {
-            Loaded::Rules(v) => {
+            Loaded::Ok(v) => {
                 #[cfg(has_platform)]
                 if let Some(w) = wfp.as_mut() {
                     w.reset()?;
                 }
                 v
             }
-            Loaded::Empty => {
+            Loaded::Missing => {
                 #[cfg(has_platform)]
                 if let Some(w) = wfp.as_mut() {
                     w.reset()?;
                 }
                 Vec::new()
             }
-            Loaded::Corrupt => {
-                back_up_corrupt(&path);
-                Vec::new()
-            }
+            Loaded::Corrupt => Vec::new(),
         };
 
         // honor ids already in the file so they stay stable across restarts, and
@@ -310,7 +258,7 @@ impl RuleStore {
     pub fn set_mode(&mut self, mode: FirewallMode) -> anyhow::Result<()> {
         self.enforce_mode(effective_mode(mode, self.active_profile()))?;
         self.mode = mode;
-        write_atomic(&mode_path(&self.path), &serde_json::to_vec(&mode)?)
+        write_with_backup(&mode_path(&self.path), &serde_json::to_vec(&mode)?)
     }
 
     /// bring the platform in line with the saved mode; run once at startup.
@@ -332,7 +280,7 @@ impl RuleStore {
         if heuristics.fine.len() > iris_core::FINE_MAX {
             anyhow::bail!("there are already {} apps marked fine", iris_core::FINE_MAX);
         }
-        write_atomic(&heuristics_path(&self.path), &serde_json::to_vec(&heuristics)?)?;
+        write_with_backup(&heuristics_path(&self.path), &serde_json::to_vec(&heuristics)?)?;
         self.heuristics = heuristics;
         Ok(())
     }
@@ -574,7 +522,7 @@ impl RuleStore {
             }
         }
         let saved = SavedProfiles { profiles, manual };
-        write_atomic(&profiles_path(&self.path), &serde_json::to_vec_pretty(&saved)?)?;
+        write_with_backup(&profiles_path(&self.path), &serde_json::to_vec_pretty(&saved)?)?;
         self.profiles = saved;
         self.settle_profile()
     }
@@ -911,16 +859,7 @@ impl RuleStore {
                 enabled: r.enabled,
             })
             .collect();
-        if let Some(parent) = self.path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let json = serde_json::to_string_pretty(&persisted)?;
-        // write a temp file then rename over the target so a crash mid-write can
-        // never truncate the live rules file into something that parses as empty
-        let tmp = self.path.with_extension("json.tmp");
-        std::fs::write(&tmp, json.as_bytes())?;
-        std::fs::rename(&tmp, &self.path)?;
-        Ok(())
+        write_with_backup(&self.path, &serde_json::to_vec_pretty(&persisted)?)
     }
 }
 
@@ -1241,6 +1180,33 @@ pub(crate) mod tests {
         assert!(dir.join("rules.json.corrupt").exists());
         assert!(!dir.join("rules.json").exists());
         drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_empty_rules_file_loads_the_last_good_backup() {
+        let dir = scratch("rules-bak");
+        let mut store = open(&dir);
+        store.add(rule(r"C:\apps\editor.exe")).unwrap();
+        // the second save keeps the first as rules.json.bak
+        store.add(rule(r"C:\apps\mail.exe")).unwrap();
+        drop(store);
+        // a power cut that left the live file empty
+        std::fs::write(dir.join("rules.json"), b"").unwrap();
+        let store = open(&dir);
+        let apps: Vec<_> = store.list().into_iter().map(|stored| stored.rule.app).collect();
+        assert_eq!(apps, vec![AppId::from_path(r"C:\apps\editor.exe")]);
+        assert!(dir.join("rules.json.corrupt").exists());
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_damaged_mode_file_with_no_backup_keeps_asking() {
+        let dir = scratch("mode-corrupt");
+        open(&dir).set_mode(FirewallMode::Ask).unwrap();
+        std::fs::write(dir.join("mode.json"), b"\"as").unwrap();
+        assert_eq!(open(&dir).mode(), FirewallMode::Ask);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
