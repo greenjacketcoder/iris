@@ -183,7 +183,7 @@ unsafe fn fetch_tcp(af: u32, buf: &mut Vec<u64>) -> bool {
     // requirement, so retry rather than blanking the connection view
     for _ in 0..5 {
         let mut size = (buf.len() * 8) as u32;
-        let ptr = (!buf.is_empty()).then(|| buf.as_mut_ptr() as *mut core::ffi::c_void);
+        let ptr = (!buf.is_empty()).then_some(buf.as_mut_ptr() as *mut core::ffi::c_void);
         match GetExtendedTcpTable(ptr, &mut size, false, af, TCP_TABLE_OWNER_PID_ALL, 0) {
             0 => return true,
             ERROR_INSUFFICIENT_BUFFER if size > 0 => {
