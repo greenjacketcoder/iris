@@ -739,9 +739,7 @@ fn scope_conditions(scope: &RuleScope, values: &mut ScopeValues) -> Vec<FWPM_FIL
                 // wfp takes ipv4 condition values in host byte order
                 values.v4 = FWP_V4_ADDR_AND_MASK {
                     addr: u32::from(addr),
-                    mask: u32::MAX
-                        .checked_shl(32 - u32::from(remote.prefix))
-                        .unwrap_or(0),
+                    mask: iris_core::rule::v4_mask(remote.prefix),
                 };
                 FWP_CONDITION_VALUE0 {
                     r#type: FWP_V4_ADDR_MASK,
@@ -751,7 +749,7 @@ fn scope_conditions(scope: &RuleScope, values: &mut ScopeValues) -> Vec<FWPM_FIL
             IpAddr::V6(addr) => {
                 values.v6 = FWP_V6_ADDR_AND_MASK {
                     addr: addr.octets(),
-                    prefixLength: remote.prefix,
+                    prefixLength: remote.prefix.min(128),
                 };
                 FWP_CONDITION_VALUE0 {
                     r#type: FWP_V6_ADDR_MASK,

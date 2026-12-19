@@ -36,23 +36,49 @@ impl FirewallMode {
     }
 }
 
-/// an address or network a rule is limited to
+/// an address or network a rule is limited to. a prefix wider than the
+/// address is refused on load, since the mask arithmetic needs it in range
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "RawCidr")]
 pub struct Cidr {
     pub addr: IpAddr,
     pub prefix: u8,
 }
 
+/// the wire and file shape of a [`Cidr`], before its prefix is checked
+#[derive(Deserialize)]
+struct RawCidr {
+    addr: IpAddr,
+    prefix: u8,
+}
+
+impl TryFrom<RawCidr> for Cidr {
+    type Error = String;
+
+    fn try_from(raw: RawCidr) -> Result<Cidr, String> {
+        Cidr::new(raw.addr, raw.prefix).ok_or_else(|| format!("/{} is too wide for {}", raw.prefix, raw.addr))
+    }
+}
+
 impl Cidr {
+    /// the network `addr/prefix`, or none when the prefix is wider than the
+    /// address (32 bits for IPv4, 128 for IPv6)
+    pub fn new(addr: IpAddr, prefix: u8) -> Option<Cidr> {
+        (prefix <= width(addr)).then(|| Cidr { addr: mask(addr, prefix), prefix })
+    }
+
+    /// whether the prefix fits the address; fields set by hand can break it
+    pub fn is_valid(&self) -> bool {
+        self.prefix <= width(self.addr)
+    }
+
     /// `10.0.0.0/8`, `2001:db8::/32`, or a bare address for a single host
     pub fn parse(s: &str) -> Option<Cidr> {
         let (addr, prefix) = match s.trim().split_once('/') {
             Some((addr, prefix)) => (addr.parse::<IpAddr>().ok()?, Some(prefix.parse::<u8>().ok()?)),
             None => (s.trim().parse::<IpAddr>().ok()?, None),
         };
-        let width = if addr.is_ipv4() { 32 } else { 128 };
-        let prefix = prefix.unwrap_or(width);
-        (prefix <= width).then(|| Cidr { addr: mask(addr, prefix), prefix })
+        Cidr::new(addr, prefix.unwrap_or(width(addr)))
     }
 
     pub fn contains(&self, addr: IpAddr) -> bool {
@@ -66,15 +92,22 @@ impl std::fmt::Display for Cidr {
     }
 }
 
+fn width(addr: IpAddr) -> u8 {
+    if addr.is_ipv4() { 32 } else { 128 }
+}
+
+/// the IPv4 netmask for a prefix. an out-of-range prefix saturates to a
+/// single host rather than wrapping round to "every address"
+pub fn v4_mask(prefix: u8) -> u32 {
+    u32::MAX.checked_shl(32u32.saturating_sub(u32::from(prefix))).unwrap_or(0)
+}
+
 fn mask(addr: IpAddr, prefix: u8) -> IpAddr {
     match addr {
-        IpAddr::V4(v4) => {
-            let bits = u32::from(v4) & u32::MAX.checked_shl(32 - u32::from(prefix)).unwrap_or(0);
-            IpAddr::V4(bits.into())
-        }
+        IpAddr::V4(v4) => IpAddr::V4((u32::from(v4) & v4_mask(prefix)).into()),
         IpAddr::V6(v6) => {
-            let bits = u128::from(v6) & u128::MAX.checked_shl(128 - u32::from(prefix)).unwrap_or(0);
-            IpAddr::V6(bits.into())
+            let shift = 128u32.saturating_sub(u32::from(prefix));
+            IpAddr::V6((u128::from(v6) & u128::MAX.checked_shl(shift).unwrap_or(0)).into())
         }
     }
 }
@@ -475,6 +508,28 @@ pub fn parse_backup(json: &str) -> Result<Vec<BackupRule>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_prefix_wider_than_the_address_is_refused_on_load() {
+        let load = |json: &str| serde_json::from_str::<Cidr>(json);
+        assert!(load(r#"{"addr":"1.2.3.4","prefix":200}"#).is_err());
+        assert!(load(r#"{"addr":"1.2.3.4","prefix":33}"#).is_err());
+        assert!(load(r#"{"addr":"2001:db8::","prefix":129}"#).is_err());
+        let host = load(r#"{"addr":"1.2.3.4","prefix":32}"#).unwrap();
+        assert!(host.contains("1.2.3.4".parse().unwrap()));
+        assert!(!host.contains("1.2.3.5".parse().unwrap()));
+        // a loaded network is normalised like a parsed one
+        assert_eq!(load(r#"{"addr":"10.1.2.3","prefix":8}"#).unwrap(), Cidr::parse("10.0.0.0/8").unwrap());
+        assert!(Cidr::parse("1.2.3.4/33").is_none());
+    }
+
+    #[test]
+    fn a_bad_prefix_set_by_hand_never_masks_to_every_address() {
+        let cidr = Cidr { addr: "1.2.3.4".parse().unwrap(), prefix: 200 };
+        assert!(!cidr.is_valid());
+        assert_eq!(v4_mask(200), u32::MAX);
+        assert!(!cidr.contains("8.8.8.8".parse().unwrap()));
+    }
 
     #[test]
     fn an_allow_and_a_block_for_one_app_and_direction_share_a_slot() {
