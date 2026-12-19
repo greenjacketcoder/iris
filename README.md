@@ -170,14 +170,21 @@ iris-engine.exe --clear-firewall
   domains, URLs) and MD5, SHA-1 or SHA-256 file hashes against hash lists you
   import (abuse.ch MalwareBazaar exports need a personal key, so there is no
   download for them). You can add up to 10 address or domain lists of your
-  own by their https URL.
+  own by their https URL. Addresses you block from an alert are listed there
+  too, with a Remove button.
 - **Suspicious behaviour**: alerts, labelled Suspicious, when an app connects
   out to a port malware is known for (1337, 4444, 5555, 6667, 12345, 31337),
   checks in with one server like clockwork (six or more contacts 10 seconds to
   an hour apart, within 10%), or looks up DNS names with a part over 50
   characters, names that look randomly made up, or 60 different names under
   one domain in a minute. They are guesses and say so; each check has its own
-  switch in the Threats tab, on by default.
+  switch in the Threats tab, on by default. Each suspicious or threat-feed
+  alert, and its card, can isolate the app for an hour, block it, block the
+  address for every app (for a DNS alert, the addresses the name resolved
+  to, since Iris filters by address), cut the live connection, or mark the
+  app fine for that check. Known-bad ports and threat-feed hits can also
+  isolate the app on their own, off by default; Windows, its service host and
+  Iris itself are never isolated.
 - **Triage**: mark alerts new, resolved or ignored, and filter by state.
   Reading an alert resolves it.
 - **DNS log**: which app looked up which host name, when, and how often, kept

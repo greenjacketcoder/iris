@@ -26,10 +26,28 @@ export type AlertKind =
         | "beaconing"
         | "dns_long_name"
         | "dns_random_name"
-        | "dns_flood";
+        | "dns_flood"
+        | "threat_feed"
+        | "threat_feed_domain";
       app: string | null;
       message: string;
+      // what a suspicious or threat-feed alert flagged; older engines send none
+      detail?: Flagged | null;
     };
+
+export type WatchReason = Extract<AlertKind, { kind: "watch" }>["reason"];
+
+export interface Flagged {
+  addr: string | null;
+  remote_port: number | null;
+  // set only for a TCP connection that may still be open to cut
+  local_port: number | null;
+  host: string | null;
+  // when Iris isolated the app on its own, the moment that lapses
+  isolated_until: number | null;
+  // why Iris did not isolate it on its own though asked to
+  not_isolated: string | null;
+}
 
 export type Triage = "new" | "resolved" | "ignored";
 
@@ -175,7 +193,8 @@ export const visibleDecisionPrompts = (
     .reverse();
 
 export type InfoRank = "new_app" | "normal" | "urgent";
-export type InfoCard = { id: number; title: string; body: string; rank: InfoRank };
+// a suspicious or threat-feed card carries its alert, for the response actions
+export type InfoCard = { id: number; title: string; body: string; rank: InfoRank; alert?: Alert | null };
 const RANKS: InfoRank[] = ["new_app", "normal", "urgent"];
 
 // the `room` info cards worth showing: higher ranks first, then the newest,

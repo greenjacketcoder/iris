@@ -111,12 +111,17 @@ struct Saved {
     /// lists the user added by URL
     #[serde(default)]
     custom: Vec<Source>,
+    /// addresses and networks the user blocked for every app, normalized
+    #[serde(default)]
+    blocked: Vec<String>,
 }
 
 pub struct FeedBook {
     dir: PathBuf,
     saved: Saved,
     ranges: ThreatRanges,
+    /// the feed ranges plus the user's own blocks: what the firewall enforces
+    enforced: ThreatRanges,
     /// the enabled domain feeds' hosts, less the domain exceptions
     domains: DomainSet,
     allowed_domains: DomainSet,
@@ -132,6 +137,7 @@ impl FeedBook {
             dir,
             saved,
             ranges: ThreatRanges::default(),
+            enforced: ThreatRanges::default(),
             domains: DomainSet::default(),
             allowed_domains: DomainSet::default(),
         };
@@ -189,6 +195,9 @@ impl FeedBook {
             }
         }
         self.ranges = ThreatRanges::from_cidrs(&cidrs).subtract(&ThreatRanges::from_cidrs(&holes));
+        // the user's own blocks are not a feed's, so its exceptions do not cut them
+        let blocked: Vec<Cidr> = self.saved.blocked.iter().filter_map(|entry| Cidr::parse(entry)).collect();
+        self.enforced = self.ranges.union(&ThreatRanges::from_cidrs(&blocked));
         self.domains = domains;
         self.allowed_domains = allowed;
     }
@@ -288,6 +297,35 @@ impl FeedBook {
         self.ranges.contains(ip)
     }
 
+    /// what the firewall blocks for every app: the feeds and the user's blocks
+    pub fn enforced(&self) -> &ThreatRanges {
+        &self.enforced
+    }
+
+    /// block `entry`, a public address or network, for every app, or lift
+    /// that block. false when nothing changed
+    pub fn set_blocked(&mut self, entry: &str, blocked: bool) -> anyhow::Result<bool> {
+        let entry = match parse_feed(entry).map_err(|error| anyhow::anyhow!(error.trim_start_matches("line 1: ").to_string()))?.as_slice() {
+            [cidr] => cidr.to_string(),
+            _ => anyhow::bail!("{} is not one address or network", entry.trim()),
+        };
+        let had = self.saved.blocked.contains(&entry);
+        if had == blocked {
+            return Ok(false);
+        }
+        if blocked {
+            if self.saved.blocked.len() >= EXCEPTIONS_MAX {
+                anyhow::bail!("there are already {EXCEPTIONS_MAX} blocked addresses");
+            }
+            self.saved.blocked.push(entry);
+        } else {
+            self.saved.blocked.retain(|kept| *kept != entry);
+        }
+        self.save()?;
+        self.merge();
+        Ok(true)
+    }
+
     pub fn state(&self) -> FeedState {
         FeedState {
             feeds: self
@@ -310,6 +348,7 @@ impl FeedBook {
                 .collect(),
             auto_refresh: self.saved.auto_refresh,
             exceptions: self.saved.exceptions.clone(),
+            blocked: self.saved.blocked.clone(),
         }
     }
 
@@ -538,6 +577,30 @@ mod tests {
         assert!(!book.remove_exception("198.51.100.7").unwrap());
         assert!(book.contains(&"198.51.100.7".parse().unwrap()));
         assert!(book.state().exceptions.is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_address_blocked_by_the_user_is_enforced_but_not_called_a_feed_hit() {
+        let dir = temp_dir("user-blocks");
+        let mut book = FeedBook::open(dir.clone());
+        let ip = "198.51.100.7".parse().unwrap();
+        assert!(book.set_blocked("198.51.100.7", true).unwrap());
+        assert!(!book.set_blocked("198.51.100.7/32", true).unwrap(), "already blocked");
+        assert!(book.set_blocked("192.168.1.1", true).is_err(), "never the LAN");
+        assert!(book.set_blocked("evil.example.com", true).is_err());
+        assert!(book.enforced().contains(&ip));
+        assert!(!book.contains(&ip), "the user's block is not a threat-feed listing");
+        assert_eq!(book.state().blocked, ["198.51.100.7/32"]);
+        // an exception lifts feed listings, not the user's own block
+        book.add_exception("198.51.100.7").unwrap();
+        assert!(book.enforced().contains(&ip));
+
+        let mut book = FeedBook::open(dir.clone());
+        assert!(book.enforced().contains(&ip), "survives a restart");
+        assert!(book.set_blocked("198.51.100.7", false).unwrap());
+        assert!(!book.set_blocked("198.51.100.7", false).unwrap());
+        assert!(!book.enforced().contains(&ip));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

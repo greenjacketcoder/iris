@@ -43,6 +43,7 @@ pub const FLAGS: &[&str] = &[
     "--feed-exception",
     "--feed-custom",
     "--heuristics-json",
+    "--address-block",
 ];
 
 fn build_op(args: &[String]) -> anyhow::Result<Op> {
@@ -183,6 +184,15 @@ fn build_op(args: &[String]) -> anyhow::Result<Op> {
                 Some("remove") => Ok(Op::Single(ClientMessage::RemoveFeedException { req: 1, entry })),
                 _ => bail!("feed-exception: expected add or remove"),
             }
+        }
+        Some("--address-block") => {
+            let entry = args.get(2).context("address-block: missing address")?.clone();
+            let blocked = match args.get(1).map(String::as_str) {
+                Some("add") => true,
+                Some("remove") => false,
+                _ => bail!("address-block: expected add or remove"),
+            };
+            Ok(Op::Single(ClientMessage::SetAddressBlock { req: 1, entry, blocked }))
         }
         Some("--feed-custom") => match (args.get(1).map(String::as_str), args.get(2)) {
             (Some("add"), Some(kind)) => {
@@ -371,6 +381,17 @@ mod tests {
             }
             _ => panic!("expected a plugin grant"),
         }
+    }
+
+    #[test]
+    fn an_address_block_travels_with_its_verb() {
+        let args = ["--address-block", "add", "198.51.100.7"].map(String::from);
+        assert!(matches!(
+            build_op(&args),
+            Ok(super::Op::Single(iris_ipc::message::ClientMessage::SetAddressBlock { blocked: true, ref entry, .. })) if entry == "198.51.100.7"
+        ));
+        assert!(build_op(&["--address-block", "drop", "198.51.100.7"].map(String::from)).is_err());
+        assert!(build_op(&["--address-block", "add"].map(String::from)).is_err());
     }
 
     #[test]

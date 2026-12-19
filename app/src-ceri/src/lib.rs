@@ -138,6 +138,7 @@ const MAIN_COMMANDS: &[&str] = &[
     "feed_lookup_many",
     "feed_add_custom",
     "feed_remove_custom",
+    "address_block",
     "set_alert_triage",
     "set_heuristics",
     "proposal_accept",
@@ -159,6 +160,16 @@ const PROMPT_COMMANDS: &[&str] = &[
     "decide_alert",
     "app_icon",
     "open_alerts",
+    // the response actions on a suspicious or threat-feed card
+    "list_rules",
+    "rule_add",
+    "rule_remove",
+    "kill_connection",
+    "address_block",
+    "host_addresses",
+    "heuristics",
+    "set_heuristics",
+    "set_alert_triage",
 ];
 
 fn capabilities() -> ceri::Capabilities {
@@ -473,6 +484,10 @@ fn commands(app: ceri::App) -> ceri::App {
             ceri::command!(|url: String, kind: iris_core::FeedKind| wait(rulectl::feed_add_custom(url, kind))),
         )
         .blocking_json_command("feed_remove_custom", ceri::command!(|id: String| wait(rulectl::feed_remove_custom(id))))
+        .blocking_json_command(
+            "address_block",
+            ceri::command!(|blocked: bool, entry: String| wait(rulectl::address_block(blocked, entry))),
+        )
         .blocking_json_command(
             "set_alert_triage",
             ceri::command!(|id: i64, triage: iris_core::AlertTriage| wait(ipc::set_alert_triage(id, triage))),

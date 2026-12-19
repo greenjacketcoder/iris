@@ -2,6 +2,7 @@ import { createSignal, For, onMount, Show } from "solid-js";
 import { invoke } from "../lib/host";
 import { Icon } from "../components/Icon";
 import { Suspicious } from "./Suspicious";
+import { unblockAddress } from "../lib/respond";
 import {
   addCustomFeed,
   addException,
@@ -37,7 +38,7 @@ const feedStatus = (feed: Feed) =>
       : "Not loaded. Its publisher needs a free account key to download it, so download it yourself and import it.";
 
 // which section the last feed change reports under
-type Section = "feeds" | "exceptions" | "export";
+type Section = "feeds" | "exceptions" | "blocked" | "export";
 
 const LIST_KINDS: { id: "ip" | "domain"; label: string }[] = [
   { id: "ip", label: "Addresses" },
@@ -358,6 +359,36 @@ export function Threats() {
           )}
         </For>
       </div>
+
+      <Show when={(feeds()?.blocked?.length ?? 0) > 0}>
+        <div class="set-group">
+          <div class="set-section">Blocked addresses</div>
+          <div class="set-row">
+            <div class="set-meta">
+              <span class="set-name">Blocked for every app</span>
+              <span class="set-desc">Addresses you blocked from an alert. Every app is blocked from them, both ways.</span>
+              <Show when={msgFor("blocked")}><span class="set-desc">{msgFor("blocked")}</span></Show>
+            </div>
+          </div>
+          <For each={feeds()?.blocked ?? []}>
+            {(entry) => (
+              <div class="set-row sub">
+                <div class="set-meta">
+                  <span class="set-name">{entry}</span>
+                </div>
+                <button
+                  class="btn"
+                  disabled={busy()}
+                  aria-label={`Unblock ${entry}`}
+                  onClick={() => void changeFeeds("blocked", () => unblockAddress(entry).then(() => ""))}
+                >
+                  <Icon name="x" /> Remove
+                </button>
+              </div>
+            )}
+          </For>
+        </div>
+      </Show>
 
       <Suspicious />
 
