@@ -2,6 +2,7 @@ import { createSignal, For, onMount, Show } from "solid-js";
 import { Icon } from "../components/Icon";
 import { engine } from "../lib/engine";
 import { bytes } from "../lib/format";
+import { shownUnlessOffline } from "../lib/errors";
 import { bugReport, getDiagnostics, getRetention, setRetention, type Diagnostics as Diag, type Retention } from "../lib/history";
 
 // Settings > History: how long the logs are kept and how large they may grow.
@@ -13,8 +14,8 @@ export function HistorySettings() {
   onMount(async () => {
     try {
       setValue(await getRetention());
-    } catch {
-      /* engine offline */
+    } catch (error) {
+      setMsg(shownUnlessOffline(error));
     }
   });
   const save = async (next: Retention) => {
@@ -45,8 +46,15 @@ export function HistorySettings() {
           value={retention()?.[key] ?? ""}
           onChange={(e) => {
             const current = retention();
-            const value = Math.round(Number(e.currentTarget.value));
-            if (current && Number.isFinite(value)) void save({ ...current, [key]: Math.min(max, Math.max(min, value)) });
+            if (!current) return;
+            const value = e.currentTarget.valueAsNumber;
+            // an empty or unreadable box is not a request for the minimum, which
+            // would delete history; put the saved value back instead
+            if (e.currentTarget.value.trim() === "" || !Number.isFinite(value)) {
+              e.currentTarget.value = String(current[key]);
+              return;
+            }
+            void save({ ...current, [key]: Math.min(max, Math.max(min, Math.round(value))) });
           }}
         />
         <span class="unit">{unit}</span>
