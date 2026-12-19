@@ -34,30 +34,69 @@ interface AdapterUsageRow {
 }
 
 
-function since(span: Span): number {
-  const now = Date.now();
+function since(span: Span, now = Date.now()): number {
   if (span === "day") {
-    const d = new Date();
+    const d = new Date(now);
     d.setHours(0, 0, 0, 0);
     return d.getTime();
   }
   return now - (span === "week" ? 7 : 30) * 86_400_000;
 }
 
+function Comparison(props: { span: Span; now: number; sent: number; recv: number }) {
+  const [previous] = createResource(() => ({ span: props.span, now: props.now }), async ({ span, now }) => {
+    const start = since(span, now);
+    const yesterday = new Date(now);
+    yesterday.setDate(yesterday.getDate() - 1);
+    // Only 45 days are retained, so compare the two halves of the 30-day view.
+    const range = span === "day" ? { fromMs: since("day", +yesterday), toMs: +yesterday }
+      : span === "week" ? { fromMs: since("week", start), toMs: start }
+      : { fromMs: start, toMs: start + 15 * 86_400_000 };
+    try {
+      const rows = await invoke<AppTotal[]>("get_usage_totals", range);
+      if (!rows.length) return null;
+      return rows.reduce((sum, row) => ({ sent: sum.sent + row.sent, recv: sum.recv + row.recv }), { sent: 0, recv: 0 });
+    } catch {
+      return undefined;
+    }
+  });
+  const change = (key: "sent" | "recv") => {
+    const before = previous()![key];
+    const current = props.span === "month" ? props[key] - before : props[key];
+    if (current < 0) return "History changed, refresh to compare";
+    const delta = current - before;
+    return `${bytes(current)} vs ${bytes(before)} · ${delta === 0 ? "unchanged" : bytes(Math.abs(delta)) + (delta > 0 ? " more" : " less")}`;
+  };
+  return (
+    <div class="tile" role="status">
+      <div class="k">{props.span === "day" ? "Today vs yesterday at this time" : props.span === "week"
+        ? "Last 7 days vs previous 7 days" : "Last 15 days vs previous 15 days"} · Recorded traffic only</div>
+      <Show when={!previous.loading && previous()} fallback={
+        previous.loading ? "Comparing…" : previous() === null ? "No earlier traffic recorded" : "Couldn't load comparison"
+      }>
+        <div class="sub">Downloaded {change("recv")}</div>
+        <div class="sub">Uploaded {change("sent")}</div>
+      </Show>
+    </div>
+  );
+}
+
 // historical data usage per app, backed by the SQLite rollup store.
 export function Usage() {
   onMount(() => void refreshKnownApps());
   const [span, setSpan] = persisted<Span>("usage.span", "day");
+  const [compare, setCompare] = createSignal(false);
+  const period = createMemo(() => ({ span: span(), online: engine.online(), now: Date.now() }));
 
   // key on the engine's online state too, so history loads once the service
   // connects even if this tab was opened during startup
   const [totals] = createResource(
-    () => ({ span: span(), online: engine.online() }),
-    async ({ span: s }): Promise<AppTotal[] | null> => {
+    period,
+    async ({ span: s, now }): Promise<AppTotal[] | null> => {
       try {
         const rows = await invoke<AppTotal[]>("get_usage_totals", {
-          fromMs: since(s),
-          toMs: Date.now(),
+          fromMs: since(s, now),
+          toMs: now,
         });
         return rows.sort((a, b) => b.sent + b.recv - (a.sent + a.recv));
       } catch {
@@ -68,12 +107,12 @@ export function Usage() {
   );
 
   const [byAdapter] = createResource(
-    () => ({ span: span(), online: engine.online() }),
-    async ({ span: s }): Promise<AdapterUsageRow[]> => {
+    period,
+    async ({ span: s, now }): Promise<AdapterUsageRow[]> => {
       try {
         return await invoke<AdapterUsageRow[]>("get_adapter_usage", {
-          fromMs: since(s),
-          toMs: Date.now(),
+          fromMs: since(s, now),
+          toMs: now,
         });
       } catch {
         return [];
@@ -82,19 +121,19 @@ export function Usage() {
   );
 
   const [opened, setOpened] = createSignal<string>();
-  const [hosts] = createResource(
+  const [hosts, { refetch: retryHosts }] = createResource(
     () => {
       const path = opened();
       // Totals refresh on period changes and reconnects. Remember the open
       // path, but don't query host history for a row this period can't show.
       if (!path || totals.loading || !totals()?.some((row) => row.app === path)) return;
-      return { path, span: span() };
+      return { path, ...period() };
     },
-    async ({ path, span: s }): Promise<HostSummary> => {
+    async ({ path, span: s, now }): Promise<HostSummary | null> => {
       try {
-        return await invoke<HostSummary>("get_host_summary", { path, fromMs: since(s), toMs: Date.now() });
+        return await invoke<HostSummary>("get_host_summary", { path, fromMs: since(s, now), toMs: now });
       } catch {
-        return NO_HOSTS;
+        return null;
       }
     },
   );
@@ -148,8 +187,17 @@ export function Usage() {
   const adapterRows = () =>
     byAdapter.loading ? [] : (byAdapter() ?? []).filter((a) => a.bytes.sent + a.bytes.recv > 0);
   const hostSummary = () => (hosts.loading ? NO_HOSTS : hosts() ?? NO_HOSTS);
-  const totalDown = () => list().reduce((n, a) => n + a.recv, 0);
-  const totalUp = () => list().reduce((n, a) => n + a.sent, 0);
+  const traffic = (key: "recv" | "sent") => createMemo(() => {
+    let total = 0;
+    let leader: AppTotal | undefined;
+    for (const row of list()) {
+      total += row[key];
+      if (row[key] > (leader?.[key] ?? 0)) leader = row;
+    }
+    return { total, leader, share: leader ? Math.round(100 * leader[key] / total) : 0 };
+  });
+  const down = traffic("recv");
+  const up = traffic("sent");
   const peak = createMemo(() => list().reduce((m, a) => Math.max(m, a.sent + a.recv), 1));
 
   const [exportErr, setExportErr] = createSignal("");
@@ -196,6 +244,9 @@ export function Usage() {
           <button class="btn" onClick={exportCsv} disabled={list().length === 0} title="Export this period to CSV in Downloads">
             <Icon name="download" /> Export
           </button>
+          <button class="btn" aria-pressed={compare()} disabled={!list().length} onClick={() => setCompare(!compare())}>
+            {compare() ? "Hide comparison" : "Compare"}
+          </button>
         </div>
       </div>
       <Show when={exportErr()}>
@@ -223,14 +274,29 @@ export function Usage() {
       </Show>
 
       <div class="tiles">
-        <div class="tile"><div class="k">Downloaded</div><div class="v">{bytes(totalDown())}</div></div>
-        <div class="tile"><div class="k">Uploaded</div><div class="v">{bytes(totalUp())}</div></div>
+        <For each={[down, up]}>
+          {(direction) => (
+            <div class="tile">
+              <div class="k">{direction === down ? "Downloaded" : "Uploaded"}</div>
+              <div class="v">{bytes(direction().total)}</div>
+              <Show when={direction().leader}>
+                {(leader) => <div class="sub leader" title={leader().app}>{direction().share}% · {appName(leader().app)}</div>}
+              </Show>
+            </div>
+          )}
+        </For>
         <div class="tile">
           <div class="k">Top app</div>
           <div class="v" style={{ "font-size": "var(--fz-h)", "font-family": "var(--ui)" }}>{list()[0] ? appName(list()[0].app) : "–"}</div>
+          <Show when={list()[0]}>
+            {(top) => <div class="sub">{bytes(top().sent + top().recv)} combined</div>}
+          </Show>
         </div>
       </div>
 
+      <Show when={compare() && list().length > 0}>
+        <Comparison span={span()} now={period().now} sent={up().total} recv={down().total} />
+      </Show>
       <Show when={adapterRows().length > 0}>
         <div class="tiles">
           <For each={adapterRows()}>
@@ -287,7 +353,11 @@ export function Usage() {
                 <div class="usage-hosts">
                   <Show
                     when={hostSummary().rows.length > 0}
-                    fallback={<span class="usage-hosts-empty">{hosts.loading ? "Loading hosts…" : "No per-host history for this period yet"}</span>}
+                    fallback={<span class="usage-hosts-empty">
+                      {hosts.loading ? "Loading hosts…" : hosts() === null
+                        ? <>Couldn't load hosts. <button class="btn" onClick={() => void retryHosts()}>Retry</button></>
+                        : "No per-host history for this period yet"}
+                    </span>}
                   >
                     <For each={hostSummary().rows}>
                       {(h) => (

@@ -1,10 +1,11 @@
-import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from "solid-js";
+import { createEffect, createMemo, createResource, createSignal, For, onCleanup, Show, untrack } from "solid-js";
+import { invoke } from "../lib/host";
 import { Key } from "@solid-primitives/keyed";
 import { mountedList } from "../lib/mountedList";
 import { Icon } from "../components/Icon";
 import { AppIcon } from "../components/AppIcon";
 import { ConnDetails } from "../components/ConnDetails";
-import { engine, setActivityExpanded, type AppSample, type Conn } from "../lib/engine";
+import { engine, fetchEnrichment, setActivityExpanded, type AppSample, type Conn } from "../lib/engine";
 import { blockApp, capFor, isBlocked, setCap, unblockApp } from "../lib/rules";
 import { formatGb, GB, quota, setQuota, throttleRate, type QuotaPeriod } from "../lib/quota";
 import { persisted } from "../lib/persist";
@@ -47,7 +48,7 @@ export function Activity() {
   const [sort, setSort] = persisted<Sort>("activity.sort", "name");
   const [filter, setFilter] = persisted<Filter>("activity.filter", "all");
   const [openApps, setOpenApps] = createSignal<Set<string>>(new Set());
-  const [openProcs, setOpenProcs] = createSignal<Set<number>>(new Set());
+  const [showRanks, setShowRanks] = createSignal(false);
   const [sel, setSel] = createSignal<{ app: string; conn: Conn } | null>(null);
   const [pendingRules, setPendingRules] = createSignal<Set<string>>(new Set());
   const [ruleError, setRuleError] = createSignal("");
@@ -56,12 +57,6 @@ export function Activity() {
     setOpenApps((s) => {
       const n = new Set(s);
       n.has(app) ? n.delete(app) : n.add(app);
-      return n;
-    });
-  const toggleProc = (pid: number) =>
-    setOpenProcs((s) => {
-      const n = new Set(s);
-      n.has(pid) ? n.delete(pid) : n.add(pid);
       return n;
     });
   const toggleBlock = async (sample: ActivityRow) => {
@@ -149,7 +144,7 @@ export function Activity() {
   // request the full process tree while a displayed row actually needs it.
   createEffect(() => {
     const open = openApps();
-    setActivityExpanded(open.size > 0 && rows().some((row) => open.has(row.app)));
+    setActivityExpanded(showRanks() || (open.size > 0 && rows().some((row) => open.has(row.app))));
   });
   onCleanup(() => setActivityExpanded(false));
 
@@ -200,6 +195,11 @@ export function Activity() {
         <div class="tile"><div class="k">Download</div><div class="v">{rate(engine.down())}</div></div>
         <div class="tile"><div class="k">Upload</div><div class="v">{rate(engine.up())}</div></div>
       </div>
+
+      <details class="activity-ranks" onToggle={(event) => setShowRanks(event.currentTarget.open)}>
+        <summary>Top destinations and countries by active connections</summary>
+        <Show when={showRanks()}><ConnectionRanks rows={rows()} /></Show>
+      </details>
 
       <Show when={ruleError()}>
         <div class="tool-err" role="alert">{ruleError()}</div>
@@ -282,13 +282,13 @@ export function Activity() {
                           {(proc) => {
                             const pid = untrack(() => proc().pid);
                             const procOnline = createMemo(() => proc().online);
-                            const procOpen = createMemo(() => openProcs().has(pid));
+                            const [procOpen, setProcOpen] = createSignal(false);
                             return (
                               <>
-                                <tr class="proc-row" classList={{ off: !procOnline() }} onClick={() => toggleProc(pid)}>
+                                <tr class="proc-row" classList={{ off: !procOnline() }} onClick={() => setProcOpen((open) => !open)}>
                                   <td>
                                     <div class="proc-cell">
-                                      <button class="chev" classList={{ open: procOpen() }} disabled={proc().conns.length === 0} aria-label="expand">
+                                      <button class="chev" classList={{ open: procOpen() }} aria-expanded={procOpen()} aria-label={`Process details for PID ${pid}`}>
                                         <Icon name="chevron" size={12} />
                                       </button>
                                       <Icon name="cpu" class="proc-ico" size={13} />
@@ -307,6 +307,7 @@ export function Activity() {
                                   <td class="num">{bytes(proc().total.sent + proc().total.recv)}</td>
                                 </tr>
                                 <Show when={procOpen()}>
+                                  <ProcessDetails pid={pid} path={appPath} online={procOnline()} total={proc().total} />
                                   <ConnectionRows conns={proc().conns} onSelect={(conn) => setSel({ app: appPath, conn })} />
                                   <Show when={proc().conns.length === 0}>
                                     <tr class="conn-row"><td colSpan={8} class="conn-empty">no active connections</td></tr>
@@ -330,6 +331,95 @@ export function Activity() {
         {(s) => <ConnDetails app={s.app} conn={s.conn} onClose={() => setSel(null)} />}
       </Show>
     </section>
+  );
+}
+
+function ConnectionRanks(props: { rows: ActivityRow[] }) {
+  const connections = createMemo(() => {
+    const active: Conn[] = [];
+    for (const app of props.rows) for (const proc of app.processes) {
+      for (const conn of proc.conns) if (conn.state === "active") active.push(conn);
+    }
+    return active;
+  });
+  let previous = new Set<string>();
+  createEffect(() => {
+    const ips = new Set(connections().map((conn) => conn.remote.addr));
+    const added = [...ips].filter((ip) => !previous.has(ip));
+    previous = ips;
+    if (added.length) void fetchEnrichment(added);
+  });
+  const rank = (label: (conn: Conn) => string | undefined) => createMemo<[string, number][]>((last) => {
+    const counts = new Map<string, number>();
+    for (const conn of connections()) {
+      const name = label(conn);
+      if (name) counts.set(name, (counts.get(name) ?? 0) + 1);
+    }
+    const top = [...counts].sort((a, b) => b[1] - a[1] || compareName(a[0], b[0])).slice(0, 5);
+    return last.length === top.length && top.every(([name, count], i) =>
+      last[i][0] === name && last[i][1] === count) ? last : top;
+  }, []);
+  const hosts = rank((conn) => conn.host || conn.remote.addr);
+  const countries = rank((conn) => {
+    const value = engine.annotationsFor(conn.remote.addr).find((a) => a.key === "geo.country")?.value;
+    return value && "Text" in value ? value.Text : undefined;
+  });
+  return (
+    <div class="tiles">
+      <For each={[hosts, countries]}>
+        {(group) => <div class="tile">
+          <div class="k">{group === hosts ? "Destinations" : "Known countries"}</div>
+          <For each={group()} fallback={<div class="sub">No data for these connections</div>}>
+            {([name, count]) => <div class="sub"><span>{name}</span><strong>{count}</strong></div>}
+          </For>
+        </div>}
+      </For>
+    </div>
+  );
+}
+
+function SignatureCheck(props: { pid: number; path: string }) {
+  const [check, setCheck] = createSignal(false);
+  const [result] = createResource(check, () =>
+    invoke<{ status: string; publisher?: string }>("process_signature", { pid: props.pid, path: props.path })
+      .catch(() => null),
+  );
+  const label = () => {
+    if (result.loading) return "Checking signature…";
+    const info = result();
+    switch (info?.status) {
+      case "Verified": return `Embedded signature verified offline · ${info.publisher || "Publisher unavailable"}`;
+      case "NoEmbeddedSignature": return "No embedded signature found";
+      case "Unverified": return "Windows could not verify the signature offline";
+      default: return "Signature check unavailable";
+    }
+  };
+  return <Show when={check()} fallback={<button class="btn" onClick={() => setCheck(true)}>Check file signature</button>}>
+    <div role="status">{label()} · Catalog signatures and revocation not checked</div>
+  </Show>;
+}
+
+function ProcessDetails(props: { pid: number; path: string; online: boolean; total: { sent: number; recv: number } }) {
+  const [parents] = createResource(() => props.online, async () =>
+    invoke<{ pid: number; path: string }[]>("process_parents", { pid: props.pid, path: props.path }).catch(() => []),
+  );
+  return (
+    <tr class="process-details">
+      <td colSpan={8}>
+        <div>{props.path}</div>
+        <div>Downloaded {bytes(props.total.recv)} · Uploaded {bytes(props.total.sent)}</div>
+        <Show when={props.online} fallback="Offline">
+          <SignatureCheck pid={props.pid} path={props.path} />
+          <Show when={!parents.loading} fallback="Checking parent process…">
+            <For each={parents()} fallback="Parent process unavailable">
+              {(parent, index) => (
+                <div>{index() === 0 ? "Parent" : "Ancestor"} · {parent.path} (PID {parent.pid})</div>
+              )}
+            </For>
+          </Show>
+        </Show>
+      </td>
+    </tr>
   );
 }
 
