@@ -19,6 +19,7 @@ use windows::Win32::NetworkManagement::WindowsFilteringPlatform::{
     FwpmEngineClose0, FwpmEngineOpen0, FwpmFilterAdd0, FwpmFilterCreateEnumHandle0,
     FwpmFilterDeleteById0, FwpmFilterDestroyEnumHandle0, FwpmFilterEnum0, FwpmFreeMemory0,
     FwpmGetAppIdFromFileName0, FwpmProviderAdd0, FwpmProviderDeleteByKey0, FwpmSubLayerAdd0, FwpmSubLayerDeleteByKey0,
+    FwpmTransactionAbort0, FwpmTransactionBegin0, FwpmTransactionCommit0,
     FWPM_ACTION0, FWPM_CONDITION_ALE_APP_ID, FWPM_CONDITION_FLAGS, FWPM_CONDITION_IP_PROTOCOL,
     FWPM_CONDITION_IP_REMOTE_ADDRESS, FWPM_CONDITION_IP_REMOTE_PORT, FWPM_DISPLAY_DATA0,
     FWPM_FILTER0, FWPM_FILTER_CONDITION0, FWPM_FILTER_ENUM_TEMPLATE0, FWPM_FILTER_FLAG_PERSISTENT,
@@ -75,6 +76,11 @@ const WEIGHT_SEEDED_TRUST: u64 = 0x1000;
 /// the ask-mode catch-all, underneath every decision
 const WEIGHT_ASK_FALLBACK: u64 = 0x0100;
 
+/// filter names, which also identify a previous run's filters to adopt
+const ASK_LABEL: &str = "Iris ask mode";
+const LOCKDOWN_LABEL: &str = "Iris lockdown";
+const FEED_LABEL: &str = "Iris threat feed";
+
 /// an open WFP engine session with iris's provider + sublayer provisioned
 pub struct Wfp {
     engine: HANDLE,
@@ -102,6 +108,9 @@ pub struct Wfp {
     lockdown_filters: Vec<(u64, Direction)>,
     /// the all-app blocks behind the enabled threat feeds
     feed_filters: Vec<(u64, Direction)>,
+    /// a transaction is open: changes take effect together at commit, and the
+    /// drop subscription, which cannot change inside one, follows then
+    in_transaction: bool,
 }
 
 // a WFP engine handle is safe to use from any thread; the rule store guards all
@@ -142,6 +151,7 @@ impl Wfp {
                 trusted_filters: Vec::new(),
                 lockdown_filters: Vec::new(),
                 feed_filters: Vec::new(),
+                in_transaction: false,
             };
             // uninstall and --clear-firewall open the engine only to remove our
             // objects, so a failed add must not stop them; reset reports it at startup
@@ -207,6 +217,65 @@ impl Wfp {
         }
     }
 
+    /// start a transaction: every change until [`Self::commit`] takes effect at
+    /// once, or not at all. start-up runs its wipe and re-apply inside one, so
+    /// the machine is never left without its rules, mode and feed blocks
+    pub fn begin(&mut self) -> EngineResult<()> {
+        let rc = unsafe { FwpmTransactionBegin0(self.engine, 0) };
+        if !ok(rc) {
+            return Err(EngineError::Os(format!("FwpmTransactionBegin0 failed: {rc:#x}")));
+        }
+        self.in_transaction = true;
+        Ok(())
+    }
+
+    /// commit the open transaction, or abort it if the commit fails; then point
+    /// the drop subscription at the filters now in force
+    pub fn commit(&mut self) -> EngineResult<()> {
+        self.in_transaction = false;
+        let rc = unsafe { FwpmTransactionCommit0(self.engine) };
+        if !ok(rc) {
+            let _ = unsafe { FwpmTransactionAbort0(self.engine) };
+            return Err(EngineError::Os(format!("FwpmTransactionCommit0 failed: {rc:#x}")));
+        }
+        self.watch_blocks();
+        Ok(())
+    }
+
+    /// take over the catch-all and threat-feed filters a previous run left in
+    /// force, so switching the mode off removes them and the mode reported is
+    /// the one enforced. used when the rules file is unreadable and the old
+    /// filters stay on purpose, instead of a reset
+    pub fn adopt_catch_alls(&mut self) {
+        let (mut ask, mut lockdown, mut feed) = (Vec::new(), Vec::new(), Vec::new());
+        unsafe {
+            self.each_filter(|filter, direction| {
+                let name = if filter.displayData.name.is_null() {
+                    String::new()
+                } else {
+                    filter.displayData.name.to_string().unwrap_or_default()
+                };
+                let adopted = (filter.filterId, direction);
+                match name.as_str() {
+                    ASK_LABEL => ask.push(adopted),
+                    LOCKDOWN_LABEL => lockdown.push(adopted),
+                    FEED_LABEL => feed.push(adopted),
+                    _ => {}
+                }
+            });
+        }
+        tracing::warn!(
+            ask = ask.len(),
+            lockdown = lockdown.len(),
+            feed = feed.len(),
+            "kept the previous run's mode and feed filters in force"
+        );
+        self.ask_filters = ask;
+        self.lockdown_filters = lockdown;
+        self.feed_filters = feed;
+        self.watch_blocks();
+    }
+
     /// take iris out of the filtering engine entirely: every filter, then the
     /// sublayer and provider. this is the uninstall and recovery path, so an
     /// engine that crashed in ask mode never leaves a machine-wide deny behind
@@ -233,20 +302,27 @@ impl Wfp {
         Ok(())
     }
 
-    /// enumerate and delete every filter iris owns. we only ever add at the four
-    /// ALE connect / recv-accept layers, so enumerating those by our provider key
-    /// covers all of them.
+    /// enumerate and delete every filter iris owns.
     ///
     /// persistent filters from a previous run are included by default; the enum
     /// template's flags field stays zero for that reason.
     unsafe fn clear_filters(&self) {
-        const LAYERS: [GUID; 4] = [
-            FWPM_LAYER_ALE_AUTH_CONNECT_V4,
-            FWPM_LAYER_ALE_AUTH_CONNECT_V6,
-            FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4,
-            FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6,
+        self.each_filter(|filter, _| {
+            let _ = FwpmFilterDeleteById0(self.engine, filter.filterId);
+        });
+    }
+
+    /// visit every filter iris owns, with its layer's direction. we only ever
+    /// add at the four ALE connect / recv-accept layers, so enumerating those
+    /// by our provider key covers all of them
+    unsafe fn each_filter(&self, mut visit: impl FnMut(&FWPM_FILTER0, Direction)) {
+        const LAYERS: [(GUID, Direction); 4] = [
+            (FWPM_LAYER_ALE_AUTH_CONNECT_V4, Direction::Outbound),
+            (FWPM_LAYER_ALE_AUTH_CONNECT_V6, Direction::Outbound),
+            (FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4, Direction::Inbound),
+            (FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6, Direction::Inbound),
         ];
-        for layer in LAYERS {
+        for (layer, direction) in LAYERS {
             let mut provider_key = IRIS_PROVIDER;
             let mut template: FWPM_FILTER_ENUM_TEMPLATE0 = std::mem::zeroed();
             template.providerKey = &mut provider_key;
@@ -272,7 +348,7 @@ impl Wfp {
                 let slice = std::slice::from_raw_parts(entries, returned as usize);
                 for &f in slice {
                     if !f.is_null() {
-                        let _ = FwpmFilterDeleteById0(self.engine, (*f).filterId);
+                        visit(&*f, direction);
                     }
                 }
                 FwpmFreeMemory0(&mut (entries as *mut core::ffi::c_void));
@@ -427,6 +503,11 @@ impl Wfp {
     /// point the drop subscription at the current filter sets, subscribing for
     /// the first iris filter that can drop and unsubscribing after the last
     fn sync_events(&mut self) -> Result<(), String> {
+        // net-event collection is an engine option, which cannot change inside
+        // a transaction; commit syncs instead
+        if self.in_transaction {
+            return Ok(());
+        }
         let block: Vec<(u64, Direction)> = self
             .rule_blocks
             .iter()
@@ -528,7 +609,7 @@ impl Wfp {
             ];
             let mut ids = Vec::with_capacity(LAYERS.len());
             for (layer, direction) in LAYERS {
-                match self.add_catch_all(layer, "Iris ask mode", &WEIGHT_ASK_FALLBACK) {
+                match self.add_catch_all(layer, ASK_LABEL, &WEIGHT_ASK_FALLBACK) {
                     Ok(id) => ids.push((id, direction)),
                     Err(error) => {
                         // never leave a half-installed default-deny in place: it
@@ -573,7 +654,7 @@ impl Wfp {
         let mut ids = Vec::with_capacity(4);
         for direction in [Direction::Outbound, Direction::Inbound] {
             for layer in Self::layers(direction) {
-                match unsafe { self.add_catch_all(layer, "Iris lockdown", &WEIGHT_LOCKDOWN) } {
+                match unsafe { self.add_catch_all(layer, LOCKDOWN_LABEL, &WEIGHT_LOCKDOWN) } {
                     Ok(id) => ids.push((id, direction)),
                     Err(error) => {
                         // a half lockdown would block one family and not the other
@@ -599,7 +680,7 @@ impl Wfp {
         for direction in [Direction::Outbound, Direction::Inbound] {
             for (layer, mut conditions) in Self::layers(direction).into_iter().zip(families.clone()) {
                 for chunk in conditions.chunks_mut(FEED_CONDITIONS_PER_FILTER) {
-                    match unsafe { self.add_block(layer, "Iris threat feed", &WEIGHT_THREAT_FEED, chunk) } {
+                    match unsafe { self.add_block(layer, FEED_LABEL, &WEIGHT_THREAT_FEED, chunk) } {
                         Ok(id) => added.push((id, direction)),
                         Err(error) => {
                             for (id, _) in &added {

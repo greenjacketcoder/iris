@@ -105,8 +105,11 @@ fn load_mode(rules: &Path) -> FirewallMode {
 }
 
 impl RuleStore {
-    pub fn new() -> anyhow::Result<Self> {
-        Self::open_at(store_path(), crate::caps::CapStore::open, crate::quota::QuotaBook::open)
+    /// load the rules and put them in force. `trusted` are the apps the user
+    /// already accepted, permitted underneath the rules so ask mode does not
+    /// cut off a machine's worth of software
+    pub fn new(trusted: &[String]) -> anyhow::Result<Self> {
+        Self::open_at(store_path(), trusted, crate::caps::CapStore::open, crate::quota::QuotaBook::open)
     }
 
     /// load the rules file at `path`, with its mode and profile files beside
@@ -114,6 +117,7 @@ impl RuleStore {
     /// are in force, so tests can pass ones that touch nothing on the machine
     fn open_at(
         path: PathBuf,
+        #[cfg_attr(not(windows), allow(unused_variables))] trusted: &[String],
         open_caps: fn() -> crate::caps::CapStore,
         open_quotas: fn() -> crate::quota::QuotaBook,
     ) -> anyhow::Result<Self> {
@@ -121,6 +125,13 @@ impl RuleStore {
 
         #[cfg(has_platform)]
         let mut wfp = Some(Wfp::open()?);
+        // the wipe, the re-apply, the mode and the feed blocks are one
+        // transaction (see `finish_start`), so a boot never has a moment with
+        // the old filters gone and the new ones not yet in
+        #[cfg(has_platform)]
+        if let Some(w) = wfp.as_mut() {
+            w.begin()?;
+        }
 
         // a corrupt file is the one case we must not reset on: we cannot know the
         // intended rules, so leaving the last-good filters enforcing and starting
@@ -141,7 +152,13 @@ impl RuleStore {
                 }
                 Vec::new()
             }
-            Loaded::Corrupt => Vec::new(),
+            Loaded::Corrupt => {
+                #[cfg(has_platform)]
+                if let Some(w) = wfp.as_mut() {
+                    w.adopt_catch_alls();
+                }
+                Vec::new()
+            }
         };
 
         // honor ids already in the file so they stay stable across restarts, and
@@ -212,6 +229,16 @@ impl RuleStore {
         let mode = load_mode(&path);
         let feeds = crate::feeds::FeedBook::open(path.with_file_name("feeds"));
         let heuristics = load_heuristics(&path);
+        #[cfg(windows)]
+        let unsettled = match wfp.as_mut() {
+            Some(w) => {
+                let profile = profiles.profiles.iter().find(|profile| Some(&profile.name) == active.as_ref());
+                finish_start(w, trusted, effective_mode(mode, profile), feeds.enforced())?
+            }
+            None => false,
+        };
+        #[cfg(not(windows))]
+        let unsettled = false;
         let mut store = RuleStore {
             #[cfg(has_platform)]
             wfp,
@@ -222,17 +249,13 @@ impl RuleStore {
             profiles,
             network,
             active,
-            unsettled: false,
+            unsettled,
             caps: open_caps(),
             quotas: open_quotas(),
             feeds,
             heuristics,
         };
         store.sync_throttles(now);
-        // the reset above lifted the feed filters with everything else
-        if let Err(error) = store.apply_feeds() {
-            tracing::error!("threat feeds are not enforced: {error}");
-        }
         // persist the drops above so a session rule cannot return on a crash.
         // only then: rewriting after a corrupt file would replace the fail-safe
         // with an empty rule set
@@ -609,11 +632,7 @@ impl RuleStore {
         let Some(wfp) = self.wfp.as_mut() else {
             anyhow::bail!("firewall enforcement is unavailable");
         };
-        // lockdown leaves ask in place underneath, so leaving it lands back on
-        // the safer of the two
-        wfp.set_ask_mode(mode != FirewallMode::Notify)?;
-        wfp.set_lockdown(mode == FirewallMode::Lockdown)?;
-        Ok(())
+        enforce(wfp, mode)
     }
 
     #[cfg(not(has_platform))]
@@ -722,16 +741,6 @@ impl RuleStore {
         self.wfp
             .as_ref()
             .is_some_and(Wfp::ask_mode_active)
-    }
-
-    /// carry forward the applications the user already accepted, so enabling
-    /// ask-before-connect does not retroactively deny a machine's worth of
-    /// software, by seeding permits underneath the user's own rules.
-    #[cfg(windows)]
-    pub fn trust_apps(&mut self, paths: &[String]) {
-        if let Some(wfp) = self.wfp.as_mut() {
-            wfp.trust_apps(paths);
-        }
     }
 
     /// add (or replace) a rule for an app, direction, and scope and enforce it now
@@ -866,6 +875,38 @@ impl RuleStore {
     }
 }
 
+#[cfg(windows)]
+fn enforce(wfp: &mut Wfp, mode: FirewallMode) -> anyhow::Result<()> {
+    // lockdown leaves ask in place underneath, so leaving it lands back on
+    // the safer of the two
+    wfp.set_ask_mode(mode != FirewallMode::Notify)?;
+    wfp.set_lockdown(mode == FirewallMode::Lockdown)?;
+    Ok(())
+}
+
+/// the rest of start-up's firewall work, inside the transaction the reset
+/// began: permit the apps already accepted, put the saved mode and the feed
+/// blocks back, then commit, so the old filters give way to the new in one
+/// step. a failed commit leaves the old filters in force and fails the start,
+/// for the service manager to retry. true when the mode did not take, for
+/// the next network check to retry
+#[cfg(windows)]
+fn finish_start(wfp: &mut Wfp, trusted: &[String], mode: FirewallMode, feeds: &iris_core::ThreatRanges) -> anyhow::Result<bool> {
+    wfp.trust_apps(trusted);
+    let unsettled = match enforce(wfp, mode) {
+        Ok(()) => false,
+        Err(error) => {
+            tracing::error!(mode = mode.as_str(), "firewall mode unavailable: {error}");
+            true
+        }
+    };
+    if let Err(error) = wfp.set_feed_blocks(feeds) {
+        tracing::error!("threat feeds are not enforced: {error}");
+    }
+    wfp.commit()?;
+    Ok(unsettled)
+}
+
 #[cfg(has_platform)]
 fn apply(wfp: Option<&mut Wfp>, rule: &Rule) -> iris_core::EngineResult<Vec<u64>> {
     match wfp {
@@ -928,6 +969,16 @@ mod fake {
             self.live.clear();
             Ok(())
         }
+
+        pub fn begin(&mut self) -> EngineResult<()> {
+            Ok(())
+        }
+
+        pub fn commit(&mut self) -> EngineResult<()> {
+            Ok(())
+        }
+
+        pub fn adopt_catch_alls(&mut self) {}
 
         pub fn apply(
             &mut self,
@@ -1023,7 +1074,7 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn open(dir: &Path) -> RuleStore {
-        RuleStore::open_at(dir.join("rules.json"), crate::caps::CapStore::empty, crate::quota::QuotaBook::default)
+        RuleStore::open_at(dir.join("rules.json"), &[], crate::caps::CapStore::empty, crate::quota::QuotaBook::default)
             .unwrap()
     }
 
@@ -1480,9 +1531,12 @@ pub(crate) mod tests {
     #[test]
     fn a_mode_that_failed_at_startup_is_retried() {
         let dir = scratch("startup-mode-retry");
-        // a saved ask mode, then a fresh engine start that has not enforced it yet
+        // a saved ask mode is put back by the start-up transaction
         open(&dir).set_mode(FirewallMode::Ask).unwrap();
         let mut store = open(&dir);
+        assert!(store.ask_mode());
+        // then lost, and refused when put back
+        firewall(&mut store).set_ask_mode(false).unwrap();
         firewall(&mut store).fail_mode = true;
         assert!(store.restore_mode().is_err());
         assert!(!store.ask_mode());
