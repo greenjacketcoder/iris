@@ -137,12 +137,6 @@ fn replace(from: &Path, to: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-#[cfg(not(windows))]
-fn replace(from: &Path, to: &Path) -> anyhow::Result<()> {
-    std::fs::rename(from, to)?;
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

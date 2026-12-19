@@ -23,8 +23,7 @@ const MAX_CACHE: usize = 4096;
 const EXPIRY_BATCH: usize = 8;
 
 // Nearby endpoints often have identical scope and country annotations.
-// Keep unique replies as plain vectors. Promote only an exact duplicate;
-// the last eviction releases its storage without a separate intern table.
+// identical annotation sets share one Arc; a set seen once stays a plain Vec
 enum Payload {
     Unique(Vec<Annotation>),
     Shared(Arc<[Annotation]>),
@@ -73,8 +72,8 @@ fn store(cache: &mut Cache, target: EnrichTarget, annotations: &[Annotation], no
         }
         cache.pop_front();
     }
-    // Bound comparisons under the lock. Empty results need no allocation;
-    // large plugin replies keep the original storage path.
+    // only one- and two-annotation replies are deduplicated, which bounds the
+    // comparisons under the lock; empty ones need no allocation
     let shared = if (1..=2).contains(&annotations.len()) {
         cache
             .iter_mut()

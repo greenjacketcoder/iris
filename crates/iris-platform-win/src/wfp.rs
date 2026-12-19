@@ -101,9 +101,6 @@ pub struct Wfp {
     blocked_tx: std::sync::mpsc::SyncSender<crate::netevent::DeniedConnection>,
     /// the filters behind block rules, each with its layer's direction
     rule_blocks: HashMap<u64, Direction>,
-    /// permits seeded for apps accepted before ask mode existed, so turning it
-    /// on does not retroactively cut off the whole machine
-    trusted_filters: Vec<u64>,
     /// the deny-everything filters behind lockdown, empty when it is off
     lockdown_filters: Vec<(u64, Direction)>,
     /// the all-app blocks behind the enabled threat feeds
@@ -146,7 +143,6 @@ impl Wfp {
                 blocked: Some(blocked),
                 blocked_tx,
                 rule_blocks: HashMap::new(),
-                trusted_filters: Vec::new(),
                 lockdown_filters: Vec::new(),
                 feed_filters: Vec::new(),
                 in_transaction: false,
@@ -287,7 +283,6 @@ impl Wfp {
             self.lockdown_filters.clear();
             self.feed_filters.clear();
             self.rule_blocks.clear();
-            self.trusted_filters.clear();
             let rc = FwpmSubLayerDeleteByKey0(self.engine, &IRIS_SUBLAYER);
             if !ok(rc) && rc != SUBLAYER_NOT_FOUND {
                 return Err(EngineError::Os(format!("could not delete the iris sublayer: {rc:#x}")));
@@ -559,10 +554,7 @@ impl Wfp {
                     &RuleScope::default(),
                     &WEIGHT_SEEDED_TRUST,
                 ) {
-                    Ok(ids) => {
-                        seeded += 1;
-                        self.trusted_filters.extend(ids);
-                    }
+                    Ok(_) => seeded += 1,
                     // an app that has been uninstalled has nothing to permit
                     Err(EngineError::NotFound(_)) => {}
                     Err(error) => tracing::debug!(app = %path, "could not pre-trust: {error}"),

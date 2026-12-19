@@ -117,7 +117,7 @@ impl RuleStore {
     /// are in force, so tests can pass ones that touch nothing on the machine
     fn open_at(
         path: PathBuf,
-        #[cfg_attr(not(windows), allow(unused_variables))] trusted: &[String],
+        trusted: &[String],
         open_caps: fn() -> crate::caps::CapStore,
         open_quotas: fn() -> crate::quota::QuotaBook,
     ) -> anyhow::Result<Self> {
@@ -211,10 +211,6 @@ impl RuleStore {
                         }
                     }
                 }
-                #[cfg(not(has_platform))]
-                {
-                    Vec::new()
-                }
             } else {
                 Vec::new()
             };
@@ -237,8 +233,6 @@ impl RuleStore {
             }
             None => false,
         };
-        #[cfg(not(windows))]
-        let unsettled = false;
         let mut store = RuleStore {
             #[cfg(has_platform)]
             wfp,
@@ -354,9 +348,8 @@ impl RuleStore {
         self.feeds.contains(ip)
     }
 
-    // shortcut: a list saved but refused by the firewall stays saved and is
-    // applied at the next start; the caller shows the error. stage the apply
-    // first if that ever proves confusing
+    // shortcut: a list the firewall refuses stays saved and applies at the next
+    // start; the caller shows the error
     pub fn import_feed(&mut self, id: &str, text: &str, now_ms: u64) -> anyhow::Result<()> {
         self.feeds.import(id, text, now_ms)?;
         self.apply_feeds()
@@ -443,11 +436,6 @@ impl RuleStore {
             anyhow::bail!("firewall enforcement is unavailable");
         };
         wfp.set_feed_blocks(self.feeds.enforced())?;
-        Ok(())
-    }
-
-    #[cfg(not(windows))]
-    fn apply_feeds(&mut self) -> anyhow::Result<()> {
         Ok(())
     }
 
@@ -657,11 +645,6 @@ impl RuleStore {
         enforce(wfp, mode)
     }
 
-    #[cfg(not(has_platform))]
-    fn enforce_mode(&mut self, _mode: FirewallMode) -> anyhow::Result<()> {
-        Ok(())
-    }
-
     /// drop timed rules whose time is up; returns how many went
     pub fn expire(&mut self, now_ms: u64) -> anyhow::Result<usize> {
         let expired: Vec<i64> = self
@@ -862,11 +845,6 @@ impl RuleStore {
         {
             Ok(apply(self.wfp.as_mut(), rule)?)
         }
-        #[cfg(not(has_platform))]
-        {
-            let _ = rule;
-            Ok(Vec::new())
-        }
     }
 
     fn unapply(&mut self, ids: &[u64]) -> anyhow::Result<()> {
@@ -875,10 +853,6 @@ impl RuleStore {
             if let Some(w) = self.wfp.as_mut() {
                 w.remove(ids)?;
             }
-        }
-        #[cfg(not(has_platform))]
-        {
-            let _ = ids;
         }
         Ok(())
     }

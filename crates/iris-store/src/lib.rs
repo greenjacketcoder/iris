@@ -1190,9 +1190,8 @@ impl Store {
 
         while let Some(row) = rows.next().ok()? {
             if out.len() + sums.len() == limit {
-                // SQL still evaluates sums beyond LIMIT (including overflow)
-                // and breaks ties within the cutoff bucket. Keep the original
-                // grouped query for this case, on the same read snapshot.
+                // at the limit, fall back to the grouped query on the same
+                // snapshot so SQL handles overflow and ties in the cutoff bucket
                 drop(sums);
                 let remaining = (limit - out.len()) as i64;
                 out.extend(self.query_usage_tail(q, first, remaining).ok()?);
