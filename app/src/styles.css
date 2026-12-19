@@ -2025,7 +2025,7 @@ html {
 .protect-table th:nth-child(1) { width: 25%; }
 .protect-table th:nth-child(2) { width: 68px; }
 .protect-table th:nth-child(3),
-.protect-table th:nth-child(4) { width: 100px; }
+.protect-table th:nth-child(4) { width: calc(108px + 2 * var(--s3)); } /* the 108px .decision-select plus cell padding */
 .protect-table th:nth-child(5) { width: 21%; }
 .protect-table th:nth-child(6),
 .protect-table th:nth-child(7),
