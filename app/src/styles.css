@@ -2901,3 +2901,120 @@ button.row.usage[aria-expanded="true"] {
   color: var(--muted);
   font-size: var(--fz-sm);
 }
+
+/* the drill-down panel: one moment of the graph, or one app's hosts. it reuses
+   the connection drawer's frame */
+.details.drill.wide {
+  width: 440px;
+}
+.details.drill .back {
+  transform: rotate(90deg);
+}
+.drill-row {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  width: 100%;
+  padding: var(--s1) 0;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: var(--fz-sm);
+  text-align: left;
+}
+.drill-row:last-of-type {
+  border-bottom: 0;
+}
+button.drill-row {
+  cursor: pointer;
+}
+button.drill-row:hover .name {
+  color: var(--text-strong);
+}
+.drill-row .name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.drill-row .name small {
+  display: block;
+  color: var(--faint);
+  font-size: var(--fz-cap);
+}
+.drill-row .usage-nums {
+  font-size: var(--fz-cap);
+}
+.drill-time {
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: var(--fz-cap);
+  white-space: nowrap;
+}
+.drill-note {
+  margin: 0 0 var(--s2);
+  color: var(--muted);
+  font-size: var(--fz-sm);
+}
+.drill-hosts {
+  table-layout: fixed;
+  font-size: var(--fz-sm);
+}
+.drill-hosts th:nth-child(2),
+.drill-hosts th:nth-child(3) {
+  width: 92px;
+}
+.drill-hosts th:nth-child(4) {
+  width: 72px;
+}
+.drill-hosts th,
+.drill-hosts td {
+  padding: var(--s1) var(--s2);
+}
+.drill-hosts td {
+  font-family: var(--mono);
+  font-size: var(--fz-cap);
+}
+.drill-hosts .host {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* the graph's day picker and its focusable plot */
+.day-pick {
+  height: 32px;
+  padding: 0 var(--s2);
+  border: 1px solid var(--line2);
+  border-radius: var(--r);
+  background: var(--recess);
+  color: var(--text);
+  font-family: var(--ui);
+  font-size: var(--fz-ui);
+  color-scheme: inherit;
+}
+.scope.pickable {
+  cursor: pointer;
+}
+.scope:focus-visible {
+  outline: 2px solid var(--steel);
+  outline-offset: 2px;
+}
+.usage-history {
+  align-self: flex-start;
+  margin-top: var(--s1);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--steel);
+  font-family: var(--ui);
+  font-size: var(--fz-sm);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.usage-history:hover {
+  color: var(--live);
+}

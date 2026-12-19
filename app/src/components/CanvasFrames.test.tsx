@@ -324,3 +324,38 @@ it("reuses unchanged bitmaps during a vertical drag but honors concurrent invali
     dispose();
   }
 });
+
+it("picks points by keyboard and click, and repaints a quiet graph when the cursor moves", () => {
+  const ui = fixture(100);
+  const pick = vi.fn();
+  const data = () => [{ sent: 0, recv: 0 }, { sent: 0, recv: 0 }, { sent: 0, recv: 0 }];
+  const host = document.createElement("div");
+  document.body.append(host);
+  const dispose = render(() => <BandwidthGraph data={data} onPick={pick} describe={(i) => `point ${i}`} />, host);
+  try {
+    const scope = host.querySelector<HTMLElement>(".scope")!;
+    expect(scope.getAttribute("role")).toBe("slider");
+    expect(scope.tabIndex).toBe(0);
+    expect(scope.getAttribute("aria-valuetext")).toBe("point 2");
+    ui.flush();
+    const painted = ui.draw.mock.calls.length;
+    ui.flush();
+    scope.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+    ui.flush();
+    expect(ui.draw.mock.calls.length).toBe(painted + 1);
+    expect(scope.getAttribute("aria-valuetext")).toBe("point 1");
+    scope.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(pick).toHaveBeenLastCalledWith(1);
+    scope.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true }));
+    scope.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+    scope.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true }));
+    expect(pick).toHaveBeenLastCalledWith(0);
+    const click = new MouseEvent("click", { bubbles: true });
+    Object.defineProperty(click, "offsetX", { value: 80 });
+    scope.dispatchEvent(click);
+    expect(pick).toHaveBeenLastCalledWith(2);
+  } finally {
+    dispose();
+    host.remove();
+  }
+});
