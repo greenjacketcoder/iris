@@ -25,6 +25,7 @@ import {
   type StoredRule,
 } from "../lib/rules";
 import { fileName, pathKey } from "../lib/path";
+import { openAppHosts } from "../lib/drill";
 
 type Direction = "inbound" | "outbound";
 type Decision = "open" | "allow" | "block" | "paused";
@@ -1037,6 +1038,14 @@ function AppRowView(props: {
             </b>
             <small title={props.row.app}>{props.row.app}</small>
           </span>
+          <button
+            class="protect-forget protect-history"
+            aria-label={`host history for ${fileName(props.row.app)}`}
+            title="Host history"
+            onClick={() => openAppHosts(props.row.app)}
+          >
+            <Icon name="globe" size={11} />
+          </button>
           <Show when={!props.row.sample?.online}>
             <button
               class="protect-forget"

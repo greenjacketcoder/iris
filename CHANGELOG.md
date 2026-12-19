@@ -28,6 +28,9 @@ Windows-only, privacy-first fork of [zeo/iris](https://github.com/zeo/iris); eve
 - Bulk lookup in the Threats tab: up to 500 lines of addresses, networks, domains or URLs checked at once, each list read once for the batch, with a verdict per line.
 - File-hash lookup (MD5, SHA-1, SHA-256) against hash lists you import, starting with abuse.ch MalwareBazaar, import-only since its exports need a personal key. A hash with no hash list loaded says so instead of reading as not listed.
 - Custom threat lists: up to 10 address or domain lists added by their https URL, parsed and capped like the built-in feeds, downloaded only by the opt-in daily refresh, and privileged to add or remove.
+- Graph drill-down: click a point on the graph, or focus it and press Enter, to open a side panel for that minute, hour or day. It lists the apps active then with data in and out, the hosts they talked to, and the alerts raised. Hosts are kept by the hour, so a minute shows its whole hour of hosts. Host names come from Iris's own DNS log; nothing is looked up online.
+- A day picker on the graph: today, yesterday, or any day within the 45 days of usage history.
+- Per-app host history: every host and address an app has talked to, with first seen, last seen and total data, sortable by each column. Open it from an app in Protect, Usage or the graph's side panel.
 
 ### Fixed
 - Opening Iris no longer re-raises cards for alerts already seen. Pending decisions come back only in Ask mode, and the startup summary counts only alerts newer than the last one announced.

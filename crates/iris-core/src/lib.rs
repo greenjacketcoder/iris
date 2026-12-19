@@ -39,4 +39,4 @@ pub use rule::{
     RuleScope, StoredRule,
     BACKUP_MAX_BYTES,
 };
-pub use usage::{Granularity, HostUsage, UsageBucket, UsageQuery};
+pub use usage::{Granularity, HostHistory, HostUsage, UsageBucket, UsageQuery};

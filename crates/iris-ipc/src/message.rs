@@ -1,5 +1,5 @@
 use iris_core::{
-    AdapterKind, Alert, AlertTriage, Annotation, AppId, BlockedConnection, ByteCounts, DnsLookup, EnrichTarget, FeedKind, FeedState, FirewallMode, Heuristics, HostUsage, KnownApp, Profile, ProfileState, RateCap,
+    AdapterKind, Alert, AlertTriage, Annotation, AppId, BlockedConnection, ByteCounts, DnsLookup, EnrichTarget, FeedKind, FeedState, FirewallMode, Heuristics, HostHistory, HostUsage, KnownApp, Profile, ProfileState, RateCap,
     Panel, Quota, QuotaLimit, Rule, RuleAction, RuleLifetime, RuleProposal, RuleScope, StatsTick, StoredRule, UsageBucket,
     UsageQuery,
 };
@@ -36,7 +36,9 @@ use std::net::IpAddr;
 /// behaviour switches, and alert triage.
 /// v21 adds the localhost-only switch to the suspicious behaviour switches.
 /// v22 adds the batch feed lookup, hash lists and custom feed URLs.
-pub const PROTOCOL_VERSION: u32 = 22;
+/// v23 adds alerts by time window and an app's host history, for the graph
+/// drill-down.
+pub const PROTOCOL_VERSION: u32 = 23;
 
 /// conditions that quietly undermine the engine, for the UI to surface
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -346,6 +348,17 @@ pub enum ClientMessage {
         req: u64,
         id: String,
     },
+    /// alerts raised within a window, newest first. read-only
+    ListAlertsBetween {
+        req: u64,
+        from_ms: u64,
+        to_ms: u64,
+    },
+    /// every host one app has exchanged data with, biggest first. read-only
+    GetHostHistory {
+        req: u64,
+        app: AppId,
+    },
 }
 
 /// a service -> UI message: either an unsolicited push (`Tick`, `Alert`,
@@ -427,4 +440,6 @@ pub enum Reply {
     /// one answer per batch lookup entry, in order: what the feeds say, or
     /// why the entry could not be checked
     FeedLookups(Vec<Result<iris_core::FeedLookup, String>>),
+    /// one app's hosts with first and last seen, biggest first
+    HostHistory(Vec<HostHistory>),
 }

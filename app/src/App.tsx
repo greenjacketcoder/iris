@@ -16,6 +16,7 @@ import { Threats } from "./tabs/Threats";
 import { Plugins } from "./tabs/Plugins";
 import { Settings } from "./tabs/Settings";
 import { PanelView } from "./components/PanelView";
+import { DrillPanel } from "./components/DrillPanel";
 import { panelPlugins, refreshPlugins } from "./lib/plugins";
 
 interface Tab {
@@ -262,6 +263,8 @@ export function App() {
           )}
         </Show>
       </main>
+
+      <DrillPanel />
 
       <footer class="sb">
         <span class="cell">

@@ -507,6 +507,27 @@ async fn handle(
                         .unwrap_or_default();
                         reply(&mut send, req, Reply::Alerts(list)).await?;
                     }
+                    ClientMessage::ListAlertsBetween { req, from_ms, to_ms } => {
+                        let store = store.clone();
+                        let list = tokio::task::spawn_blocking(move || {
+                            store
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .alerts_between(from_ms, to_ms)
+                        })
+                        .await
+                        .unwrap_or_default();
+                        reply(&mut send, req, Reply::Alerts(list)).await?;
+                    }
+                    ClientMessage::GetHostHistory { req, app } => {
+                        let store = store.clone();
+                        let rows = tokio::task::spawn_blocking(move || {
+                            store.lock().unwrap_or_else(|e| e.into_inner()).host_history(&app)
+                        })
+                        .await
+                        .unwrap_or_default();
+                        reply(&mut send, req, Reply::HostHistory(rows)).await?;
+                    }
                     ClientMessage::ListBlocked { req, limit } => {
                         let store = store.clone();
                         let list = tokio::task::spawn_blocking(move || {
@@ -1248,6 +1269,8 @@ fn req_of(m: &ClientMessage) -> Option<u64> {
         | ClientMessage::SetRuleEnabled { req, .. }
         | ClientMessage::GetUsage { req, .. }
         | ClientMessage::ListAlerts { req, .. }
+        | ClientMessage::ListAlertsBetween { req, .. }
+        | ClientMessage::GetHostHistory { req, .. }
         | ClientMessage::ListBlocked { req, .. }
         | ClientMessage::ListDns { req, .. }
         | ClientMessage::ListPromptAlerts { req }

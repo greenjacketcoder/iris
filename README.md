@@ -103,9 +103,13 @@ iris-engine.exe --clear-firewall
 - **Activity**: every app's live up and down rate, open connections and remote
   endpoints, with host name, network scope, country, and a one-click kill.
 - **Graph**: bandwidth over time, total and per app, with a live split by
-  adapter (Ethernet, Wi-Fi, VPN).
+  adapter (Ethernet, Wi-Fi, VPN). Click a point, or focus the graph and press
+  Enter, to see which apps were active then, the hosts they talked to and any
+  alerts. Pick today, yesterday or any day of the last 45 days.
 - **Usage**: how much each app sent and received, per adapter and per host,
-  with CSV export and an optional data-plan warning.
+  with CSV export and an optional data-plan warning. Each app's host history
+  lists every host and address it has talked to, with first and last seen and
+  total data; open it from Usage or Protect.
 - **Alerts**: a new program reaching the network for the first time, a watched
   address being contacted, a decided app whose file changed on disk, a minute
   of traffic far above an app's usual, an established app reaching a new
