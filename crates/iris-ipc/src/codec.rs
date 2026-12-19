@@ -292,4 +292,41 @@ mod tests {
         write_frame(&mut buffer, &found).unwrap();
         assert_eq!(read_frame::<_, ServerMessage>(&mut Cursor::new(buffer)).unwrap(), Some(found));
     }
+
+    #[test]
+    fn history_retention_and_diagnostics_survive_a_binary_frame() {
+        use crate::message::{Diagnostics, Reply};
+        use iris_core::{Alert, AlertKind, AlertTriage, AppId, DnsLookup, HistoryEntry, HistoryKind, HistoryPage, HistoryQuery, Retention};
+        let query = HistoryQuery { text: "c:\\apps".into(), kind: Some(HistoryKind::Alert), from_ms: Some(1), to_ms: None, offset: 200, limit: 50 };
+        let messages = [
+            ClientMessage::SearchHistory { req: 1, query },
+            ClientMessage::GetRetention { req: 2 },
+            ClientMessage::SetRetention { req: 3, retention: Retention::default() },
+            ClientMessage::GetDiagnostics { req: 4 },
+        ];
+        for message in messages {
+            let mut buffer = Vec::new();
+            write_frame(&mut buffer, &message).unwrap();
+            assert_eq!(read_frame::<_, ClientMessage>(&mut Cursor::new(buffer)).unwrap(), Some(message));
+        }
+        let alert = Alert {
+            id: 7,
+            at_ms: 9,
+            kind: AlertKind::NewApp { app: AppId::from_path("c:\\a.exe"), remote: None, direction: None },
+            acknowledged: true,
+            triage: AlertTriage::Resolved,
+        };
+        let dns = DnsLookup { app: AppId::from_path("c:\\a.exe"), host: "example.com".into(), first_ms: 1, last_ms: 2, count: 3 };
+        let replies = [
+            Reply::History(HistoryPage { entries: vec![HistoryEntry::Alert(alert), HistoryEntry::Dns(dns)], more: true }),
+            Reply::Retention(Retention { days: 30, max_db_mb: 100 }),
+            Reply::Diagnostics(Diagnostics { db_bytes: 4096, rows: vec![("alerts".into(), 2)], log_tail: "line\n".into() }),
+        ];
+        for result in replies {
+            let reply = ServerMessage::Reply { req: 1, result };
+            let mut buffer = Vec::new();
+            write_frame(&mut buffer, &reply).unwrap();
+            assert_eq!(read_frame::<_, ServerMessage>(&mut Cursor::new(buffer)).unwrap(), Some(reply));
+        }
+    }
 }

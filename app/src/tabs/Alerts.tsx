@@ -307,7 +307,7 @@ export function Alerts() {
           <Icon name="bell" class="glyph" size={44} />
           <h3>{searching() ? "No matching lookups" : "No lookups yet"}</h3>
           <p>
-            Iris lists the hostnames each app looks up here, with how often, for 30 days.
+            Iris lists the hostnames each app looks up here, with how often. History has the older ones.
           </p>
         </div>
       }

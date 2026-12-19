@@ -937,12 +937,22 @@ fn sample_forever(
         if ticks == 1 || ticks.is_multiple_of(3600) {
             settle_stale_prompts(&store.lock().unwrap_or_else(|e| e.into_inner()), now);
         }
-        // prune usage older than 45 days and blocked rows older than 30, hourly
+        // hourly: usage older than 45 days, then history past its retention
+        // time or over the size cap
         if ticks.is_multiple_of(3600) {
-            let store = store.lock().unwrap_or_else(|e| e.into_inner());
-            store.prune_usage(now.saturating_sub(45 * 86_400_000));
-            store.prune_blocked(now.saturating_sub(30 * 86_400_000));
-            store.prune_dns(now.saturating_sub(30 * 86_400_000));
+            store.lock().unwrap_or_else(|e| e.into_inner()).prune_usage(now.saturating_sub(45 * 86_400_000));
+            prune_history(&store, now);
+        }
+    }
+}
+
+/// prune history a batch at a time, taking the store's lock per batch so the
+/// engine's own writes get in between. the round limit bounds one hour's work
+fn prune_history(store: &Mutex<Store>, now: u64) {
+    const ROUNDS: usize = 200;
+    for _ in 0..ROUNDS {
+        if !store.lock().unwrap_or_else(|e| e.into_inner()).prune_history_step(now) {
+            break;
         }
     }
 }
