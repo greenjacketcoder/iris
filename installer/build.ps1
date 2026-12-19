@@ -47,6 +47,9 @@ if (-not $Version) { $Version = $cargoVersion }
 if ($Version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$') { throw "'$Version' is not a version like 0.4.0" }
 if ($Version -ne $cargoVersion) { throw "version $Version does not match Cargo.toml ($cargoVersion); bump the workspace version first" }
 
+# fail fast when a dependency changed without regenerating the shipped license notices
+& (Join-Path $PSScriptRoot 'third-party-notices.ps1') -Check
+
 # the release iris.exe compiles app\dist in, so the pages are built first
 Push-Location (Join-Path $root 'app')
 try {
@@ -71,7 +74,7 @@ New-Item -ItemType Directory -Force (Join-Path $stage 'engine') | Out-Null
 $release = Join-Path $root 'target\release'
 $windivert = Join-Path $root 'vendor\windivert'
 Copy-Item -LiteralPath (Join-Path $release 'iris.exe') -Destination $stage
-foreach ($file in 'LICENSE', 'NOTICE') {
+foreach ($file in 'LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.md') {
     Copy-Item -LiteralPath (Join-Path $root $file) -Destination $stage
 }
 $engine = Join-Path $stage 'engine'

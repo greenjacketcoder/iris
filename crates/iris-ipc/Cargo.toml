@@ -3,6 +3,7 @@ name = "iris-ipc"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 repository.workspace = true
 authors.workspace = true
 description = "framed wire protocol shared by the iris service and UI"
