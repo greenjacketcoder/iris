@@ -189,7 +189,7 @@ it("keeps unchanged notices on refresh without reusing decision prompts or unper
     expect(rows()[1].classList.contains("unread")).toBe(false);
     expect(rows()[2].querySelectorAll(".alert-decision")).toHaveLength(2);
     expect(rows()[3].querySelector(".alert-decision")).toBeNull();
-    expect(vi.mocked(invoke).mock.calls.every(([name]) => ["app_icon", "list_alerts"].includes(name))).toBe(true);
+    expect(vi.mocked(invoke).mock.calls.every(([name]) => ["app_icon", "list_alerts", "list_apps"].includes(name))).toBe(true);
   } finally {
     dispose();
   }
@@ -230,7 +230,7 @@ it("leaves notices alone in Blocks and shows the latest list when switching back
     expect(reads).toBe(0);
     choose(4);
     expect(host.querySelector(".alert-body")?.textContent).toBe("current");
-    expect(vi.mocked(invoke).mock.calls.every(([name]) => ["list_blocked", "list_alerts"].includes(name))).toBe(true);
+    expect(vi.mocked(invoke).mock.calls.every(([name]) => ["list_blocked", "list_alerts", "list_apps"].includes(name))).toBe(true);
   } finally {
     dispose();
     host.remove();

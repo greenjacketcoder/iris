@@ -21,7 +21,7 @@ export function Titlebar(props: {
     <header class="tb">
       <div class="brand">
         <img src={eye} alt="" />
-        <span class="word">iris</span>
+        <span class="word">Iris</span>
       </div>
       <div class="drag" />
       <div class="tb-readout" title="live throughput">

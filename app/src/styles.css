@@ -13,10 +13,10 @@
   --line: #262626;
   --line2: #333333;
 
-  /* text: --text body, --text-2 emphasis, --muted secondary, --faint the
+  /* text: --text body, --text-strong emphasis, --muted secondary, --faint the
      quietest text that still clears 4.5:1 on every surface */
   --text: #ececec;
-  --text-2: #f8f8f8;
+  --text-strong: #f8f8f8;
   --muted: #a3a3a3;
   --faint: #8a8a8a;
 
@@ -65,7 +65,6 @@
   /* type: Hanken for the interface, Geist Mono for figures, paths and addresses */
   --ui: "Hanken Grotesk", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   --mono: "Geist Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
-  --fz-micro: 11px;
   --fz-cap: 11px;
   --fz-sm: 12px;
   --fz-ui: 13px;
@@ -90,10 +89,6 @@
   --t: 0.16s;
   --t-slow: 0.2s;
   --ease: cubic-bezier(0.2, 0, 0, 1);
-  /* aliases still read by the connection-prompt block */
-  --spring: var(--ease);
-  --spring-soft: var(--ease);
-  --glide: var(--ease);
 
   color-scheme: dark;
 }
@@ -110,7 +105,7 @@
   --line2: #c9c9c9;
 
   --text: #161616;
-  --text-2: #000000;
+  --text-strong: #000000;
   --muted: #4f4f4f;
   --faint: #666666;
 
@@ -377,7 +372,7 @@ html {
   color: var(--text);
 }
 .tab.on {
-  color: var(--text-2);
+  color: var(--text-strong);
 }
 .tab.on .ti {
   color: var(--steel);
@@ -439,7 +434,7 @@ html {
   min-width: 68px;
 }
 .tb-readout .val.hot {
-  color: var(--text-2);
+  color: var(--text-strong);
 }
 .tb-readout .spark {
   width: 72px;
@@ -492,13 +487,6 @@ html {
     opacity: 0;
   }
 }
-/* still used by the connection-prompt cards */
-@keyframes rise {
-  from {
-    opacity: 0;
-    transform: translateY(4px);
-  }
-}
 
 /* statusbar */
 .sb {
@@ -516,7 +504,7 @@ html {
   height: 100vh;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--s2);
   align-items: flex-end;
   justify-content: flex-end;
   padding: 0;
@@ -532,7 +520,7 @@ html {
   border: 1px solid var(--line2);
   border-radius: var(--r-lg);
   background: var(--plate);
-  animation: rise var(--t-slow) var(--spring-soft);
+  animation: fade-in var(--t-slow) var(--ease);
 }
 .connection-prompt.info {
   grid-template-rows: 48px auto;
@@ -546,13 +534,13 @@ html {
   color: var(--danger-ink);
 }
 .connection-prompt.leaving {
-  animation: card-out 160ms ease-in forwards;
+  animation: card-out var(--t) var(--ease) forwards;
   pointer-events: none;
 }
 @keyframes card-out {
   to {
     opacity: 0;
-    transform: translateX(12px);
+    transform: translateX(8px);
   }
 }
 .prompt-body {
@@ -563,7 +551,7 @@ html {
 }
 .connection-prompt > header {
   display: grid;
-  grid-template-columns: 30px 1fr 24px;
+  grid-template-columns: 28px 1fr 24px;
   align-items: center;
   gap: var(--s2);
   padding: 0 var(--s3);
@@ -572,7 +560,7 @@ html {
   app-region: drag;
 }
 .connection-prompt > header:has(.prompt-open) {
-  grid-template-columns: 30px 1fr auto 24px;
+  grid-template-columns: 28px 1fr auto 24px;
 }
 .connection-prompt > header button {
   position: relative;
@@ -583,7 +571,7 @@ html {
 .prompt-options .seg button::after {
   content: "";
   position: absolute;
-  inset: -9px;
+  inset: -8px;
   app-region: no-drag;
 }
 .prompt-open::after {
@@ -596,7 +584,7 @@ html {
   border-radius: var(--r);
   background: var(--key);
   color: var(--text);
-  font: 600 var(--fz-sm) var(--ui);
+  font: 500 var(--fz-sm) var(--ui);
   cursor: pointer;
 }
 .prompt-open:hover {
@@ -610,7 +598,7 @@ html {
 }
 .connection-prompt header b {
   font-size: var(--fz-ui);
-  font-weight: 600;
+  font-weight: 500;
   text-wrap: balance;
 }
 .connection-prompt header small {
@@ -626,33 +614,31 @@ html {
   border-radius: var(--r);
   background: var(--key-lit);
   color: var(--live);
-  box-shadow: var(--e1);
 }
 .prompt-mark svg {
-  width: 15px;
-  height: 15px;
+  width: 16px;
+  height: 16px;
 }
 .prompt-app {
   display: grid;
-  grid-template-columns: 34px minmax(0, 1fr);
+  grid-template-columns: 32px minmax(0, 1fr);
   align-items: center;
   gap: var(--s3);
   padding: var(--s3) var(--s4) var(--s2);
 }
 .prompt-app .app-ico {
-  width: 34px;
-  height: 34px;
+  width: 32px;
+  height: 32px;
   display: grid;
   place-items: center;
   overflow: hidden;
   border-radius: var(--r);
   background: var(--surf3);
   color: var(--steel-dim);
-  box-shadow: var(--e1);
 }
 .prompt-app b {
   overflow: hidden;
-  color: var(--text-2);
+  color: var(--text-strong);
   font-size: var(--fz-h);
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -674,7 +660,6 @@ html {
   border: 1px solid var(--line);
   border-radius: var(--r);
   background: var(--recess);
-  box-shadow: var(--well);
 }
 .prompt-target span {
   display: flex;
@@ -683,14 +668,11 @@ html {
 }
 .prompt-target small {
   color: var(--faint);
-  font-family: var(--mono);
   font-size: var(--fz-cap);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
 }
 .prompt-target b {
   overflow: hidden;
-  color: var(--text-2);
+  color: var(--text-strong);
   font-family: var(--mono);
   font-size: var(--fz-sm);
   font-weight: 500;
@@ -721,7 +703,7 @@ html {
 }
 .prompt-options .seg button {
   position: relative;
-  height: 22px;
+  height: 24px;
   padding: 0 var(--s2);
   font-size: var(--fz-cap);
   white-space: nowrap;
@@ -748,9 +730,8 @@ html {
   border-radius: var(--r);
   background: var(--key);
   color: var(--text);
-  font: 600 var(--fz-ui) var(--ui);
+  font: 500 var(--fz-ui) var(--ui);
   cursor: pointer;
-  box-shadow: var(--e1);
 }
 .prompt-btn.block {
   color: var(--danger-ink);
@@ -763,7 +744,6 @@ html {
   background: var(--steel);
 }
 .prompt-btn.allow:hover {
-  background: var(--steel-hi, var(--steel));
   filter: brightness(1.06);
 }
 .prompt-btn.block:hover {
@@ -771,7 +751,6 @@ html {
 }
 .prompt-btn:not(:disabled):active {
   transform: translateY(1px);
-  box-shadow: var(--press);
 }
 .prompt-btn:disabled {
   cursor: wait;
@@ -926,7 +905,7 @@ html {
   color: var(--text);
 }
 .seg button.on {
-  color: var(--text-2);
+  color: var(--text-strong);
   background: var(--key-lit);
 }
 
@@ -1010,7 +989,7 @@ html {
 }
 .legend .key.sent {
   height: 0;
-  border-top: 2px dashed var(--text-2);
+  border-top: 2px dashed var(--text-strong);
 }
 
 .scope-foot {
@@ -1023,7 +1002,7 @@ html {
 .scope-foot b {
   font-family: var(--mono);
   font-variant-numeric: tabular-nums;
-  color: var(--text-2);
+  color: var(--text-strong);
   font-weight: 500;
 }
 .scope-foot .sp {
@@ -1081,7 +1060,7 @@ html {
   justify-content: flex-end;
 }
 .top-row .top-rate .dn {
-  color: var(--text-2);
+  color: var(--text-strong);
 }
 .top-row .top-rate .up {
   color: var(--muted);
@@ -1134,7 +1113,7 @@ html {
   font-family: var(--mono);
   font-variant-numeric: tabular-nums;
   text-align: right;
-  color: var(--text-2);
+  color: var(--text-strong);
 }
 .tbl .app-cell {
   display: flex;
@@ -1265,10 +1244,10 @@ html {
   background: color-mix(in srgb, var(--in) 16%, transparent);
 }
 .conn-cell .addr {
-  color: var(--text-2);
+  color: var(--text-strong);
 }
 .conn-cell .addr.host {
-  color: var(--text-2);
+  color: var(--text-strong);
   font-weight: 500;
 }
 .tbl.activity .proto,
@@ -1374,7 +1353,7 @@ html {
 }
 .prow .pv {
   font-family: var(--mono);
-  color: var(--text-2);
+  color: var(--text-strong);
   text-align: right;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1421,6 +1400,21 @@ html {
   flex: none;
   gap: var(--s2);
 }
+/* a risk the user is about to accept: a quiet red edge, body text at full strength */
+.set-row.sub.set-warning {
+  margin: var(--s1) 0 var(--s2) var(--s6);
+  padding: var(--s3) var(--s4);
+  border: 1px solid var(--danger-line);
+  border-left-width: 2px;
+  border-radius: var(--r);
+  background: var(--danger-fill);
+}
+.set-row + .set-row.set-warning {
+  border-top: 1px solid var(--danger-line);
+}
+.set-row.set-warning .set-desc {
+  color: var(--text);
+}
 .tool-note {
   margin-top: var(--s2);
   font-size: var(--fz-sm);
@@ -1447,6 +1441,10 @@ html {
   color: var(--faint);
   margin-left: var(--s2);
 }
+.row.plugin .desc {
+  font-size: var(--fz-sm);
+  color: var(--muted);
+}
 .row.plugin .caps {
   display: flex;
   flex-wrap: wrap;
@@ -1455,7 +1453,7 @@ html {
 }
 .row.plugin .cap {
   font-size: var(--fz-cap);
-  color: var(--text-2);
+  color: var(--text-strong);
   padding: 2px var(--s2);
   border-radius: var(--r-sm);
   border: 1px solid var(--line);
@@ -1578,7 +1576,7 @@ html {
   font-family: var(--mono);
   font-variant-numeric: tabular-nums;
   font-size: var(--fz-read);
-  color: var(--text-2);
+  color: var(--text-strong);
 }
 .tile .v .unit {
   font-size: var(--fz-sm);
@@ -1594,7 +1592,7 @@ html {
   font-size: var(--fz-sm);
 }
 .tile .sub .dn {
-  color: var(--text-2);
+  color: var(--text-strong);
 }
 .tile .sub .up {
   color: var(--muted);
@@ -1644,7 +1642,7 @@ html {
   min-width: 0;
 }
 .row .meta .name {
-  color: var(--text-2);
+  color: var(--text-strong);
   font-weight: 500;
 }
 .row .meta .path {
@@ -1815,7 +1813,7 @@ html {
   align-items: center;
   gap: var(--s2);
   margin-top: var(--s2);
-  color: var(--text-2);
+  color: var(--text-strong);
 }
 .protect-state strong {
   font-size: var(--fz-h);
@@ -1829,7 +1827,7 @@ html {
   color: var(--muted);
 }
 .protect-readout b {
-  color: var(--text-2);
+  color: var(--text-strong);
   font-size: var(--fz-read);
   font-weight: 500;
 }
@@ -1953,7 +1951,7 @@ html {
   flex-direction: column;
 }
 .proposal-entry b {
-  color: var(--text-2);
+  color: var(--text-strong);
   font-size: var(--fz-ui);
   font-weight: 500;
 }
@@ -2091,11 +2089,11 @@ html {
   cursor: pointer;
 }
 .protect-group-toggle:hover {
-  color: var(--text-2);
+  color: var(--text-strong);
 }
 .protect-group-toggle b {
   font-family: var(--mono);
-  color: var(--text-2);
+  color: var(--text-strong);
 }
 .protect-group-toggle small {
   color: var(--faint);
@@ -2184,7 +2182,7 @@ html {
 }
 .protect-app-meta b {
   overflow: hidden;
-  color: var(--text-2);
+  color: var(--text-strong);
   font-weight: 500;
   text-overflow: ellipsis;
 }
@@ -2263,7 +2261,7 @@ html {
   flex: none;
 }
 .decision-select.allow {
-  color: var(--text-2);
+  color: var(--text-strong);
 }
 .decision-select.allow .decision-light {
   background: var(--live);
@@ -2484,7 +2482,7 @@ html {
   gap: var(--s2);
   font-family: var(--mono);
   font-size: var(--fz-cap);
-  color: var(--text-2);
+  color: var(--text-strong);
 }
 .set-actions {
   display: flex;
@@ -2539,7 +2537,7 @@ html {
 }
 .quota-nums {
   font-family: var(--mono);
-  color: var(--text-2);
+  color: var(--text-strong);
 }
 .quota-nums .of {
   color: var(--muted);
@@ -2579,22 +2577,21 @@ html {
 .row.alert.unread .unread-dot {
   background: var(--steel);
 }
+/* the alert's kind as one line icon: muted, red only for a block */
 .row.alert .alert-badge {
-  width: 32px;
-  height: 24px;
+  width: 16px;
+  height: 16px;
   display: grid;
   place-items: center;
-  border-radius: var(--r-sm);
   flex: none;
-  font-family: var(--ui);
-  font-size: var(--fz-micro);
-  font-weight: 500;
   color: var(--muted);
-  background: var(--surf2);
+}
+.row.alert .alert-badge svg {
+  width: 16px;
+  height: 16px;
 }
 .row.alert .alert-badge.block {
-  color: var(--danger-ink);
-  background: var(--danger-fill);
+  color: var(--err);
 }
 .alert-body {
   flex: 1;
@@ -2604,7 +2601,7 @@ html {
   line-height: 1.4;
 }
 .alert-body b {
-  color: var(--text-2);
+  color: var(--text-strong);
   font-weight: 600;
 }
 .alert-when {
@@ -2626,7 +2623,7 @@ html {
   border: 1px solid var(--line2);
   border-radius: var(--r);
   background: var(--key);
-  color: var(--text-2);
+  color: var(--text-strong);
   font: 500 var(--fz-sm) var(--ui);
   cursor: pointer;
 }
@@ -2659,7 +2656,7 @@ html {
   cursor: pointer;
 }
 .alert-triage-btn:hover {
-  color: var(--text-2);
+  color: var(--text-strong);
 }
 .alert-decision-error {
   margin-top: var(--s2);
@@ -2704,7 +2701,7 @@ html {
   font-size: var(--fz-sm);
 }
 .usage-nums .dn {
-  color: var(--text-2);
+  color: var(--text-strong);
 }
 .usage-nums .up {
   color: var(--muted);
