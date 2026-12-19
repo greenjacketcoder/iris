@@ -188,6 +188,12 @@ pub enum EngineCmd {
     LookupFeedsBatch(Vec<String>),
     AddCustomFeed(String, iris_core::FeedKind),
     RemoveCustomFeed(String),
+    /// block (true) or unblock an address for every app
+    AddressBlock(bool, String),
+    SearchHistory(iris_core::HistoryQuery),
+    GetRetention,
+    SetRetention(iris_core::Retention),
+    GetDiagnostics,
     ListAlertsBetween(u64, u64),
     GetHostHistory(String),
 }
@@ -315,6 +321,30 @@ pub async fn heuristics() -> Result<iris_core::Heuristics, String> {
     }
 }
 
+pub async fn search_history(query: iris_core::HistoryQuery) -> Result<iris_core::HistoryPage, String> {
+    match dispatch(EngineCmd::SearchHistory(query)).await? {
+        Reply::History(page) => Ok(page),
+        Reply::Error(error) => Err(error),
+        _ => Err("unexpected reply".into()),
+    }
+}
+
+pub async fn retention() -> Result<iris_core::Retention, String> {
+    match dispatch(EngineCmd::GetRetention).await? {
+        Reply::Retention(retention) => Ok(retention),
+        Reply::Error(error) => Err(error),
+        _ => Err("unexpected reply".into()),
+    }
+}
+
+pub async fn diagnostics() -> Result<iris_ipc::message::Diagnostics, String> {
+    match dispatch(EngineCmd::GetDiagnostics).await? {
+        Reply::Diagnostics(diagnostics) => Ok(diagnostics),
+        Reply::Error(error) => Err(error),
+        _ => Err("unexpected reply".into()),
+    }
+}
+
 pub async fn feed_lookup(query: String) -> Result<iris_core::FeedLookup, String> {
     match dispatch(EngineCmd::LookupFeeds(query)).await? {
         Reply::FeedLookup(found) => Ok(found),
@@ -376,7 +406,7 @@ pub(crate) async fn firewall_mode() -> Result<iris_core::FirewallMode, String> {
 /// elevation, so the caller falls back to the elevated one-shot.
 pub(crate) async fn try_unelevated(cmd: EngineCmd) -> Result<bool, String> {
     match dispatch(cmd).await {
-        Ok(Reply::Ok) | Ok(Reply::RuleAdded(_)) | Ok(Reply::Profiles(_)) => Ok(true),
+        Ok(Reply::Ok) | Ok(Reply::RuleAdded(_)) | Ok(Reply::Profiles(_)) | Ok(Reply::Retention(_)) => Ok(true),
         Ok(Reply::Error(error)) if error == NEEDS_ELEVATION => Ok(false),
         Ok(Reply::Error(error)) => Err(error),
         Ok(_) => Err("unexpected reply".into()),
@@ -989,6 +1019,11 @@ async fn session(app: &AppHandle, rx: &mut mpsc::Receiver<Command>) -> anyhow::R
                     EngineCmd::LookupFeedsBatch(queries) => ClientMessage::LookupFeedsBatch { req, queries },
                     EngineCmd::AddCustomFeed(url, kind) => ClientMessage::AddCustomFeed { req, url, kind },
                     EngineCmd::RemoveCustomFeed(id) => ClientMessage::RemoveCustomFeed { req, id },
+                    EngineCmd::AddressBlock(blocked, entry) => ClientMessage::SetAddressBlock { req, entry, blocked },
+                    EngineCmd::SearchHistory(query) => ClientMessage::SearchHistory { req, query },
+                    EngineCmd::GetRetention => ClientMessage::GetRetention { req },
+                    EngineCmd::SetRetention(retention) => ClientMessage::SetRetention { req, retention },
+                    EngineCmd::GetDiagnostics => ClientMessage::GetDiagnostics { req },
                     EngineCmd::ListAlertsBetween(from_ms, to_ms) =>
                         ClientMessage::ListAlertsBetween { req, from_ms, to_ms },
                     EngineCmd::GetHostHistory(path) =>

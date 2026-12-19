@@ -14,19 +14,21 @@ pub mod engine;
 pub mod enrich;
 pub mod error;
 pub mod feed;
+pub mod history;
 pub mod model;
 pub mod panel;
 pub mod rule;
 pub mod usage;
 
 pub use aggregate::{Aggregator, Flushed, PidSample, RemoteBytes};
-pub use alert::{Alert, AlertKind, AlertTriage, BlockedConnection, DnsLookup, Heuristics, WatchReason};
+pub use alert::{Alert, AlertKind, AlertTriage, BlockedConnection, DnsLookup, Fine, Flagged, Heuristics, WatchReason, FINE_MAX};
 pub use engine::{FirewallController, MonitorSink, NetworkMonitor};
 pub use enrich::{
     Annotation, AnnotationValue, EnrichTarget, Enricher, IpSet, Observer, Severity, TargetKind,
 };
 pub use error::{EngineError, EngineResult};
 pub use domainfeed::{parse_domain, parse_domain_feed, DomainSet};
+pub use history::{HistoryEntry, HistoryKind, HistoryPage, HistoryQuery, Retention};
 pub use feed::{feed_source, parse_feed, FeedInfo, FeedKind, FeedLookup, FeedSource, FeedState, ThreatRanges, FEEDS};
 pub use model::{
     AdapterKind, AdapterSample, AppId, AppSample, ByteCounts, Conn, ConnState, Direction, Endpoint,

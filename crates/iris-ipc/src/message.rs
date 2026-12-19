@@ -1,6 +1,6 @@
 use iris_core::{
-    AdapterKind, Alert, AlertTriage, Annotation, AppId, BlockedConnection, ByteCounts, DnsLookup, EnrichTarget, FeedKind, FeedState, FirewallMode, Heuristics, HostHistory, HostUsage, KnownApp, Profile, ProfileState, RateCap,
-    Panel, Quota, QuotaLimit, Rule, RuleAction, RuleLifetime, RuleProposal, RuleScope, StatsTick, StoredRule, UsageBucket,
+    AdapterKind, Alert, AlertTriage, Annotation, AppId, BlockedConnection, ByteCounts, DnsLookup, EnrichTarget, FeedKind, FeedState, FirewallMode, Heuristics, HostHistory, HistoryPage, HistoryQuery, HostUsage, KnownApp, Profile, ProfileState, RateCap,
+    Panel, Quota, QuotaLimit, Retention, Rule, RuleAction, RuleLifetime, RuleProposal, RuleScope, StatsTick, StoredRule, UsageBucket,
     UsageQuery,
 };
 use serde::{Deserialize, Serialize};
@@ -36,9 +36,13 @@ use std::net::IpAddr;
 /// behaviour switches, and alert triage.
 /// v21 adds the localhost-only switch to the suspicious behaviour switches.
 /// v22 adds the batch feed lookup, hash lists and custom feed URLs.
-/// v23 adds alerts by time window and an app's host history, for the graph
+/// v23 adds what a suspicious or threat-feed alert flagged, threat-feed
+/// alerts as watch reasons, "this is fine" and auto-isolation in the
+/// suspicious behaviour switches, and addresses blocked for every app.
+/// v24 adds the history search, history retention and diagnostics.
+/// v25 adds alerts by time window and an app's host history, for the graph
 /// drill-down.
-pub const PROTOCOL_VERSION: u32 = 23;
+pub const PROTOCOL_VERSION: u32 = 25;
 
 /// conditions that quietly undermine the engine, for the UI to surface
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -51,6 +55,16 @@ pub struct Health {
     /// the ones among them where group policy sets the block, which iris
     /// cannot lift
     pub outbound_policy: Vec<String>,
+}
+
+/// what a bug report needs from the engine: the history database's size and
+/// row counts, and the end of the engine log with personal details removed
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Diagnostics {
+    pub db_bytes: u64,
+    /// rows per table
+    pub rows: Vec<(String, u64)>,
+    pub log_tail: String,
 }
 
 /// what the UI shows for one installed plugin: its declared identity and
@@ -307,8 +321,8 @@ pub enum ClientMessage {
     GetHeuristics {
         req: u64,
     },
-    /// switch suspicious-behaviour checks. they only warn, so this is not
-    /// privileged
+    /// switch suspicious-behaviour checks. turning one on is not privileged;
+    /// turning one off, marking an app fine, or changing auto-isolation is
     SetHeuristics {
         req: u64,
         heuristics: Heuristics,
@@ -347,6 +361,31 @@ pub enum ClientMessage {
     RemoveCustomFeed {
         req: u64,
         id: String,
+    },
+    /// block an address or network for every app in both directions, or lift
+    /// that block. privileged
+    SetAddressBlock {
+        req: u64,
+        entry: String,
+        blocked: bool,
+    },
+    /// one page of the alert, blocked and DNS logs. read-only
+    SearchHistory {
+        req: u64,
+        query: HistoryQuery,
+    },
+    GetRetention {
+        req: u64,
+    },
+    /// how long history is kept and how large it may grow. privileged,
+    /// since a shorter time deletes history
+    SetRetention {
+        req: u64,
+        retention: Retention,
+    },
+    /// database size, row counts and the engine log's tail. read-only
+    GetDiagnostics {
+        req: u64,
     },
     /// alerts raised within a window, newest first. read-only
     ListAlertsBetween {
@@ -440,6 +479,9 @@ pub enum Reply {
     /// one answer per batch lookup entry, in order: what the feeds say, or
     /// why the entry could not be checked
     FeedLookups(Vec<Result<iris_core::FeedLookup, String>>),
+    History(HistoryPage),
+    Retention(Retention),
+    Diagnostics(Diagnostics),
     /// one app's hosts with first and last seen, biggest first
     HostHistory(Vec<HostHistory>),
 }

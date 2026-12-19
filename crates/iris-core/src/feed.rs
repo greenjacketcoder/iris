@@ -41,10 +41,12 @@ pub const FEEDS: &[FeedSource] = &[
         url: Some("https://feodotracker.abuse.ch/downloads/ipblocklist.txt"),
     },
     FeedSource {
-        id: "sslbl",
-        name: "abuse.ch SSLBL",
+        id: "spamhaus-drop",
+        name: "Spamhaus DROP",
         kind: FeedKind::Ip,
-        url: Some("https://sslbl.abuse.ch/blacklist/sslipblacklist.txt"),
+        // hijacked and criminal-run networks; replaces abuse.ch SSLBL, retired
+        // in January 2025
+        url: Some("https://www.spamhaus.org/drop/drop.txt"),
     },
     FeedSource {
         id: "et-compromised",
@@ -143,6 +145,9 @@ pub struct FeedState {
     /// addresses, networks, and domains never blocked or alerted on,
     /// whatever a feed says
     pub exceptions: Vec<String>,
+    /// addresses and networks the user blocked for every app
+    #[serde(default)]
+    pub blocked: Vec<String>,
 }
 
 /// what the feeds say about one address or domain
@@ -255,7 +260,8 @@ pub fn parse_feed(text: &str) -> Result<Vec<Cidr>, String> {
     }
     let mut entries = Vec::new();
     for (index, line) in text.lines().enumerate() {
-        let entry = line.split('#').next().unwrap_or("").trim();
+        // abuse.ch comments with '#', Spamhaus with ';'
+        let entry = line.split(['#', ';']).next().unwrap_or("").trim();
         if entry.is_empty() {
             continue;
         }
@@ -379,6 +385,11 @@ impl ThreatRanges {
     /// these ranges with every address in `holes` taken out
     pub fn subtract(&self, holes: &ThreatRanges) -> ThreatRanges {
         ThreatRanges { v4: cut(&self.v4, &holes.v4), v6: cut(&self.v6, &holes.v6) }
+    }
+
+    /// every address in either
+    pub fn union(&self, other: &ThreatRanges) -> ThreatRanges {
+        ThreatRanges { v4: merge([&self.v4[..], &other.v4[..]].concat()), v6: merge([&self.v6[..], &other.v6[..]].concat()) }
     }
 
     /// every range as the fewest CIDR prefixes that cover it exactly, one
@@ -511,6 +522,13 @@ mod tests {
         );
         assert!(parse_feed("# deprecated, nothing listed\n").unwrap().is_empty());
         assert!(parse_feed("").unwrap().is_empty());
+    }
+
+    #[test]
+    fn parses_the_spamhaus_drop_layout_with_semicolon_comments() {
+        let text = "; Spamhaus DROP List 2026/12/18\r\n; Expires: Fri, 19 Dec 2026\n1.10.16.0/20 ; SBL256894\n1.19.0.0/16 ; SBL434604\n";
+        let entries = parse_feed(text).unwrap();
+        assert_eq!(entries.iter().map(ToString::to_string).collect::<Vec<_>>(), ["1.10.16.0/20", "1.19.0.0/16"]);
     }
 
     #[test]

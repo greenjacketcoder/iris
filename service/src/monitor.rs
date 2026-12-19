@@ -193,8 +193,10 @@ fn feed_alerts(
         .filter(|row| !flagged.contains(&row.remote.addr) && listed(&row.remote.addr) && flagged.insert(row.remote.addr))
         .map(|row| {
             let (app, ip) = (row.app.file_name(), row.remote.addr);
-            AlertKind::Plugin {
-                source: "Threat feed".to_string(),
+            AlertKind::Watch {
+                reason: iris_core::WatchReason::ThreatFeed,
+                app: Some(row.app.clone()),
+                detail: Some(iris_core::Flagged { addr: Some(ip), remote_port: Some(row.remote.port), ..Default::default() }),
                 message: match row.direction {
                     iris_core::Direction::Outbound => {
                         format!("Blocked {app} from reaching {ip}, an address on a threat feed")
@@ -233,39 +235,45 @@ fn domain_alerts(
         flagged.insert(host.clone());
         let app = iris_core::AppId::from_path(path);
         let via = if entry == *host { String::new() } else { format!(" (listed as {entry})") };
-        alerts.push(AlertKind::Plugin {
-            source: "Threat feed (domain)".to_string(),
+        alerts.push(AlertKind::Watch {
+            reason: iris_core::WatchReason::ThreatFeedDomain,
             message: format!("{} looked up {host}, which is on {feed}{via}", app.file_name()),
+            detail: Some(iris_core::Flagged { host: Some(host.clone()), ..Default::default() }),
+            app: Some(app),
         });
     }
     alerts
 }
 
-/// check the lookups gathered since the last tick against the domain feeds.
-/// a busy rule store keeps them for the next tick instead of stalling this one
+/// check the lookups gathered since the last tick against the domain feeds,
+/// and answer what they flag. a busy rule store keeps them for the next tick
+/// instead of stalling this one
 fn check_domain_feeds(
     rules: &Mutex<RuleStore>,
     pending: &mut Vec<(String, String)>,
     flagged: &mut HashSet<String>,
+    now: u64,
 ) -> Vec<AlertKind> {
     pending.truncate(DOMAIN_CHECK_CAP);
-    let rules = match rules.try_lock() {
+    let mut rules = match rules.try_lock() {
         Ok(rules) => rules,
         Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
         Err(std::sync::TryLockError::WouldBlock) => return Vec::new(),
     };
     let alerts = domain_alerts(pending, |host| rules.feed_domain_hit(host), flagged);
     pending.clear();
-    alerts
+    alerts.into_iter().filter_map(|kind| crate::respond::respond(&mut rules, kind, now)).collect()
 }
 
-/// log iris's drops, and alert the first time one is a threat-feed address
+/// log iris's drops, and alert the first time one is a threat-feed address,
+/// passing each alert through `answer`, the user's standing answers
 #[cfg(windows)]
 fn start_blocked_logger(
     blocked: std::sync::mpsc::Receiver<crate::platform::PendingConnection>,
     store: Arc<Mutex<Store>>,
     engine: Engine,
     listed: impl Fn(&IpAddr) -> bool + Send + 'static,
+    answer: impl Fn(Vec<AlertKind>) -> Vec<AlertKind> + Send + 'static,
 ) -> io::Result<()> {
     respawn("iris-blocked-logger", move || {
         let mut flagged = HashSet::new();
@@ -279,7 +287,7 @@ fn start_blocked_logger(
                 fold_blocked(&mut rows, drop, now_ms());
             }
             let rows: Vec<_> = rows.into_values().collect();
-            let alerts = feed_alerts(&rows, &listed, &mut flagged);
+            let alerts = answer(feed_alerts(&rows, &listed, &mut flagged));
             let mut log = store.lock().unwrap_or_else(|error| error.into_inner());
             log.record_blocked(&rows);
             for kind in alerts {
@@ -467,7 +475,7 @@ mod tests {
         let (send, blocked) = std::sync::mpsc::sync_channel(64);
         let engine = Engine::new();
         let mut events = engine.subscribe();
-        start_blocked_logger(blocked, store.clone(), engine, |ip: &IpAddr| ip.to_string() == "203.0.113.9").unwrap();
+        start_blocked_logger(blocked, store.clone(), engine, |ip: &IpAddr| ip.to_string() == "203.0.113.9", |alerts| alerts).unwrap();
         let drop = |port| crate::platform::PendingConnection {
             app: AppId::from_path(r"C:\Apps\retrying.exe"),
             remote: Endpoint {
@@ -512,15 +520,17 @@ mod tests {
         let messages: Vec<String> = domain_alerts(&lookups, listed, &mut flagged)
             .into_iter()
             .map(|kind| match kind {
-                AlertKind::Plugin { source, message } => format!("{source}: {message}"),
+                AlertKind::Watch { reason: iris_core::WatchReason::ThreatFeedDomain, message, detail: Some(detail), .. } => {
+                    format!("{}: {message}", detail.host.unwrap_or_default())
+                }
                 other => panic!("unexpected {other:?}"),
             })
             .collect();
         assert_eq!(
             messages,
             [
-                "Threat feed (domain): bot.exe looked up evil.example.com, which is on Botvrij.eu domains",
-                "Threat feed (domain): bot.exe looked up cdn.evil.example.com, which is on Botvrij.eu domains (listed as evil.example.com)",
+                "evil.example.com: bot.exe looked up evil.example.com, which is on Botvrij.eu domains",
+                "cdn.evil.example.com: bot.exe looked up cdn.evil.example.com, which is on Botvrij.eu domains (listed as evil.example.com)",
             ]
         );
         assert!(domain_alerts(&lookups, listed, &mut flagged).is_empty());
@@ -548,8 +558,11 @@ mod tests {
         let messages: Vec<_> = alerts
             .iter()
             .map(|kind| match kind {
-                AlertKind::Plugin { message, .. } => message.as_str(),
-                _ => panic!("not a plugin alert"),
+                AlertKind::Watch { reason: iris_core::WatchReason::ThreatFeed, message, detail: Some(detail), .. } => {
+                    assert_eq!(detail.remote_port, Some(443));
+                    message.as_str()
+                }
+                _ => panic!("not a threat-feed alert"),
             })
             .collect();
         assert_eq!(
@@ -627,7 +640,9 @@ pub fn spawn(
     {
         let feeds = rules.clone();
         let listed = move |ip: &IpAddr| feeds.lock().unwrap_or_else(|error| error.into_inner()).feed_hit(ip);
-        if let Err(error) = start_blocked_logger(blocked, store.clone(), engine.clone(), listed) {
+        let answers = rules.clone();
+        let answer = move |alerts| crate::respond::respond_all(&answers, alerts, now_ms());
+        if let Err(error) = start_blocked_logger(blocked, store.clone(), engine.clone(), listed, answer) {
             tracing::error!("cannot start the blocked logger: {error}");
         }
     }
@@ -779,7 +794,9 @@ fn sample_forever(
         }
         // like first-seen apps, connections already open at start are taken in silently
         let alerting = baseline_done;
-        let suspicious = suspects.observe_tick(&tick, heuristics);
+        let suspicious = suspects.observe_tick(&tick, &heuristics);
+        // answered before the store lock, which is never held while taking the rules
+        let suspicious = if alerting { crate::respond::respond_all(&rules, suspicious, now) } else { Vec::new() };
         {
             let mut store = store.lock().unwrap_or_else(|e| e.into_inner());
             let quiet = heuristics.quiet_localhost;
@@ -791,10 +808,8 @@ fn sample_forever(
                     engine.publish(ServerMessage::Alert(alert));
                 }
             }
-            if alerting {
-                for kind in suspicious {
-                    engine.publish(ServerMessage::Alert(store.insert_alert(&kind, tick.at_ms)));
-                }
+            for kind in suspicious {
+                engine.publish(ServerMessage::Alert(store.insert_alert(&kind, tick.at_ms)));
             }
             store.record_host_usage(tick.at_ms, &host_usage);
             baseline_done = true;
@@ -907,8 +922,9 @@ fn sample_forever(
         #[cfg(has_platform)]
         {
             let fresh = agg.lock().unwrap_or_else(|e| e.into_inner()).take_fresh_lookups();
-            let alerts = suspects.observe_lookups(&fresh, now, heuristics);
-            if alerting && !alerts.is_empty() {
+            let alerts = suspects.observe_lookups(&fresh, now, &heuristics);
+            let alerts = if alerting { crate::respond::respond_all(&rules, alerts, now) } else { Vec::new() };
+            if !alerts.is_empty() {
                 let store = store.lock().unwrap_or_else(|e| e.into_inner());
                 for kind in alerts {
                     engine.publish(ServerMessage::Alert(store.insert_alert(&kind, now)));
@@ -917,7 +933,7 @@ fn sample_forever(
             lookups.extend(fresh);
         }
         if !lookups.is_empty() {
-            let alerts = check_domain_feeds(&rules, &mut lookups, &mut flagged_hosts);
+            let alerts = check_domain_feeds(&rules, &mut lookups, &mut flagged_hosts, now);
             if !alerts.is_empty() {
                 let store = store.lock().unwrap_or_else(|e| e.into_inner());
                 for kind in alerts {
@@ -937,12 +953,22 @@ fn sample_forever(
         if ticks == 1 || ticks.is_multiple_of(3600) {
             settle_stale_prompts(&store.lock().unwrap_or_else(|e| e.into_inner()), now);
         }
-        // prune usage older than 45 days and blocked rows older than 30, hourly
+        // hourly: usage older than 45 days, then history past its retention
+        // time or over the size cap
         if ticks.is_multiple_of(3600) {
-            let store = store.lock().unwrap_or_else(|e| e.into_inner());
-            store.prune_usage(now.saturating_sub(45 * 86_400_000));
-            store.prune_blocked(now.saturating_sub(30 * 86_400_000));
-            store.prune_dns(now.saturating_sub(30 * 86_400_000));
+            store.lock().unwrap_or_else(|e| e.into_inner()).prune_usage(now.saturating_sub(45 * 86_400_000));
+            prune_history(&store, now);
+        }
+    }
+}
+
+/// prune history a batch at a time, taking the store's lock per batch so the
+/// engine's own writes get in between. the round limit bounds one hour's work
+fn prune_history(store: &Mutex<Store>, now: u64) {
+    const ROUNDS: usize = 200;
+    for _ in 0..ROUNDS {
+        if !store.lock().unwrap_or_else(|e| e.into_inner()).prune_history_step(now) {
+            break;
         }
     }
 }

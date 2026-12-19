@@ -141,16 +141,57 @@ mod tests {
     }
 
     #[test]
-    fn watch_alert_preserves_the_existing_binary_layout() {
+    fn watch_alert_keeps_its_variant_positions_and_appends_the_v23_detail() {
         let kind = AlertKind::Watch {
             reason: iris_core::WatchReason::Quota,
             app: None,
             message: "limit".into(),
+            detail: None,
         };
-        // Watch and Quota are variants 3 and 4 in the existing protocol.
-        let bytes = bincode::serialize(&(3_u32, 4_u32, None::<AppId>, "limit")).unwrap();
+        // Watch and Quota stay variants 3 and 4; v23 appends the detail.
+        let bytes = bincode::serialize(&(3_u32, 4_u32, None::<AppId>, "limit", None::<iris_core::Flagged>)).unwrap();
         assert_eq!(bincode::serialize(&kind).unwrap(), bytes);
         assert_eq!(bincode::deserialize::<AlertKind>(&bytes).unwrap(), kind);
+    }
+
+    #[test]
+    fn a_flagged_threat_feed_alert_and_the_v23_messages_survive_a_binary_frame() {
+        use crate::message::Reply;
+        use iris_core::{Fine, Flagged, Heuristics, WatchReason};
+        let alert = ServerMessage::Alert(Alert {
+            id: 3,
+            at_ms: 7,
+            kind: AlertKind::Watch {
+                reason: WatchReason::ThreatFeed,
+                app: Some(AppId::from_path("/usr/bin/bot")),
+                message: "m".into(),
+                detail: Some(Flagged {
+                    addr: Some("198.51.100.7".parse().unwrap()),
+                    remote_port: Some(4444),
+                    local_port: Some(50_000),
+                    host: None,
+                    isolated_until: Some(3_600_007),
+                    not_isolated: None,
+                }),
+            },
+            acknowledged: false,
+            triage: iris_core::AlertTriage::New,
+        });
+        let heuristics = Heuristics {
+            fine: vec![Fine { app: AppId::from_path("/usr/bin/sync"), check: WatchReason::Beaconing }],
+            isolate_bad_port: true,
+            ..Heuristics::default()
+        };
+        let reply = ServerMessage::Reply { req: 4, result: Reply::Heuristics(heuristics) };
+        for msg in [alert, reply] {
+            let mut buffer = Vec::new();
+            write_frame(&mut buffer, &msg).unwrap();
+            assert_eq!(read_frame::<_, ServerMessage>(&mut Cursor::new(buffer)).unwrap().unwrap(), msg);
+        }
+        let block = ClientMessage::SetAddressBlock { req: 5, entry: "198.51.100.7".into(), blocked: true };
+        let mut buffer = Vec::new();
+        write_frame(&mut buffer, &block).unwrap();
+        assert_eq!(read_frame::<_, ClientMessage>(&mut Cursor::new(buffer)).unwrap().unwrap(), block);
     }
 
     #[test]
@@ -267,7 +308,7 @@ mod tests {
             error: None,
             custom: false,
         };
-        let listed = ServerMessage::Reply { req: 2, result: Reply::Feeds(FeedState { feeds: vec![feed], auto_refresh: false, exceptions: vec!["203.0.113.0/24".into()] }) };
+        let listed = ServerMessage::Reply { req: 2, result: Reply::Feeds(FeedState { feeds: vec![feed], auto_refresh: false, exceptions: vec!["203.0.113.0/24".into()], blocked: vec!["198.51.100.7/32".into()] }) };
         let mut buffer = Vec::new();
         write_frame(&mut buffer, &listed).unwrap();
         assert_eq!(read_frame::<_, ServerMessage>(&mut Cursor::new(buffer)).unwrap(), Some(listed));
@@ -300,6 +341,43 @@ mod tests {
             }]),
         };
         for reply in [found, history] {
+            let mut buffer = Vec::new();
+            write_frame(&mut buffer, &reply).unwrap();
+            assert_eq!(read_frame::<_, ServerMessage>(&mut Cursor::new(buffer)).unwrap(), Some(reply));
+        }
+    }
+
+    #[test]
+    fn history_retention_and_diagnostics_survive_a_binary_frame() {
+        use crate::message::{Diagnostics, Reply};
+        use iris_core::{Alert, AlertKind, AlertTriage, AppId, DnsLookup, HistoryEntry, HistoryKind, HistoryPage, HistoryQuery, Retention};
+        let query = HistoryQuery { text: "c:\\apps".into(), kind: Some(HistoryKind::Alert), from_ms: Some(1), to_ms: None, offset: 200, limit: 50 };
+        let messages = [
+            ClientMessage::SearchHistory { req: 1, query },
+            ClientMessage::GetRetention { req: 2 },
+            ClientMessage::SetRetention { req: 3, retention: Retention::default() },
+            ClientMessage::GetDiagnostics { req: 4 },
+        ];
+        for message in messages {
+            let mut buffer = Vec::new();
+            write_frame(&mut buffer, &message).unwrap();
+            assert_eq!(read_frame::<_, ClientMessage>(&mut Cursor::new(buffer)).unwrap(), Some(message));
+        }
+        let alert = Alert {
+            id: 7,
+            at_ms: 9,
+            kind: AlertKind::NewApp { app: AppId::from_path("c:\\a.exe"), remote: None, direction: None },
+            acknowledged: true,
+            triage: AlertTriage::Resolved,
+        };
+        let dns = DnsLookup { app: AppId::from_path("c:\\a.exe"), host: "example.com".into(), first_ms: 1, last_ms: 2, count: 3 };
+        let replies = [
+            Reply::History(HistoryPage { entries: vec![HistoryEntry::Alert(alert), HistoryEntry::Dns(dns)], more: true }),
+            Reply::Retention(Retention { days: 30, max_db_mb: 100 }),
+            Reply::Diagnostics(Diagnostics { db_bytes: 4096, rows: vec![("alerts".into(), 2)], log_tail: "line\n".into() }),
+        ];
+        for result in replies {
+            let reply = ServerMessage::Reply { req: 1, result };
             let mut buffer = Vec::new();
             write_frame(&mut buffer, &reply).unwrap();
             assert_eq!(read_frame::<_, ServerMessage>(&mut Cursor::new(buffer)).unwrap(), Some(reply));

@@ -3,7 +3,7 @@ use crate::plugins::registry::EnrichmentRegistry;
 use crate::plugins::PanelHub;
 use crate::rules::RuleStore;
 use iris_core::{Alert, AlertKind, Direction, Endpoint, Rule, RuleAction, RuleLifetime, RuleScope};
-use iris_ipc::message::{ClientMessage, Health, Reply, ServerMessage, PROTOCOL_VERSION};
+use iris_ipc::message::{ClientMessage, Diagnostics, Health, Reply, ServerMessage, PROTOCOL_VERSION};
 use iris_ipc::transport;
 use iris_store::Store;
 use std::io;
@@ -315,6 +315,7 @@ async fn handle(
                     | ClientMessage::RemoveFeedException { req, .. }
                     | ClientMessage::AddCustomFeed { req, .. }
                     | ClientMessage::RemoveCustomFeed { req, .. }
+                    | ClientMessage::SetAddressBlock { req, .. }
                         if !peer.may_manage_rules() =>
                     {
                         reply(&mut send, req, Reply::Error(NEEDS_ELEVATION.into())).await?;
@@ -345,6 +346,10 @@ async fn handle(
                     }
                     ClientMessage::RemoveCustomFeed { req, id } => {
                         let result = change_feeds(&rules, move |rules| rules.remove_custom_feed(&id)).await;
+                        reply(&mut send, req, result).await?;
+                    }
+                    ClientMessage::SetAddressBlock { req, entry, blocked } => {
+                        let result = change_feeds(&rules, move |rules| rules.set_address_block(&entry, blocked)).await;
                         reply(&mut send, req, result).await?;
                     }
                     ClientMessage::LookupFeedsBatch { req, queries } => {
@@ -384,12 +389,13 @@ async fn handle(
                             .map_or_else(rules_unavailable, Reply::Heuristics);
                         reply(&mut send, req, result).await?;
                     }
-                    // turning a check on is harmless; turning one off could hide
-                    // malware, so it needs the same authority as a feed change
+                    // turning a check on is harmless; turning one off or calling
+                    // an app fine could hide malware, and auto-isolation adds
+                    // rules, so those need the same authority as a feed change
                     ClientMessage::SetHeuristics { req, heuristics } => {
                         let may_disable = peer.may_manage_rules();
                         let result = change_feeds(&rules, move |rules| {
-                            if !may_disable && turns_a_check_off(rules.heuristics(), heuristics) {
+                            if !may_disable && needs_authority(&rules.heuristics(), &heuristics) {
                                 anyhow::bail!(NEEDS_ELEVATION);
                             }
                             rules.set_heuristics(heuristics)
@@ -551,6 +557,40 @@ async fn handle(
                         .await
                         .unwrap_or_default();
                         reply(&mut send, req, Reply::Dns(list)).await?;
+                    }
+                    ClientMessage::SearchHistory { req, query } => {
+                        let store = store.clone();
+                        let page = tokio::task::spawn_blocking(move || {
+                            store.lock().unwrap_or_else(|e| e.into_inner()).search_history(&query)
+                        })
+                        .await
+                        .unwrap_or_default();
+                        reply(&mut send, req, Reply::History(page)).await?;
+                    }
+                    ClientMessage::GetRetention { req } => {
+                        let result = read_store(&store, Store::retention).await.map_or_else(store_unavailable, Reply::Retention);
+                        reply(&mut send, req, result).await?;
+                    }
+                    // a shorter time deletes history, so this needs the same
+                    // authority as a rule change
+                    ClientMessage::SetRetention { req, retention } => {
+                        let result = if peer.may_manage_rules() {
+                            set_retention(&store, retention).await
+                        } else {
+                            Reply::Error(NEEDS_ELEVATION.into())
+                        };
+                        reply(&mut send, req, result).await?;
+                    }
+                    ClientMessage::GetDiagnostics { req } => {
+                        let store = store.clone();
+                        let diagnostics = tokio::task::spawn_blocking(move || {
+                            let (db_bytes, rows) = store.lock().unwrap_or_else(|e| e.into_inner()).stats();
+                            let log_tail = crate::diagnostics::log_tail(&crate::paths::log_dir().join("engine.log"));
+                            Diagnostics { db_bytes, rows, log_tail }
+                        })
+                        .await
+                        .unwrap_or_default();
+                        reply(&mut send, req, Reply::Diagnostics(diagnostics)).await?;
                     }
                     ClientMessage::GetHealth { req } => {
                         let store = store.clone();
@@ -1040,8 +1080,16 @@ async fn handle_admin(
                 let result = change_feeds(&rules, move |rules| rules.remove_custom_feed(&id)).await;
                 reply(&mut send, req, result).await?;
             }
+            ClientMessage::SetAddressBlock { req, entry, blocked } => {
+                let result = change_feeds(&rules, move |rules| rules.set_address_block(&entry, blocked)).await;
+                reply(&mut send, req, result).await?;
+            }
             ClientMessage::SetHeuristics { req, heuristics } => {
                 let result = change_feeds(&rules, move |rules| rules.set_heuristics(heuristics)).await;
+                reply(&mut send, req, result).await?;
+            }
+            ClientMessage::SetRetention { req, retention } => {
+                let result = set_retention(&store, retention).await;
                 reply(&mut send, req, result).await?;
             }
             ClientMessage::SetCap { req, app, up_bytes_per_sec, down_bytes_per_sec } => {
@@ -1206,13 +1254,16 @@ async fn set_profiles(
 }
 
 /// change the threat feeds off the reactor: an import rebuilds the feed filters
-/// whether `next` switches off any suspicious-behaviour check `current` has on
-/// any change that hides alerts: a check switched off, or localhost-only
-/// apps switched quiet
-fn turns_a_check_off(current: iris_core::Heuristics, next: iris_core::Heuristics) -> bool {
-    let on = |h: iris_core::Heuristics| [h.bad_port, h.beaconing, h.dns_long_label, h.dns_random, h.dns_flood];
+/// whether going from `current` to `next` needs the authority of a rule
+/// change: anything that hides alerts (a check switched off, localhost-only
+/// apps switched quiet, an app newly called fine), or any change to
+/// auto-isolation, which adds rules
+fn needs_authority(current: &iris_core::Heuristics, next: &iris_core::Heuristics) -> bool {
+    let on = |h: &iris_core::Heuristics| [h.bad_port, h.beaconing, h.dns_long_label, h.dns_random, h.dns_flood];
     on(current).into_iter().zip(on(next)).any(|(was, now)| was && !now)
         || (!current.quiet_localhost && next.quiet_localhost)
+        || next.fine.iter().any(|fine| !current.fine.contains(fine))
+        || (current.isolate_bad_port, current.isolate_threat_feed) != (next.isolate_bad_port, next.isolate_threat_feed)
 }
 
 async fn change_feeds(
@@ -1237,6 +1288,30 @@ async fn read_rules<T: Send + 'static>(rules: &Arc<Mutex<RuleStore>>, read: fn(&
     tokio::task::spawn_blocking(move || read(&rules.lock().unwrap_or_else(|error| error.into_inner())))
         .await
         .ok()
+}
+
+async fn read_store<T: Send + 'static>(store: &Arc<Mutex<Store>>, read: fn(&Store) -> T) -> Option<T> {
+    let store = store.clone();
+    tokio::task::spawn_blocking(move || read(&store.lock().unwrap_or_else(|error| error.into_inner())))
+        .await
+        .ok()
+}
+
+async fn set_retention(store: &Arc<Mutex<Store>>, retention: iris_core::Retention) -> Reply {
+    let store = store.clone();
+    tokio::task::spawn_blocking(move || match store.lock().unwrap_or_else(|error| error.into_inner()).set_retention(retention) {
+        Ok(saved) => {
+            tracing::info!(days = saved.days, max_db_mb = saved.max_db_mb, "history retention changed");
+            Reply::Retention(saved)
+        }
+        Err(error) => Reply::Error(format!("could not save the history settings: {error}")),
+    })
+    .await
+    .unwrap_or_else(|_| store_unavailable())
+}
+
+fn store_unavailable() -> Reply {
+    Reply::Error("history store unavailable".into())
 }
 
 fn rules_unavailable() -> Reply {
@@ -1299,8 +1374,13 @@ fn req_of(m: &ClientMessage) -> Option<u64> {
         | ClientMessage::LookupFeedsBatch { req, .. }
         | ClientMessage::AddCustomFeed { req, .. }
         | ClientMessage::RemoveCustomFeed { req, .. }
+        | ClientMessage::SetAddressBlock { req, .. }
         | ClientMessage::SetAlertTriage { req, .. }
         | ClientMessage::SetHeuristics { req, .. }
+        | ClientMessage::SearchHistory { req, .. }
+        | ClientMessage::GetRetention { req }
+        | ClientMessage::SetRetention { req, .. }
+        | ClientMessage::GetDiagnostics { req }
         | ClientMessage::Ping { req } => Some(*req),
         ClientMessage::Hello { .. }
         | ClientMessage::Subscribe
@@ -1669,17 +1749,31 @@ mod tests {
     #[test]
     fn only_switching_a_check_off_counts_as_turning_one_off() {
         let all = Heuristics::default();
-        let no_beacons = Heuristics { beaconing: false, ..all };
-        assert!(super::turns_a_check_off(all, no_beacons));
-        assert!(!super::turns_a_check_off(no_beacons, all));
-        assert!(!super::turns_a_check_off(all, all));
+        let no_beacons = Heuristics { beaconing: false, ..Heuristics::default() };
+        assert!(super::needs_authority(&all, &no_beacons));
+        assert!(!super::needs_authority(&no_beacons, &all));
+        assert!(!super::needs_authority(&all, &all));
     }
 
     #[test]
     fn quieting_localhost_apps_needs_the_same_authority_as_a_check_off() {
         let all = Heuristics::default();
-        let quiet = Heuristics { quiet_localhost: true, ..all };
-        assert!(super::turns_a_check_off(all, quiet));
-        assert!(!super::turns_a_check_off(quiet, all));
+        let quiet = Heuristics { quiet_localhost: true, ..Heuristics::default() };
+        assert!(super::needs_authority(&all, &quiet));
+        assert!(!super::needs_authority(&quiet, &all));
+    }
+
+    #[test]
+    fn calling_an_app_fine_and_any_auto_isolation_change_need_authority() {
+        let none = Heuristics::default();
+        let fine = Heuristics {
+            fine: vec![iris_core::Fine { app: iris_core::AppId::from_path("C:/a.exe"), check: iris_core::WatchReason::Beaconing }],
+            ..Heuristics::default()
+        };
+        assert!(super::needs_authority(&none, &fine), "a new fine answer hides alerts");
+        assert!(!super::needs_authority(&fine, &none), "taking one back only brings alerts back");
+        let isolating = Heuristics { isolate_threat_feed: true, ..Heuristics::default() };
+        assert!(super::needs_authority(&none, &isolating), "switching it on adds rules");
+        assert!(super::needs_authority(&isolating, &none), "switching it off lowers enforcement");
     }
 }
