@@ -2620,6 +2620,7 @@ mod tests {
         let s = Store::open_in_memory().unwrap();
         let other = AlertKind::Plugin { source: "fixture".into(), message: "other".into() };
         let watch = AlertKind::Watch {
+            detail: None,
             reason: iris_core::WatchReason::TrafficSpike,
             app: None,
             message: "watch".into(),

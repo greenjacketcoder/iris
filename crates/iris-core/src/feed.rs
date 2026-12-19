@@ -143,6 +143,9 @@ pub struct FeedState {
     /// addresses, networks, and domains never blocked or alerted on,
     /// whatever a feed says
     pub exceptions: Vec<String>,
+    /// addresses and networks the user blocked for every app
+    #[serde(default)]
+    pub blocked: Vec<String>,
 }
 
 /// what the feeds say about one address or domain
@@ -379,6 +382,11 @@ impl ThreatRanges {
     /// these ranges with every address in `holes` taken out
     pub fn subtract(&self, holes: &ThreatRanges) -> ThreatRanges {
         ThreatRanges { v4: cut(&self.v4, &holes.v4), v6: cut(&self.v6, &holes.v6) }
+    }
+
+    /// every address in either
+    pub fn union(&self, other: &ThreatRanges) -> ThreatRanges {
+        ThreatRanges { v4: merge([&self.v4[..], &other.v4[..]].concat()), v6: merge([&self.v6[..], &other.v6[..]].concat()) }
     }
 
     /// every range as the fewest CIDR prefixes that cover it exactly, one

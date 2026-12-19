@@ -137,7 +137,7 @@ fn rank_of(alert: &Alert) -> Rank {
     match &alert.kind {
         AlertKind::NewApp { .. } => Rank::NewApp,
         AlertKind::Watch {
-            reason: SuspiciousPort | Beaconing | DnsLongName | DnsRandomName | DnsFlood,
+            reason: SuspiciousPort | Beaconing | DnsLongName | DnsRandomName | DnsFlood | ThreatFeed | ThreatFeedDomain,
             ..
         } => Rank::Urgent,
         AlertKind::Plugin { source, .. } if source.starts_with("Threat feed") => Rank::Urgent,
@@ -195,6 +195,8 @@ pub fn alert_toast(app: &ceri::AppHandle, alert: &Alert) {
                 iris_core::WatchReason::DnsLongName => "Suspicious: very long DNS name",
                 iris_core::WatchReason::DnsRandomName => "Suspicious: random-looking name",
                 iris_core::WatchReason::DnsFlood => "Suspicious: DNS flood",
+                iris_core::WatchReason::ThreatFeed => "Threat feed",
+                iris_core::WatchReason::ThreatFeedDomain => "Threat feed (domain)",
             }
             .to_string(),
             message.clone(),
@@ -221,7 +223,9 @@ pub fn alert_toast(app: &ceri::AppHandle, alert: &Alert) {
             format!("Iris blocked {} from reaching {}", friendly(app), destination(remote)),
         ),
     };
-    crate::prompt::push_info(app, title, body, rank_of(alert));
+    // a suspicious or threat-feed card carries its alert for the response actions
+    let carried = matches!(rank_of(alert), Rank::Urgent).then(|| alert.clone());
+    crate::prompt::push_info(app, title, body, rank_of(alert), carried);
 }
 
 /// remember the newest alert a card covered, so the next launch's backlog
@@ -332,7 +336,7 @@ fn flush_new_apps(app: &ceri::AppHandle) {
         Some(Flush::Wait(delay)) => flush_later(app, delay),
         Some(Flush::Update(id, title, body)) => crate::prompt::update_info(app, id, title, body),
         Some(Flush::Push(title, body)) => {
-            let card = crate::prompt::push_info(app, title, body, Rank::NewApp);
+            let card = crate::prompt::push_info(app, title, body, Rank::NewApp, None);
             STATE.new_apps.lock().unwrap_or_else(|e| e.into_inner()).card = card;
         }
     }
@@ -378,7 +382,7 @@ pub fn announce_backlog(app: &ceri::AppHandle, alerts: &[Alert]) {
     } else {
         format!("{count} network alerts need attention")
     };
-    crate::prompt::push_info(app, "Iris".into(), body, Rank::Normal);
+    crate::prompt::push_info(app, "Iris".into(), body, Rank::Normal, None);
 }
 
 #[cfg(test)]
@@ -404,7 +408,7 @@ mod tests {
         Alert {
             id,
             at_ms: 0,
-            kind: AlertKind::Watch { reason, app: None, message: "m".into() },
+            kind: AlertKind::Watch { detail: None, reason, app: None, message: "m".into() },
             acknowledged: false,
             triage: AlertTriage::New,
         }
@@ -444,7 +448,9 @@ mod tests {
             kind: AlertKind::Plugin { source: "Threat feed: abuse.ch".into(), message: "m".into() },
             ..watch(1, WatchReason::NewHost)
         };
-        assert_eq!(rank_of(&feed), Rank::Urgent);
+        assert_eq!(rank_of(&feed), Rank::Urgent, "threat-feed alerts stored before v23");
+        assert_eq!(rank_of(&watch(1, WatchReason::ThreatFeed)), Rank::Urgent);
+        assert_eq!(rank_of(&watch(1, WatchReason::ThreatFeedDomain)), Rank::Urgent);
         assert!(Rank::Urgent > Rank::Normal && Rank::Normal > Rank::NewApp);
     }
 
