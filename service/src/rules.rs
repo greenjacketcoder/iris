@@ -292,6 +292,11 @@ impl RuleStore {
         result
     }
 
+    /// the network the last rule-loop probe saw
+    pub fn network(&self) -> Option<NetworkIdentity> {
+        self.network.clone()
+    }
+
     pub fn heuristics(&self) -> iris_core::Heuristics {
         self.heuristics.clone()
     }

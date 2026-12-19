@@ -154,6 +154,10 @@ fn run_console() -> anyhow::Result<()> {
 pub(crate) fn engine_runtime() -> std::io::Result<tokio::runtime::Runtime> {
     tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
+        // the rule loop runs blocking work every 10 s; at tokio's default
+        // 10 s keep-alive its thread was torn down and rebuilt each time
+        .thread_keep_alive(std::time::Duration::from_secs(60))
+        .max_blocking_threads(8)
         .enable_all()
         .build()
 }
