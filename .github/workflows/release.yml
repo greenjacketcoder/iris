@@ -1,7 +1,7 @@
 name: release
 
-# build and attach the installers when a version tag is pushed. the job ships a
-# shared installer package with online and offline setups and creates the release.
+# on a version tag: run the CI checks, then build the Inno Setup installer and
+# portable zip and attach them to the release.
 on:
   push:
     tags: ['v*']
@@ -21,126 +21,13 @@ env:
 
 jobs:
   ci:
-    if: github.actor == 'zeo'
     uses: ./.github/workflows/ci.yml
     permissions:
       contents: read
 
-  build-windows:
-    if: github.actor == 'zeo'
-    needs: ci
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: ${{ vars.ROT_INSTALLER_REPOSITORY }}
-          ref: 0ffd1763ca36159d13c43afb28a65e0387b7e9b7
-          path: .rot-installer
-          ssh-key: ${{ secrets.ROT_INSTALLER_DEPLOY_KEY }}
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-        with:
-          toolchain: stable
-      - name: isolate cargo source extraction
-        shell: powershell
-        run: |
-          $cargoHome = Join-Path $env:RUNNER_TEMP 'iris-cargo-home'
-          Add-Content -LiteralPath $env:GITHUB_ENV -Value "CARGO_HOME=$cargoHome" -Encoding utf8
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          version: 9
-      - name: install frontend deps
-        working-directory: app
-        run: pnpm install --frozen-lockfile
-      - name: build shared installer tools
-        shell: powershell
-        env:
-          TERMIE_INSTALLER_PUBLIC_KEY: ${{ vars.TERMIE_INSTALLER_PUBLIC_KEY }}
-        run: |
-          cargo build --release --locked --manifest-path .rot-installer\Cargo.toml --bin rot-installer --bin rot-pack
-          if ($LASTEXITCODE -ne 0) { throw "shared installer build failed" }
-      - name: build app and engine
-        shell: powershell
-        run: |
-          pnpm --dir app build
-          if ($LASTEXITCODE -ne 0) { throw "frontend build failed" }
-          cargo build --release --locked -p iris-service -p iris-app
-          if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
-
-      - name: pack shared installer release
-        shell: powershell
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          CERTIFICATE_THUMBPRINT: ${{ vars.WINDOWS_CERTIFICATE_THUMBPRINT }}
-          TIMESTAMP_URL: ${{ vars.WINDOWS_TIMESTAMP_URL }}
-          WINDOWS_PFX: ${{ secrets.WINDOWS_PFX }}
-          WINDOWS_PFX_PASSWORD: ${{ secrets.WINDOWS_PFX_PASSWORD }}
-        run: |
-          $ver = $env:GITHUB_REF_NAME -replace '^v',''
-          $stage = Join-Path $env:RUNNER_TEMP 'iris-rpack'
-          # hosted runners have no machine certificate; import ours before signing
-          $pfx = Join-Path $env:RUNNER_TEMP 'iris-signing.pfx'
-          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_PFX))
-          Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My `
-            -Password (ConvertTo-SecureString $env:WINDOWS_PFX_PASSWORD -AsPlainText -Force) | Out-Null
-          Remove-Item $pfx
-          New-Item -ItemType Directory -Force "$stage\engine" | Out-Null
-          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" |
-            Sort-Object FullName -Descending | Select-Object -First 1
-          if (-not $signtool) { throw "signtool is unavailable" }
-          if ([string]::IsNullOrWhiteSpace($env:CERTIFICATE_THUMBPRINT)) { throw "certificate thumbprint is unavailable" }
-          $timestamp = if ($env:TIMESTAMP_URL) { $env:TIMESTAMP_URL } else { "http://timestamp.digicert.com" }
-          foreach ($file in @('target\release\iris.exe', 'target\release\iris-engine.exe')) {
-            & $signtool.FullName sign /sha1 $env:CERTIFICATE_THUMBPRINT /fd sha256 /tr $timestamp /td sha256 $file
-            if ($LASTEXITCODE -ne 0) { throw "signing failed for $file" }
-          }
-          Copy-Item target\release\iris.exe $stage\
-          Copy-Item target\release\iris-engine.exe "$stage\engine\"
-          Copy-Item vendor\windivert\WinDivert.dll, vendor\windivert\WinDivert64.sys "$stage\engine\"
-          Copy-Item vendor\windivert\LICENSE "$stage\engine\WinDivert-LICENSE.txt"
-          $pack = '.rot-installer\target\release\rot-pack.exe'
-          $installer = '.rot-installer\target\release\rot-installer.exe'
-          function Invoke-RotPack {
-            & $pack @args
-            if ($LASTEXITCODE -ne 0) { throw "rot-pack failed with exit code $LASTEXITCODE" }
-          }
-          New-Item -ItemType Directory -Force dist | Out-Null
-          $package = "dist\iris-$ver-windows-x86_64.rpack"
-          Invoke-RotPack pack $stage $package --app iris --version $ver
-          Invoke-RotPack sign $package "$package.minisig"
-          $url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:GITHUB_REF_NAME/$(Split-Path $package -Leaf)"
-          Invoke-RotPack manifest $package dist\installer.json --url $url --signature "$package.minisig" --published-at ([DateTime]::UtcNow.ToString('o')) --target windows-x86_64
-          Invoke-RotPack sign dist\installer.json dist\installer.json.minisig
-          Invoke-RotPack online $installer "dist\iris-$ver-online-setup.exe"
-          Invoke-RotPack offline $installer $package "$package.minisig" "dist\iris-$ver-offline-setup.exe" --app iris
-          foreach ($file in @("dist\iris-$ver-online-setup.exe", "dist\iris-$ver-offline-setup.exe")) {
-            & $signtool.FullName sign /sha1 $env:CERTIFICATE_THUMBPRINT /fd sha256 /tr $timestamp /td sha256 $file
-            if ($LASTEXITCODE -ne 0) { throw "signing failed for $file" }
-          }
-
-      - uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
-        with:
-          name: iris ${{ github.ref_name }}
-          # a tag such as v0.2.6-ceri.1 is a prerelease, so the installer's latest feed keeps the last stable
-          prerelease: ${{ contains(github.ref_name, '-') }}
-          make_latest: ${{ contains(github.ref_name, '-') && 'false' || 'true' }}
-          files: |
-            dist/iris-*.rpack
-            dist/iris-*.rpack.minisig
-            dist/iris-*-online-setup.exe
-            dist/iris-*-offline-setup.exe
-            dist/installer.json
-            dist/installer.json.minisig
-          fail_on_unmatched_files: true
-
   # the Inno Setup installer and a portable zip of the same layout, unsigned
   installer:
+    needs: ci
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
