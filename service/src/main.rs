@@ -212,7 +212,7 @@ pub(crate) async fn run_engine(stop: impl std::future::Future<Output = ()>) -> a
         r = watch_rules(rules) => r,
         () = stop => Ok(()),
     };
-    history.lock().unwrap_or_else(|error| error.into_inner()).write_unwritten();
+    history.lock().unwrap_or_else(|error| error.into_inner()).close();
     ended
 }
 

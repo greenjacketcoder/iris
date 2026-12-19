@@ -157,7 +157,7 @@ fn run_service() -> anyhow::Result<()> {
     history
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .write_unwritten();
+        .close();
 
     // a loaded packet driver must not outlive the engine; saved caps come back
     // at the next start
