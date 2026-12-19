@@ -2658,6 +2658,38 @@ html {
 .alert-triage-btn:hover {
   color: var(--text-strong);
 }
+/* response actions on a suspicious or threat-feed alert */
+.alert-actions {
+  margin-top: var(--s2);
+  cursor: default;
+}
+.alert-action-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1);
+}
+.alert-isolated {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  margin-bottom: var(--s2);
+  color: var(--text);
+}
+.alert-actions .alert-triage-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+.prompt-actions {
+  padding: 0 var(--s4) var(--s3);
+  font-size: var(--fz-sm);
+}
+.prompt-actions .alert-actions {
+  margin-top: 0;
+}
+.prompt-actions .alert-triage-btn {
+  height: 24px;
+  padding: 0 var(--s2);
+}
 .alert-decision-error {
   margin-top: var(--s2);
   color: var(--err);

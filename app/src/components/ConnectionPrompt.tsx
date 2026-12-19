@@ -12,6 +12,7 @@ import {
 } from "../lib/alerts";
 import type { RuleOptions } from "../lib/rules";
 import { AppIcon } from "./AppIcon";
+import { AlertActions } from "./AlertActions";
 import { Icon } from "./Icon";
 import { sentence } from "../lib/format";
 
@@ -259,6 +260,14 @@ export function ConnectionPrompt() {
               </button>
             </header>
             <p class="prompt-body">{card().body}</p>
+            {/* keyed by alert id: a slot that moves to another card starts clean */}
+            <Show when={card().alert?.id} keyed>
+              {(_id: number) => (
+                <div class="prompt-actions">
+                  <AlertActions alert={card().alert!} />
+                </div>
+              )}
+            </Show>
           </section>
         )}
       </Index>
