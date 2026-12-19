@@ -2,15 +2,14 @@ use crate::adapters::AdapterMap;
 use crate::dns::{self, DnsMap};
 use crate::proc::PidCache;
 use ferrisetw::parser::Parser;
-use ferrisetw::provider::Provider;
+use ferrisetw::provider::{EventFilter, Provider};
 use ferrisetw::schema_locator::SchemaLocator;
-use ferrisetw::trace::UserTrace;
+use ferrisetw::trace::{TraceProperties, UserTrace};
 use ferrisetw::EventRecord;
 use iris_core::{AdapterKind, Aggregator};
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
 use windows::core::PCWSTR;
 use windows::Win32::System::Diagnostics::Etw::{
     ControlTraceW, CONTROLTRACE_HANDLE, EVENT_TRACE_CONTROL_STOP, EVENT_TRACE_PROPERTIES,
@@ -25,12 +24,7 @@ const DNS_CLIENT_GUID: &str = "1c95126e-7eea-49a9-a3fe-a378b03ddb4d";
 // DNS query-completed event that carries QueryName + resolved addresses
 const DNS_QUERY_COMPLETE: u16 = 3008;
 
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
-}
+use iris_core::now_ms;
 
 #[derive(Clone, Copy)]
 enum Dir {
@@ -39,7 +33,10 @@ enum Dir {
 }
 
 // KERNEL_NETWORK_TASK send/recv ids: TCP v4 10/11, TCP v6 26/27, UDP v4 42/43,
-// UDP v6 58/59.
+// UDP v6 58/59. the session asks for these alone, so the others (connect,
+// accept, retransmit) never wake the callback
+const BYTE_EVENTS: [u16; 8] = [10, 11, 26, 27, 42, 43, 58, 59];
+
 fn direction(event_id: u16) -> Option<Dir> {
     match event_id {
         10 | 26 | 42 | 58 => Some(Dir::Sent),
@@ -82,6 +79,7 @@ impl Monitor {
             on_net_event(record, locator, &net_agg, &net_cache, &net_adapters);
         };
         let net_provider = Provider::by_guid(KERNEL_NETWORK_GUID)
+            .add_filter(EventFilter::ByEventIds(BYTE_EVENTS.to_vec()))
             .add_callback(net_cb)
             .build();
         // stop any leaked session from a previous ungraceful exit, else the
@@ -103,10 +101,14 @@ impl Monitor {
             on_dns_event(record, locator, &dns_map, &dns_agg, &dns_cache);
         };
         let dns_provider = Provider::by_guid(DNS_CLIENT_GUID)
+            .add_filter(EventFilter::ByEventIds(vec![DNS_QUERY_COMPLETE]))
             .add_callback(dns_cb)
             .build();
+        // a few lookups a second at most: small buffers, not the default pool
+        let dns_buffers = TraceProperties { buffer_size: 16, min_buffer: 2, max_buffer: 8, ..TraceProperties::default() };
         let dns_trace = UserTrace::new()
             .named("iris-dns".to_string())
+            .set_trace_properties(dns_buffers)
             .enable(dns_provider)
             .start_and_process()
             .map_err(|e| tracing::warn!("DNS name capture unavailable: {e:?}"))
@@ -272,5 +274,17 @@ fn on_dns_event(
     let path = cache.lock().ok().and_then(|mut c| c.resolve(record.process_id()));
     if let (Some(path), Ok(mut a)) = (path, agg.lock()) {
         a.record_lookup(&path, &host);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_session_filter_lets_through_exactly_the_byte_events() {
+        for id in 0..=u16::MAX {
+            assert_eq!(direction(id).is_some(), BYTE_EVENTS.contains(&id), "event {id}");
+        }
     }
 }

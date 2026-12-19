@@ -19,6 +19,7 @@ pub mod model;
 pub mod panel;
 pub mod rule;
 pub mod usage;
+pub mod util;
 
 pub use aggregate::{Aggregator, Flushed, PidSample, RemoteBytes};
 pub use alert::{Alert, AlertKind, AlertTriage, BlockedConnection, DnsLookup, Fine, Flagged, Heuristics, WatchReason, FINE_MAX};
@@ -41,4 +42,5 @@ pub use rule::{
     RuleScope, StoredRule,
     BACKUP_MAX_BYTES,
 };
+pub use util::{log_filter, now_ms, wide};
 pub use usage::{Granularity, HostHistory, HostUsage, UsageBucket, UsageQuery};

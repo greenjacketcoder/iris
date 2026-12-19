@@ -2,8 +2,8 @@
 //! through WinDivert, held in a per-app token bucket, and reinjected at the
 //! capped rate. a packet that would wait past the queue limit is dropped so
 //! tcp backs off instead of buffering. the filter follows the live connection
-//! table as the app opens new ports, so a brand new flow runs uncapped until
-//! the next tick picks it up
+//! table as the app opens new ports, so a brand new flow runs uncapped for a
+//! few seconds until the filter takes it in
 
 use crate::platform::divert::{Address, Divert, MTU_MAX};
 use iris_core::{AppId, Protocol};
@@ -69,6 +69,16 @@ fn spans(ports: &BTreeSet<Port>) -> Vec<(Protocol, u16, u16)> {
         }
     }
     merged
+}
+
+/// whether the filter diverting `live` should be rebuilt for `ports`: a port
+/// it misses, once [`GROW_AFTER`] has passed, or a different span set, once
+/// [`SHRINK_AFTER`] has. a new port inside a live span changes nothing
+fn needs_rebuild(live: &[(Protocol, u16, u16)], ports: &BTreeSet<Port>, since: Duration) -> bool {
+    let missed = ports
+        .iter()
+        .any(|&(protocol, port)| !live.iter().any(|&(p, start, end)| p == protocol && (start..=end).contains(&port)));
+    (missed && since >= GROW_AFTER) || (since > SHRINK_AFTER && spans(ports) != live)
 }
 
 /// a WinDivert filter for inbound packets to these local ports
@@ -211,6 +221,10 @@ fn burst(rate: u64) -> f64 {
 /// a narrower port set is fine to keep diverting for a while: the extra
 /// packets pass straight through, and every reopen risks a dropped packet
 const SHRINK_AFTER: Duration = Duration::from_secs(30);
+/// a port outside the live filter waits this long after the last rebuild, so
+/// a browser opening a port a second costs one reopen per window, not one a
+/// tick; the new flow runs uncapped meanwhile, as between two ticks already
+const GROW_AFTER: Duration = Duration::from_secs(5);
 
 type Held = (Vec<u8>, Address);
 
@@ -239,7 +253,8 @@ pub struct Shaper {
     divert: Arc<Divert>,
     receiver: Option<JoinHandle<()>>,
     pacer: Option<JoinHandle<()>>,
-    covered: BTreeSet<Port>,
+    /// the port spans the live filter diverts
+    live: Vec<(Protocol, u16, u16)>,
     rebuilt: Instant,
 }
 
@@ -274,7 +289,7 @@ impl Shaper {
             divert,
             receiver: Some(receiver),
             pacer: Some(pacer),
-            covered: BTreeSet::new(),
+            live: Vec::new(),
             rebuilt: now,
         })
     }
@@ -308,13 +323,11 @@ impl Shaper {
     pub fn follow(&mut self, owners: HashMap<Port, AppId>) -> anyhow::Result<()> {
         let ports: BTreeSet<Port> = owners.keys().copied().collect();
         self.shared.lock().owners = owners;
-        let grew = !ports.is_subset(&self.covered);
-        let shrank = ports != self.covered && self.rebuilt.elapsed() > SHRINK_AFTER;
         let receiving = self
             .receiver
             .as_ref()
             .is_some_and(|thread| !thread.is_finished());
-        if receiving && !grew && !shrank {
+        if receiving && !needs_rebuild(&self.live, &ports, self.rebuilt.elapsed()) {
             return Ok(());
         }
         let fresh = Arc::new(self.divert.reopen(&filter_for(&ports))?);
@@ -325,7 +338,7 @@ impl Shaper {
         if let Some(old_thread) = self.receiver.replace(thread) {
             let _ = old_thread.join();
         }
-        self.covered = ports;
+        self.live = spans(&ports);
         self.rebuilt = Instant::now();
         Ok(())
     }
@@ -478,6 +491,21 @@ mod tests {
             .collect();
         assert_eq!(spans(&wide).len(), MAX_SPANS);
         crate::platform::divert::check_filter(&dll, &filter_for(&wide)).unwrap();
+    }
+
+    #[test]
+    fn the_filter_is_rebuilt_only_when_it_misses_a_port_or_can_narrow() {
+        let live = spans(&ports(&[(Protocol::Tcp, 50_000), (Protocol::Tcp, 50_001)]));
+        let second = Duration::from_secs(1);
+        let inside = ports(&[(Protocol::Tcp, 50_000), (Protocol::Tcp, 50_001)]);
+        assert!(!needs_rebuild(&live, &inside, 10 * second), "nothing changed");
+        assert!(!needs_rebuild(&live, &inside, 60 * second), "nothing changed, however long");
+        let more = ports(&[(Protocol::Tcp, 50_000), (Protocol::Tcp, 50_001), (Protocol::Udp, 50_002)]);
+        assert!(!needs_rebuild(&live, &more, second), "a missed port waits for the window");
+        assert!(needs_rebuild(&live, &more, GROW_AFTER), "then rebuilds");
+        let fewer = ports(&[(Protocol::Tcp, 50_000)]);
+        assert!(!needs_rebuild(&live, &fewer, 10 * second), "still covered: narrowing waits");
+        assert!(needs_rebuild(&live, &fewer, SHRINK_AFTER + second));
     }
 
     #[test]

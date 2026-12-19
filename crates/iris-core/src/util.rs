@@ -1,0 +1,28 @@
+//! small helpers the engine, the platform crate and the app all need
+
+/// milliseconds since the Unix epoch, 0 if the clock reads before it
+pub fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_millis() as u64)
+}
+
+/// `text` as a NUL-terminated UTF-16 string, for Win32 calls
+pub fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// the `RUST_LOG` filter, or `default` when it is unset or unreadable. empty
+/// entries are skipped as `EnvFilter` skipped them: tracing's `Targets` reads
+/// one as every target at trace
+pub fn log_filter<T: std::str::FromStr + Default>(default: T) -> T {
+    let Ok(dirs) = std::env::var("RUST_LOG") else {
+        return default;
+    };
+    let dirs: Vec<&str> = dirs.split(',').filter(|dir| !dir.is_empty()).collect();
+    if dirs.is_empty() {
+        return T::default();
+    }
+    dirs.join(",").parse().unwrap_or(default)
+}
+

@@ -2,9 +2,7 @@
 //! the background with no console window and comes up on boot. invoked by the
 //! installer (and available as `iris-engine --install` / `--uninstall`).
 
-use std::ffi::{c_void, OsStr};
-use std::iter::once;
-use std::os::windows::ffi::OsStrExt;
+use std::ffi::c_void;
 use windows::core::{BOOL, PCWSTR, PWSTR};
 use windows::Win32::Foundation::ERROR_SERVICE_ALREADY_RUNNING;
 use windows::Win32::System::Services::{
@@ -19,9 +17,7 @@ use windows::Win32::System::Services::{
 pub const SERVICE_NAME: &str = "IrisEngine";
 const DISPLAY_NAME: &str = "Iris Engine";
 
-fn wide(s: &str) -> Vec<u16> {
-    OsStr::new(s).encode_wide().chain(once(0)).collect()
-}
+use iris_core::wide;
 
 pub fn install() -> anyhow::Result<()> {
     let exe = secure_service_exe()?;

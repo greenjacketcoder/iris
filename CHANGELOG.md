@@ -74,6 +74,9 @@ Windows-only, privacy-first fork of [zeo/iris](https://github.com/zeo/iris); eve
 - Cards follow the app theme (System, Dark or Light), including changes made while a card is on screen.
 - Opening Iris no longer re-raises cards for alerts already seen. Pending decisions come back only in Ask mode, and the startup summary counts only alerts newer than the last one announced.
 - The app connects to the engine from a Remote Desktop session. The engine used to accept only the PC's own screen, so over Remote Desktop the app always showed the engine as offline.
+- The proxy change alert keeps working after you sign out. The watcher used to stop for good when the signed-in user's registry hive unloaded. It now follows the next user who signs in, and lets go of the user's registry when they sign out so Windows can unload the profile.
+- Diagnostics no longer come up blank when the log holds a non-Latin word, and an account name with a space in it is now fully hidden.
+- A daily threat-feed refresh no longer delays timed rules, quotas or network profile switches. The downloads run on their own, and the feed filters are rebuilt once per refresh instead of once per feed.
 
 ### Changed
 - Spamhaus DROP replaces abuse.ch SSLBL as a built-in threat feed. abuse.ch retired SSLBL in January 2025 and it has had no entries since.
@@ -93,6 +96,17 @@ Windows-only, privacy-first fork of [zeo/iris](https://github.com/zeo/iris); eve
 - The engine protocol is now version 22; the app and the engine must be updated together.
 - Dependencies updated to their latest releases: windows 0.62 to 0.101, rusqlite 0.41 to 0.44, maxminddb 0.32 to 0.34, TypeScript 5 to 7, ceri to its latest main. Held back: solid-js 2 and @solid-primitives/keyed 3 (Solid 2 rewrite), ureq 3.6 (ceri pins 3.4.0), serde 1.0.230 (ceri pins the yanked 1.0.229).
 - Threat feeds, lookup, exceptions and suspicious-behaviour checks moved from Settings to their own Threats tab.
+- The engine uses less CPU when idle and under load:
+  - The changed-on-disk check hashes files in the background, at most once an hour per file, instead of on the sampling thread while holding the database.
+  - The connection list reuses its buffer between samples.
+  - The engine asks Windows only for the network and DNS events it reads.
+  - Online apps no longer cost a database read every second.
+  - The gateway is checked once, not twice.
+  - Background threads are no longer created and destroyed every 10 seconds.
+  - A download limit no longer reopens its packet filter each time the app opens a connection.
+- History search is much faster when you search by app name, and it no longer holds up the engine while it runs.
+- A clean start skips the full database check, which read the whole history. It still runs after a crash or power loss, and once a week.
+- The database's write-ahead log is kept to 4 MB.
 
 ## [0.3.0] - 2026-12-17
 

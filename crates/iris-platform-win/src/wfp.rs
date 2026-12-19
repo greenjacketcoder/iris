@@ -120,9 +120,7 @@ unsafe impl Send for Wfp {}
 /// ask-mode denials buffered for the prompt publisher before new ones drop
 const DENIED_QUEUE: usize = 1024;
 
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
+use iris_core::wide;
 
 fn ok(rc: u32) -> bool {
     rc == ERROR_SUCCESS.0

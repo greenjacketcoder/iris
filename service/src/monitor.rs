@@ -16,14 +16,9 @@ use std::io;
 use std::net::IpAddr;
 use std::sync::mpsc::{SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
-}
+use iris_core::now_ms;
 
 fn target_name(target: &EnrichTarget) -> String {
     match target {
@@ -787,10 +782,12 @@ fn sample_forever(
         // history and alerting
         #[cfg_attr(not(target_os = "windows"), allow(unused_variables))]
         let any_online = tick.apps.iter().any(|app| app.online);
-        let network = baseline_done.then(|| watcher.probe_network()).flatten();
-        // a busy rule store keeps last tick's switches
+        let checks_gateway = baseline_done && watcher.checks_gateway();
+        let mut network = None;
+        // a busy rule store keeps last tick's switches, and skips this gateway check
         if let Ok(rules) = rules.try_lock() {
             heuristics = rules.heuristics();
+            network = checks_gateway.then(|| rules.network()).flatten();
         }
         // like first-seen apps, connections already open at start are taken in silently
         let alerting = baseline_done;
