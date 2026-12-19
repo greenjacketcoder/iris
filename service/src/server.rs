@@ -726,7 +726,7 @@ async fn handle(
                                         )),
                                     }
                                 }
-                                _ => Reply::Error("connection decision is no longer pending".into()),
+                                _ => Reply::NotPending,
                             }
                         })
                         .await

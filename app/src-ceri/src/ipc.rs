@@ -526,6 +526,10 @@ pub async fn ack_alert(app: AppHandle, id: i64) -> Result<(), String> {
     }
 }
 
+/// the error `decide_alert` gives when the engine says the decision was
+/// already settled; the UI compares against it exactly (alerts.ts)
+const DECISION_NOT_PENDING: &str = "decision-not-pending";
+
 pub async fn decide_alert(
     app: AppHandle,
     id: i64,
@@ -544,6 +548,7 @@ pub async fn decide_alert(
             app.emit("connection-prompts-refresh", ());
             Ok(())
         }
+        Reply::NotPending => Err(DECISION_NOT_PENDING.into()),
         Reply::Error(error) => Err(error),
         _ => Err("unexpected reply".into()),
     }
