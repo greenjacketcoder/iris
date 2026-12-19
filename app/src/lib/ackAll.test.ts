@@ -10,6 +10,7 @@ const prompt = {
   id: 1,
   at_ms: 1,
   acknowledged: false,
+  triage: "new",
   kind: {
     kind: "new_app",
     app: "c:\\apps\\browser.exe",

@@ -49,7 +49,7 @@ export function alertsCsv(alerts: Alert[]): string {
   for (const alert of alerts) {
     const k = alert.kind;
     const remote = (k.kind === "new_app" || k.kind === "blocked") && k.remote ? `${k.remote.addr}:${k.remote.port}` : "";
-    const state = alert.triage ?? (alert.acknowledged ? "resolved" : "new");
+    const state = alert.triage;
     lines.push(
       [new Date(alert.at_ms).toISOString(), alertType(alert), state, alertApp(alert) ?? "", remote, alertSummary(alert)]
         .map(csvCell)

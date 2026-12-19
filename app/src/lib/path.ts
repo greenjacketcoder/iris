@@ -1,9 +1,8 @@
-// path helpers shared across the tabs. one source of truth so the basename and
-// the comparison key don't drift between copies.
+// app path helpers
 
 // the last path segment (the exe name), or the whole path for an empty leaf
 export function fileName(path: string): string {
-  // No split array per label. Only slashes after the last backslash matter.
+  // only slashes after the last backslash matter
   let start = 0;
   let next: number;
   while ((next = path.indexOf("\\", start)) !== -1) start = next + 1;

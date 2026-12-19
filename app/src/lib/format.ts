@@ -1,4 +1,3 @@
-// byte + rate formatting shared across the activity table, graph, and statusbar.
 // totals use binary byte units (powers of 1024); throughput follows the user's
 // units preference (bytes/s, or bits/s the way link speeds are usually quoted).
 

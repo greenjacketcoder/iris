@@ -135,15 +135,15 @@ it("pauses blocked-log polling while hidden, preserves short deadlines and catch
 it("keeps unchanged notices on refresh without reusing decision prompts or unpersisted ids", async () => {
   const at_ms = Date.now();
   const flag: Alert = {
-    id: 8, at_ms, acknowledged: false,
+    id: 8, at_ms, acknowledged: false, triage: "new",
     kind: { kind: "plugin", source: "fixture", message: "old message" },
   };
   const watch: Alert = {
-    id: 7, at_ms, acknowledged: false,
-    kind: { kind: "watch", reason: "new_host", app: "/fixture", message: "old destination" },
+    id: 7, at_ms, acknowledged: false, triage: "new",
+    kind: { kind: "watch", reason: "new_host", app: "/fixture", message: "old destination", detail: null },
   };
   const pending: Alert = {
-    id: 6, at_ms, acknowledged: false,
+    id: 6, at_ms, acknowledged: false, triage: "new",
     kind: {
       kind: "new_app", app: "/fixture", direction: "outbound",
       remote: { addr: "192.0.2.1", port: 443, protocol: "tcp" },
@@ -176,7 +176,7 @@ it("keeps unchanged notices on refresh without reusing decision prompts or unper
     expect(rows()[1]).toBe(a);
     expect(rows()[2]).toBe(b);
     log = [
-      { ...watch, kind: { kind: "watch", reason: "quota", app: null, message: "new message" } },
+      { ...watch, kind: { kind: "watch", reason: "quota", app: null, message: "new message", detail: null } },
       { ...flag, acknowledged: true },
       { ...settled, acknowledged: false },
       { ...pending, acknowledged: true },
@@ -204,7 +204,7 @@ it("leaves notices alone in Blocks and shows the latest list when switching back
     if (name !== "list_alerts") return null;
     const value = message;
     return [{
-      id: 8, at_ms: 1000, acknowledged: false,
+      id: 8, at_ms: 1000, acknowledged: false, triage: "new",
       get kind() {
         reads++;
         return { kind: "plugin", source: "fixture", message: value };

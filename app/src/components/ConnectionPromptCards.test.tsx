@@ -12,6 +12,7 @@ const decision = (id: number, app: string): Alert => ({
   id,
   at_ms: id,
   acknowledged: false,
+  triage: "new",
   kind: { kind: "new_app", app, remote: { addr: "203.0.113.7", port: 443, protocol: "tcp" }, direction: "outbound" },
 });
 
