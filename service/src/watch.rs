@@ -25,6 +25,9 @@ const NEW_HOST_PER_APP_PER_DAY: u32 = 3;
 const KNOWN_DOMAINS_CAP: usize = 20_000;
 
 const FINGERPRINT_EVERY_TICKS: u64 = 60;
+/// an app file is hashed at most this often, however often its timestamp
+/// moves, so an app that keeps touching its own file costs one hash an hour
+const REHASH_AFTER_MS: u64 = 3_600_000;
 const DECISIONS_EVERY_TICKS: u64 = 300;
 const GATEWAY_EVERY_TICKS: u64 = 30;
 
@@ -43,6 +46,96 @@ pub struct Watcher {
     domains: HashMap<String, HashSet<String>>,
     new_host_budget: HashMap<String, (u64, u32)>,
     decided: HashSet<String>,
+    hashes: HashQueue,
+}
+
+/// a file to fingerprint off the tick, and the fingerprint it had
+struct HashJob {
+    app: AppId,
+    size: u64,
+    modified_ms: u64,
+    previous: Option<Fingerprint>,
+}
+
+/// a finished fingerprint and whether it shows the binary changed
+struct Hashed {
+    app: AppId,
+    current: Fingerprint,
+    changed: bool,
+}
+
+/// app files are hashed on a thread of their own, so a 64 MiB read never
+/// holds up the tick or the store lock. one job per file at a time, and a file
+/// is hashed at most once per [`REHASH_AFTER_MS`]
+#[derive(Default)]
+struct HashQueue {
+    worker: Option<(std::sync::mpsc::Sender<HashJob>, std::sync::mpsc::Receiver<Hashed>)>,
+    pending: HashSet<String>,
+    last_hashed: HashMap<String, u64>,
+}
+
+impl HashQueue {
+    /// whether `path` may be hashed now; claims it until [`Self::finish`]
+    fn claim(&mut self, path: &str, now: u64) -> bool {
+        if self.pending.contains(path) || self.last_hashed.get(path).is_some_and(|at| now.saturating_sub(*at) < REHASH_AFTER_MS) {
+            return false;
+        }
+        self.pending.insert(path.to_owned());
+        self.last_hashed.insert(path.to_owned(), now);
+        true
+    }
+
+    fn finish(&mut self, path: &str) {
+        self.pending.remove(path);
+    }
+
+    /// hand a claimed job to the worker, starting it the first time
+    fn send(&mut self, job: HashJob) {
+        if self.worker.is_none() {
+            self.worker = spawn_hasher();
+        }
+        let path = job.app.0.clone();
+        if self.worker.as_ref().is_none_or(|(jobs, _)| jobs.send(job).is_err()) {
+            // no worker: the claim lapses and the file is tried again later
+            self.worker = None;
+            self.finish(&path);
+        }
+    }
+
+    /// the fingerprints finished since the last call
+    fn take(&mut self) -> Vec<Hashed> {
+        let done: Vec<Hashed> = self.worker.as_ref().map(|(_, done)| done.try_iter().collect()).unwrap_or_default();
+        for hashed in &done {
+            self.finish(hashed.app.as_str());
+        }
+        done
+    }
+
+    fn trim(&mut self, now: u64) {
+        self.last_hashed.retain(|_, at| now.saturating_sub(*at) < REHASH_AFTER_MS);
+    }
+}
+
+fn spawn_hasher() -> Option<(std::sync::mpsc::Sender<HashJob>, std::sync::mpsc::Receiver<Hashed>)> {
+    let (jobs, inbox) = std::sync::mpsc::channel::<HashJob>();
+    let (outbox, done) = std::sync::mpsc::channel();
+    let spawned = std::thread::Builder::new().name("app-hash".into()).stack_size(256 * 1024).spawn(move || {
+        for job in inbox {
+            let (current, changed) = judge_binary(job.previous.as_ref(), job.size, job.modified_ms, || {
+                sha256_file(job.app.as_str(), job.size)
+            });
+            if outbox.send(Hashed { app: job.app, current, changed }).is_err() {
+                break;
+            }
+        }
+    });
+    match spawned {
+        Ok(_) => Some((jobs, done)),
+        Err(error) => {
+            tracing::warn!("could not start the app hasher: {error}");
+            None
+        }
+    }
 }
 
 impl Watcher {
@@ -72,8 +165,9 @@ impl Watcher {
         }
         self.spikes(tick, &mut alerts);
         self.new_hosts(tick.at_ms, hosts, store, &mut alerts);
+        self.hashed(store, &mut alerts);
         if self.ticks.is_multiple_of(FINGERPRINT_EVERY_TICKS) {
-            self.fingerprints(tick, store, &mut alerts);
+            self.fingerprints(tick, store);
         }
         if let Some(network) = network {
             gateway(&network, store, &mut alerts);
@@ -90,6 +184,7 @@ impl Watcher {
         }
         let today = now / 86_400_000;
         self.new_host_budget.retain(|_, (day, _)| *day == today);
+        self.hashes.trim(now);
     }
 
     fn spikes(&mut self, tick: &StatsTick, alerts: &mut Vec<AlertKind>) {
@@ -162,7 +257,9 @@ impl Watcher {
         }
     }
 
-    fn fingerprints(&mut self, tick: &StatsTick, store: &Store, alerts: &mut Vec<AlertKind>) {
+    /// queue a hash for each decided app whose file moved since its last
+    /// fingerprint. the stat is cheap; the hash runs off the tick
+    fn fingerprints(&mut self, tick: &StatsTick, store: &Store) {
         for app in tick.apps.iter().filter(|app| app.online) {
             if !self.decided.contains(app.app.as_str()) {
                 continue;
@@ -170,35 +267,44 @@ impl Watcher {
             let Ok(meta) = std::fs::metadata(app.app.as_str()) else {
                 continue;
             };
-            let modified = meta
+            let modified_ms = meta
                 .modified()
                 .ok()
                 .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
                 .map_or(0, |since| since.as_millis() as u64);
             let previous = store.fingerprint(app.app.as_str());
-            let (current, changed) = judge_binary(previous.as_ref(), meta.len(), modified, || {
-                sha256_file(app.app.as_str(), meta.len())
-            });
-            if previous.as_ref() != Some(&current) {
-                store.set_fingerprint(app.app.as_str(), &current);
+            if previous.as_ref().is_some_and(|p| (p.size, p.modified_ms) == (meta.len(), modified_ms)) {
+                continue;
+            }
+            if self.hashes.claim(app.app.as_str(), tick.at_ms) {
+                self.hashes.send(HashJob { app: app.app.clone(), size: meta.len(), modified_ms, previous });
+            }
+        }
+    }
+
+    /// store the fingerprints the hasher finished, and alert on a change
+    fn hashed(&mut self, store: &Store, alerts: &mut Vec<AlertKind>) {
+        for Hashed { app, current, changed } in self.hashes.take() {
+            if store.fingerprint(app.as_str()).as_ref() != Some(&current) {
+                store.set_fingerprint(app.as_str(), &current);
             }
             if changed {
                 alerts.push(AlertKind::Watch {
                     detail: None,
                     reason: WatchReason::BinaryChanged,
-                    app: Some(app.app.clone()),
                     message: format!(
                         "{} changed on disk since you decided about it; an update does this, so does tampering",
-                        app.app.file_name()
+                        app.file_name()
                     ),
+                    app: Some(app),
                 });
             }
         }
     }
 }
 
-/// files above this are not hashed, so the pass under the store lock stays
-/// short; they fall back to the size and timestamp alone
+/// files above this are not hashed, so one hash stays short; they fall back
+/// to the size and timestamp alone
 const HASH_MAX_BYTES: u64 = 64 * 1024 * 1024;
 
 /// decide whether an app file changed and what to remember of it. the hash is
@@ -487,6 +593,48 @@ mod tests {
         assert_eq!(learned.sha256.as_deref(), Some("aa"));
         // a file that cannot be hashed now alerts too
         assert!(judge_binary(Some(&print(10, 100, Some("aa"))), 10, 200, || None).1);
+    }
+
+    #[test]
+    fn a_file_is_hashed_once_per_change_and_at_most_hourly() {
+        let mut queue = HashQueue::default();
+        assert!(queue.claim("c:/a.exe", 0));
+        assert!(!queue.claim("c:/a.exe", 0), "already queued");
+        queue.finish("c:/a.exe");
+        assert!(!queue.claim("c:/a.exe", 60_000), "an app touching its own file waits out the hour");
+        assert!(queue.claim("c:/b.exe", 60_000), "other files are not held up");
+        assert!(queue.claim("c:/a.exe", REHASH_AFTER_MS));
+        queue.trim(2 * REHASH_AFTER_MS);
+        assert!(queue.last_hashed.is_empty());
+    }
+
+    #[test]
+    fn a_moved_file_is_fingerprinted_off_the_tick() {
+        let dir = std::env::temp_dir().join(format!("iris-hash-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("app.exe");
+        std::fs::write(&path, b"abc").unwrap();
+        let app = AppId(path.to_string_lossy().into_owned());
+        let store = Store::open_in_memory().unwrap();
+        store.set_fingerprint(app.as_str(), &print(1, 1, Some("old")));
+        let mut watcher = Watcher::default();
+        watcher.decided.insert(app.0.clone());
+        let mut sample = tick(0, 0);
+        sample.apps[0].app = app.clone();
+        watcher.fingerprints(&sample, &store);
+        let mut alerts = Vec::new();
+        for _ in 0..500 {
+            watcher.hashed(&store, &mut alerts);
+            if !alerts.is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(matches!(alerts[..], [AlertKind::Watch { reason: WatchReason::BinaryChanged, .. }]));
+        let stored = store.fingerprint(app.as_str()).unwrap();
+        assert_eq!(stored.sha256.as_deref(), Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+        assert!(watcher.hashes.pending.is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
