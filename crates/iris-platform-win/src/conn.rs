@@ -40,8 +40,8 @@ pub fn kill_connection(
     };
     let want_remote = u32::from_ne_bytes(rip.octets());
     unsafe {
-        let buf = fetch_tcp(AF_INET.0 as u32);
-        if buf.is_empty() {
+        let mut buf = Vec::new();
+        if !fetch_tcp(AF_INET.0 as u32, &mut buf) {
             return false;
         }
         let table = &*(buf.as_ptr() as *const MIB_TCPTABLE_OWNER_PID);
@@ -92,6 +92,9 @@ fn direction(local_port: u16, remote_port: u16) -> Direction {
 pub struct ConnCounter {
     cache: PidCache,
     dns: DnsMap,
+    /// the TCP table buffer, kept between ticks so its size is probed only
+    /// when the table outgrows it
+    table: Vec<u64>,
 }
 
 impl ConnCounter {
@@ -99,6 +102,7 @@ impl ConnCounter {
         ConnCounter {
             cache: PidCache::new(),
             dns,
+            table: Vec::new(),
         }
     }
 
@@ -109,7 +113,7 @@ impl ConnCounter {
 
     /// current connections grouped by owning PID, each with the process path
     pub fn by_pid(&mut self) -> HashMap<u32, (String, Vec<Conn>)> {
-        let raw = snapshot();
+        let raw = snapshot(&mut self.table);
         let mut out: HashMap<u32, (String, Vec<Conn>)> = HashMap::new();
         for r in raw {
             let Some(path) = self.cache.resolve(r.pid) else {
@@ -142,11 +146,11 @@ impl ConnCounter {
 // only TCP: its table carries the remote address, so each row is a real
 // connection with somewhere to show. UDP tables list local bindings with no
 // remote, so they would only add rows to nowhere. UDP still shows in byte counts.
-fn snapshot() -> Vec<RawConn> {
+fn snapshot(table: &mut Vec<u64>) -> Vec<RawConn> {
     let mut out = Vec::new();
     unsafe {
-        tcp4(&mut out);
-        tcp6(&mut out);
+        tcp4(table, &mut out);
+        tcp6(table, &mut out);
     }
     out
 }
@@ -169,32 +173,31 @@ fn tcp_state(dw: u32) -> ConnState {
     }
 }
 
-unsafe fn fetch_tcp(af: u32) -> Vec<u8> {
+/// fill `buf` with one TCP table. the buffer is reused as is, so a table that
+/// still fits takes one call; only one that outgrew it is sized again, with
+/// headroom. `u64` words keep the rows aligned
+unsafe fn fetch_tcp(af: u32, buf: &mut Vec<u64>) -> bool {
     const ERROR_INSUFFICIENT_BUFFER: u32 = 122;
-    let mut size = 0u32;
-    // prime the required size, then fetch. on a busy machine the table can grow
-    // between the probe and the fetch; on ERROR_INSUFFICIENT_BUFFER the call
-    // updates `size` to the new requirement, so retry rather than blanking the
-    // whole connection view for this tick
-    let _ = GetExtendedTcpTable(None, &mut size, false, af, TCP_TABLE_OWNER_PID_ALL, 0);
+    // on a busy machine the table can grow between the sizing and the fetch;
+    // on ERROR_INSUFFICIENT_BUFFER the call updates `size` to the new
+    // requirement, so retry rather than blanking the connection view
     for _ in 0..5 {
-        if size == 0 {
-            return Vec::new();
-        }
-        let mut buf = vec![0u8; size as usize];
-        let ptr = Some(buf.as_mut_ptr() as *mut core::ffi::c_void);
+        let mut size = (buf.len() * 8) as u32;
+        let ptr = (!buf.is_empty()).then(|| buf.as_mut_ptr() as *mut core::ffi::c_void);
         match GetExtendedTcpTable(ptr, &mut size, false, af, TCP_TABLE_OWNER_PID_ALL, 0) {
-            0 => return buf,
-            ERROR_INSUFFICIENT_BUFFER => continue,
-            _ => return Vec::new(),
+            0 => return true,
+            ERROR_INSUFFICIENT_BUFFER if size > 0 => {
+                let words = (size as usize).div_ceil(8);
+                buf.resize(words + words / 4, 0);
+            }
+            _ => return false,
         }
     }
-    Vec::new()
+    false
 }
 
-unsafe fn tcp4(out: &mut Vec<RawConn>) {
-    let buf = fetch_tcp(AF_INET.0 as u32);
-    if buf.is_empty() {
+unsafe fn tcp4(buf: &mut Vec<u64>, out: &mut Vec<RawConn>) {
+    if !fetch_tcp(AF_INET.0 as u32, buf) {
         return;
     }
     let table = &*(buf.as_ptr() as *const MIB_TCPTABLE_OWNER_PID);
@@ -217,9 +220,8 @@ unsafe fn tcp4(out: &mut Vec<RawConn>) {
     }
 }
 
-unsafe fn tcp6(out: &mut Vec<RawConn>) {
-    let buf = fetch_tcp(AF_INET6.0 as u32);
-    if buf.is_empty() {
+unsafe fn tcp6(buf: &mut Vec<u64>, out: &mut Vec<RawConn>) {
+    if !fetch_tcp(AF_INET6.0 as u32, buf) {
         return;
     }
     let table = &*(buf.as_ptr() as *const MIB_TCP6TABLE_OWNER_PID);
@@ -241,3 +243,4 @@ unsafe fn tcp6(out: &mut Vec<RawConn>) {
         });
     }
 }
+
