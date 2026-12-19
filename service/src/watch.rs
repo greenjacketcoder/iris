@@ -103,6 +103,7 @@ impl Watcher {
             if state.minute != minute {
                 if let Some(message) = judge_minute(state, tick.at_ms, &app.app) {
                     alerts.push(AlertKind::Watch {
+                        detail: None,
                         reason: WatchReason::TrafficSpike,
                         app: Some(app.app.clone()),
                         message,
@@ -153,6 +154,7 @@ impl Watcher {
             }
             budget.1 += 1;
             alerts.push(AlertKind::Watch {
+                detail: None,
                 reason: WatchReason::NewHost,
                 app: Some(row.app.clone()),
                 message: format!("{} reached {domain} for the first time", row.app.file_name()),
@@ -182,6 +184,7 @@ impl Watcher {
             }
             if changed {
                 alerts.push(AlertKind::Watch {
+                    detail: None,
                     reason: WatchReason::BinaryChanged,
                     app: Some(app.app.clone()),
                     message: format!(
@@ -300,6 +303,7 @@ fn gateway(network: &NetworkIdentity, store: &Store, alerts: &mut Vec<AlertKind>
     };
     if let Some(previous) = store.replace_gateway_mac(&network.label, mac) {
         alerts.push(AlertKind::Watch {
+            detail: None,
             reason: WatchReason::GatewayChanged,
             app: None,
             message: format!(
