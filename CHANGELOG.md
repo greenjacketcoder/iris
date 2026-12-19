@@ -14,7 +14,7 @@ Windows-only, privacy-first fork of [zeo/iris](https://github.com/zeo/iris); eve
 
 ### Added
 - A Windows installer (Inno Setup): installs or updates the app and engine together, and uninstall removes every Iris firewall filter.
-- Threat-feed blocklists: abuse.ch Feodo Tracker, abuse.ch SSLBL and Emerging Threats compromised IPs, blocked for every app in both directions through a few merged WFP filters. Lists are imported from a file; a daily refresh from the feeds' fixed URLs is available and off by default. Blocked contacts raise a Threat feed alert.
+- Threat-feed blocklists: abuse.ch Feodo Tracker, Spamhaus DROP and Emerging Threats compromised IPs, blocked for every app in both directions through a few merged WFP filters. Lists are imported from a file; a daily refresh from the feeds' fixed URLs is available and off by default. Blocked contacts raise a Threat feed alert.
 - A DNS log of which app looked up which host name, written once a minute, kept 30 days and capped at 5000 rows, with its own view in Alerts.
 - Text search and a date range for alerts, blocked connections and DNS lookups.
 - A changed-on-disk alert is confirmed by SHA-256 before it fires, so a file whose timestamp moved but whose bytes did not stays quiet.
@@ -39,6 +39,7 @@ Windows-only, privacy-first fork of [zeo/iris](https://github.com/zeo/iris); eve
 - The app connects to the engine from a Remote Desktop session. The engine used to accept only the PC's own screen, so over Remote Desktop the app always showed the engine as offline.
 
 ### Changed
+- Spamhaus DROP replaces abuse.ch SSLBL as a built-in threat feed. abuse.ch retired SSLBL in January 2025 and it has had no entries since.
 - Threat-feed alerts are now watch alerts that name the app, so their cards follow the Watch card switch instead of the Plugin one. IPC protocol 23.
 - README screenshots show the current interface.
 - Flatter, quieter interface: no gradients, glows or grain; larger, more readable text; plain labels.
