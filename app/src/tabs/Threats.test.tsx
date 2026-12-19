@@ -83,6 +83,23 @@ it("checks a pasted list in one engine call and adds and removes lists by URL", 
   }
 });
 
+it("lists addresses blocked for every app and unblocks one", async () => {
+  vi.mocked(invoke).mockReset();
+  vi.mocked(invoke).mockImplementation(async (name) =>
+    name === "list_feeds" ? { feeds: [], auto_refresh: false, exceptions: [], blocked: ["198.51.100.7/32"] } : null,
+  );
+  const host = document.body.appendChild(document.createElement("div"));
+  const dispose = render(Threats, host);
+  try {
+    await vi.waitFor(() => expect(sections(host)).toContain("Blocked addresses"));
+    host.querySelector<HTMLButtonElement>('[aria-label="Unblock 198.51.100.7/32"]')!.click();
+    await vi.waitFor(() => expect(vi.mocked(invoke)).toHaveBeenCalledWith("address_block", { blocked: false, entry: "198.51.100.7/32" }));
+  } finally {
+    dispose();
+    host.remove();
+  }
+});
+
 it("keeps threat protection out of Settings", () => {
   const host = document.createElement("div");
   const dispose = render(Settings, host);
