@@ -84,6 +84,9 @@ struct Meta {
     tried_ms: Option<u64>,
     #[serde(default)]
     error: Option<String>,
+    /// unusable lines the list in force skipped
+    #[serde(default)]
+    skipped: u32,
 }
 
 fn on() -> bool {
@@ -92,7 +95,7 @@ fn on() -> bool {
 
 impl Default for Meta {
     fn default() -> Self {
-        Meta { enabled: true, entries: 0, updated_ms: None, tried_ms: None, error: None }
+        Meta { enabled: true, entries: 0, updated_ms: None, tried_ms: None, error: None, skipped: 0 }
     }
 }
 
@@ -129,10 +132,7 @@ pub struct FeedBook {
 
 impl FeedBook {
     pub fn open(dir: PathBuf) -> FeedBook {
-        let saved = std::fs::read_to_string(dir.join("feeds.json"))
-            .ok()
-            .and_then(|json| serde_json::from_str(&json).ok())
-            .unwrap_or_default();
+        let saved = crate::durable::load_or_default(&dir.join("feeds.json"), "threat feed settings");
         let mut book = FeedBook {
             dir,
             saved,
@@ -180,7 +180,7 @@ impl FeedBook {
             let name: Arc<str> = feed.name.into();
             let read = match feed.kind {
                 FeedKind::Ip => parse_feed(&text).map(|list| cidrs.extend(list)),
-                _ => parse_list(feed.kind, &text).map(|list| list.into_iter().for_each(|host| domains.insert(host, name.clone()))),
+                _ => parse_list(feed.kind, &text).map(|(list, _)| list.into_iter().for_each(|host| domains.insert(host, name.clone()))),
             };
             if let Err(error) = read {
                 tracing::warn!(feed = feed.id, "saved threat feed unreadable: {error}");
@@ -240,7 +240,7 @@ impl FeedBook {
                     })
                 }
                 FeedKind::Domain => {
-                    let Ok(list) = parse_list(feed.kind, &text) else { continue };
+                    let Ok((list, _)) = parse_list(feed.kind, &text) else { continue };
                     let names: HashSet<String> = list.into_iter().collect();
                     Box::new(move |query| match query {
                         Query::Host(host) => iris_core::domainfeed::domain_and_parents(host).any(|name| names.contains(name)),
@@ -248,7 +248,7 @@ impl FeedBook {
                     })
                 }
                 FeedKind::Hash => {
-                    let Ok(list) = parse_list(feed.kind, &text) else { continue };
+                    let Ok((list, _)) = parse_list(feed.kind, &text) else { continue };
                     hash_lists += 1;
                     let hashes: HashSet<String> = list.into_iter().collect();
                     Box::new(move |query| matches!(query, Query::Hash(hash) if hashes.contains(hash)))
@@ -305,10 +305,9 @@ impl FeedBook {
     /// block `entry`, a public address or network, for every app, or lift
     /// that block. false when nothing changed
     pub fn set_blocked(&mut self, entry: &str, blocked: bool) -> anyhow::Result<bool> {
-        let entry = match parse_feed(entry).map_err(|error| anyhow::anyhow!(error.trim_start_matches("line 1: ").to_string()))?.as_slice() {
-            [cidr] => cidr.to_string(),
-            _ => anyhow::bail!("{} is not one address or network", entry.trim()),
-        };
+        let entry = iris_core::feed::parse_feed_entry(entry.trim())
+            .map_err(|why| anyhow::anyhow!("{}: {why}", entry.trim()))?
+            .to_string();
         let had = self.saved.blocked.contains(&entry);
         if had == blocked {
             return Ok(false);
@@ -343,6 +342,7 @@ impl FeedBook {
                         updated_ms: meta.updated_ms,
                         error: meta.error,
                         custom: feed.custom,
+                        skipped: meta.skipped,
                     }
                 })
                 .collect(),
@@ -382,7 +382,7 @@ impl FeedBook {
     }
 
     fn save(&self) -> anyhow::Result<()> {
-        crate::rules::write_atomic(&self.dir.join("feeds.json"), &serde_json::to_vec(&self.saved)?)
+        crate::durable::write_with_backup(&self.dir.join("feeds.json"), &serde_json::to_vec(&self.saved)?)
     }
 
     /// add a list the user names by URL, of `kind` addresses or domains. it
@@ -424,16 +424,31 @@ impl FeedBook {
         Ok(())
     }
 
-    /// replace a feed's list with `text`, which must parse cleanly
+    /// replace a feed's list with `text`; unusable lines are skipped and
+    /// counted, but a list that is mostly unusable is refused
     pub fn import(&mut self, id: &str, text: &str, now_ms: u64) -> anyhow::Result<()> {
+        self.import_list(id, text, now_ms, false)
+    }
+
+    /// [`Self::import`]. with `keep_nonempty`, a list that comes back empty
+    /// while the one in force has entries is refused: a retired feed or a CDN
+    /// glitch must not silently lift every block the feed made
+    fn import_list(&mut self, id: &str, text: &str, now_ms: u64, keep_nonempty: bool) -> anyhow::Result<()> {
         let feed = self.source(id)?;
-        let list = parse_list(feed.kind, text).map_err(anyhow::Error::msg)?;
+        let (list, skipped) = parse_list(feed.kind, text).map_err(anyhow::Error::msg)?;
+        if keep_nonempty && list.is_empty() && self.meta(&feed.id).entries > 0 {
+            anyhow::bail!("the list came back empty, so the last list stays in force");
+        }
+        if skipped > 0 {
+            tracing::warn!(feed = feed.id, skipped, "skipped unusable lines in a threat feed");
+        }
         let normalized: String = list.iter().map(|entry| format!("{entry}\n")).collect();
-        crate::rules::write_atomic(&self.list_path(&feed.id), normalized.as_bytes())?;
+        crate::durable::write_atomic(&self.list_path(&feed.id), normalized.as_bytes())?;
         let meta = self.saved.feeds.entry(feed.id).or_default();
         meta.entries = list.len() as u32;
         meta.updated_ms = Some(now_ms);
         meta.error = None;
+        meta.skipped = u32::try_from(skipped).unwrap_or(u32::MAX);
         self.save()?;
         self.merge();
         Ok(())
@@ -470,7 +485,7 @@ impl FeedBook {
     /// record a download: a clean list replaces the old one, anything else is
     /// kept as the feed's error while the last good list stays in force
     pub fn refreshed(&mut self, id: &str, downloaded: Result<String, String>, now_ms: u64) -> anyhow::Result<()> {
-        let result = downloaded.map_err(anyhow::Error::msg).and_then(|text| self.import(id, &text, now_ms));
+        let result = downloaded.map_err(anyhow::Error::msg).and_then(|text| self.import_list(id, &text, now_ms, true));
         let meta = self.saved.feeds.entry(self.source(id)?.id).or_default();
         meta.tried_ms = Some(now_ms);
         if let Err(error) = &result {
@@ -485,11 +500,11 @@ impl FeedBook {
 /// and a timeout. nothing is sent but the request line and default headers
 #[cfg(windows)]
 pub fn download(feed: &Source) -> Result<String, String> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
+    let config = ureq::Agent::config_builder()
         .timeout_global(Some(std::time::Duration::from_secs(30)))
         .max_redirects(0)
-        .build()
-        .into();
+        .build();
+    let agent = ureq::Agent::with_parts(config, ureq::unversioned::transport::DefaultConnector::default(), PublicOnly::default());
     let url = feed.url.as_deref().ok_or("this list can only be imported from a file")?;
     let mut response = agent.get(url).call().map_err(|error| format!("download failed: {error}"))?;
     // with redirects off ureq hands back a 3xx as success, and its empty body
@@ -503,6 +518,33 @@ pub fn download(feed: &Source) -> Result<String, String> {
         .limit(iris_core::feed::FEED_MAX_BYTES as u64)
         .read_to_string()
         .map_err(|error| format!("download failed: {error}"))
+}
+
+/// resolves a list's host as usual, then refuses it when any address it
+/// resolved to is not public, so a list URL cannot reach a service on the
+/// machine or the LAN as SYSTEM. ureq connects only to the addresses this
+/// returns, so the check pins the connection with no second lookup
+#[cfg(windows)]
+#[derive(Debug, Default)]
+struct PublicOnly(ureq::unversioned::resolver::DefaultResolver);
+
+#[cfg(windows)]
+impl ureq::unversioned::resolver::Resolver for PublicOnly {
+    fn resolve(
+        &self,
+        uri: &ureq::http::Uri,
+        config: &ureq::config::Config,
+        timeout: ureq::unversioned::transport::NextTimeout,
+    ) -> Result<ureq::unversioned::resolver::ResolvedSocketAddrs, ureq::Error> {
+        let addrs = self.0.resolve(uri, config, timeout)?;
+        if addrs.iter().any(|addr| !iris_core::feed::is_public_addr(addr.ip())) {
+            return Err(ureq::Error::Io(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "the list's host resolves to a local or private address",
+            )));
+        }
+        Ok(addrs)
+    }
 }
 
 #[cfg(test)]
@@ -533,7 +575,7 @@ mod tests {
         let mut book = FeedBook::open(dir.clone());
         book.import("feodo", "# header\n198.51.100.7\n198.51.100.8\n", 1_000).unwrap();
         assert!(book.contains(&"198.51.100.8".parse().unwrap()));
-        assert!(book.import("feodo", "198.51.100.9\n<html>\n", 2_000).is_err());
+        assert!(book.import("feodo", "198.51.100.9\n<html>\n</html>\n", 2_000).is_err());
         assert!(book.import("nope", "198.51.100.9\n", 2_000).is_err());
 
         let book = FeedBook::open(dir.clone());
@@ -751,6 +793,27 @@ mod tests {
 
         book.set_auto_refresh(false).unwrap();
         assert!(book.due(u64::MAX).is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_empty_refresh_keeps_the_last_list_and_a_stray_line_is_counted() {
+        let dir = temp_dir("empty-refresh");
+        let mut book = FeedBook::open(dir.clone());
+        book.refreshed("feodo", Ok("198.51.100.7\n10.0.0.1\n198.51.100.8\n".into()), 0).unwrap();
+        let feodo = |book: &FeedBook| book.state().feeds.into_iter().find(|feed| feed.id == "feodo").unwrap();
+        assert_eq!((feodo(&book).entries, feodo(&book).skipped), (2, 1));
+
+        // a retired feed's header-only page, or a CDN's empty 200
+        assert!(book.refreshed("feodo", Ok("# deprecated\n".into()), HOUR).is_err());
+        assert!(book.contains(&"198.51.100.7".parse().unwrap()));
+        let after = feodo(&book);
+        assert_eq!((after.entries, after.updated_ms), (2, Some(0)));
+        assert!(after.error.unwrap().contains("came back empty"));
+
+        // a hand import of an empty list is the user's own choice
+        book.import("feodo", "", 2 * HOUR).unwrap();
+        assert_eq!(feodo(&book).entries, 0);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -15,6 +15,23 @@ use tokio::sync::broadcast::error::RecvError;
 /// the app matches on it to decide whether to retry the change elevated.
 pub const NEEDS_ELEVATION: &str = "rule changes require elevation";
 
+/// accept a pending proposal: enforce its rule first, and settle the proposal
+/// only once the rule is in force, so a rule that fails to apply leaves the
+/// proposal pending for another try
+fn accept_proposal(store: &Mutex<Store>, rules: &Mutex<RuleStore>, id: i64) -> Reply {
+    let pending = store.lock().unwrap_or_else(|e| e.into_inner()).pending_proposal(id);
+    let Some(proposal) = pending else {
+        return Reply::Error("no pending proposal with that id".into());
+    };
+    match rules.lock().unwrap_or_else(|e| e.into_inner()).add(proposal.rule) {
+        Ok(stored) => {
+            store.lock().unwrap_or_else(|e| e.into_inner()).resolve_proposal(id, true);
+            Reply::RuleAdded(stored)
+        }
+        Err(error) => Reply::Error(error.to_string()),
+    }
+}
+
 /// accept clients on the iris pipe until the runtime is cancelled. each
 /// connection is served on its own task.
 pub async fn serve(
@@ -81,9 +98,23 @@ pub async fn serve(
 pub struct Peer {
     scope: u32,
     account: crate::grant::Account,
+    /// the peer runs the installed desktop app, the only client trusted to
+    /// answer prompts and settle alerts
+    installed_app: bool,
 }
 
+/// what a peer that is not the installed app is told when it tries to answer
+/// a prompt or settle an alert
+const NOT_THE_APP: &str = "only the installed Iris app can answer prompts and change alerts";
+
 impl Peer {
+    /// whether this peer may answer prompts, acknowledge, triage or forget:
+    /// state changes that need no grant, but must not be open to the very
+    /// process a prompt is holding back
+    fn is_installed_app(&self) -> bool {
+        self.installed_app
+    }
+
     /// whether this peer may mutate rules without elevating, which requires both
     /// a recorded grant naming exactly this account and a still-active session
     fn may_manage_rules(&self) -> bool {
@@ -104,9 +135,36 @@ fn authorize_peer(stream: &transport::Stream) -> io::Result<Peer> {
             "client is outside an active desktop session",
         ));
     }
+    let image = crate::platform::query_image_path(pid);
+    let roots: Vec<String> = ["ProgramFiles", "ProgramW6432"]
+        .into_iter()
+        .filter_map(|name| std::env::var(name).ok())
+        .collect();
+    let installed_app = image
+        .as_deref()
+        .is_some_and(|image| is_installed_app(image, &roots, cfg!(debug_assertions)));
+    if !installed_app {
+        tracing::debug!(pid, image = image.as_deref().unwrap_or("?"), "client is not the installed app");
+    }
     Ok(Peer {
         scope: session,
         account: crate::grant::sid_of_process(pid)?,
+        installed_app,
+    })
+}
+
+/// whether `image` is the installed desktop app, `<Program Files>\Iris\iris.exe`,
+/// compared case-insensitively. Program Files is writable by administrators
+/// only, so a user process cannot put its own iris.exe there. `dev` (debug
+/// builds only) also accepts an iris.exe anywhere, for a dev build of the app
+fn is_installed_app(image: &str, program_files: &[String], dev: bool) -> bool {
+    let image = image.replace('/', "\\");
+    if dev && image.rsplit('\\').next().is_some_and(|name| name.eq_ignore_ascii_case("iris.exe")) {
+        return true;
+    }
+    program_files.iter().any(|root| {
+        let expected = format!("{}\\Iris\\iris.exe", root.trim_end_matches(['\\', '/']));
+        image.eq_ignore_ascii_case(&expected)
     })
 }
 
@@ -201,6 +259,20 @@ async fn handle(
                         .await
                         .unwrap_or_default();
                         reply(&mut send, req, Reply::Apps(list)).await?;
+                    }
+                    // answering a prompt, acknowledging, triaging, forgetting
+                    // an app and cutting a connection need no grant, so only
+                    // the installed app may send them: otherwise the process a
+                    // prompt holds back could answer its own prompt
+                    ClientMessage::DecideAlert { req, .. }
+                    | ClientMessage::AckAlert { req, .. }
+                    | ClientMessage::SetAlertTriage { req, .. }
+                    | ClientMessage::ForgetApp { req, .. }
+                    | ClientMessage::ForgetApps { req, .. }
+                    | ClientMessage::KillConnection { req, .. }
+                        if !peer.is_installed_app() =>
+                    {
+                        reply(&mut send, req, Reply::Error(NOT_THE_APP.into())).await?;
                     }
                     ClientMessage::ForgetApp { req, path } => {
                         let store = store.clone();
@@ -726,7 +798,7 @@ async fn handle(
                                         )),
                                     }
                                 }
-                                _ => Reply::Error("connection decision is no longer pending".into()),
+                                _ => Reply::NotPending,
                             }
                         })
                         .await
@@ -832,23 +904,7 @@ async fn handle(
                         } else if accept {
                             let store = store.clone();
                             let rules = rules.clone();
-                            tokio::task::spawn_blocking(move || {
-                                let settled = store
-                                    .lock()
-                                    .unwrap_or_else(|e| e.into_inner())
-                                    .resolve_proposal(id, true);
-                                match settled {
-                                    Some(proposal) => rules
-                                        .lock()
-                                        .unwrap_or_else(|e| e.into_inner())
-                                        .add(proposal.rule)
-                                        .map(Reply::RuleAdded)
-                                        .unwrap_or_else(|e| Reply::Error(e.to_string())),
-                                    None => {
-                                        Reply::Error("no pending proposal with that id".into())
-                                    }
-                                }
-                            })
+                            tokio::task::spawn_blocking(move || accept_proposal(&store, &rules, id))
                             .await
                             .unwrap_or_else(|_| Reply::Error("the rule change failed".into()))
                         } else {
@@ -1018,18 +1074,10 @@ async fn handle_admin(
                 let rules = rules.clone();
                 let store = store.clone();
                 let result = tokio::task::spawn_blocking(move || {
-                    let settled = store
-                        .lock()
-                        .map(|s| s.resolve_proposal(id, accept))
-                        .unwrap_or(None);
-                    match settled {
-                        Some(p) if accept => match rules.lock() {
-                            Ok(mut rules) => match rules.add(p.rule) {
-                                Ok(stored) => Reply::RuleAdded(stored),
-                                Err(e) => Reply::Error(e.to_string()),
-                            },
-                            Err(_) => Reply::Error("rule store unavailable".into()),
-                        },
+                    if accept {
+                        return accept_proposal(&store, &rules, id);
+                    }
+                    match store.lock().unwrap_or_else(|e| e.into_inner()).resolve_proposal(id, false) {
                         Some(_) => Reply::Ok,
                         None => Reply::Error("no pending proposal with that id".into()),
                     }
@@ -1753,6 +1801,46 @@ mod answer_tests {
 #[cfg(test)]
 mod tests {
     use iris_core::Heuristics;
+
+    #[test]
+    fn only_iris_exe_under_program_files_is_the_installed_app() {
+        let roots = [r"C:\Program Files".to_string(), r"C:\Program Files\".to_string()];
+        let check = |image: &str| super::is_installed_app(image, &roots, false);
+        assert!(check(r"C:\Program Files\Iris\iris.exe"));
+        assert!(check(r"c:\program files\IRIS\Iris.EXE"));
+        assert!(!check(r"C:\Users\me\AppData\Local\Iris\iris.exe"));
+        assert!(!check(r"C:\Program Files\Iris\iris-engine.exe"));
+        assert!(!check(r"C:\Program Files\Evil\Iris\iris.exe"));
+        assert!(!check(r"C:\Program Files\Iris\iris.exe.bak"));
+        assert!(!super::is_installed_app(r"C:\Program Files\Iris\iris.exe", &[], false));
+        // a debug build also takes a dev build of the app, and nothing else
+        assert!(super::is_installed_app(r"D:\src\iris\target\debug\iris.exe", &roots, true));
+        assert!(!super::is_installed_app(r"D:\src\evil.exe", &roots, true));
+    }
+
+    #[cfg(has_platform)]
+    #[test]
+    fn a_proposal_stays_pending_until_its_rule_applies() {
+        use iris_core::{AppId, Direction, Rule, RuleAction};
+        use iris_ipc::message::Reply;
+        use std::sync::Mutex;
+
+        let dir = crate::rules::tests::scratch("proposal-accept");
+        let rules = Mutex::new(crate::rules::tests::open(&dir));
+        let store = Mutex::new(iris_store::Store::open_in_memory().unwrap());
+        // the test firewall always refuses an app whose path says "broken"
+        let rule = |path: &str| Rule::new(AppId::from_path(path), Direction::Outbound, RuleAction::Block);
+        let broken = store.lock().unwrap().insert_proposal("p", &rule(r"C:\broken.exe"), "r", 1).unwrap();
+        assert!(matches!(super::accept_proposal(&store, &rules, broken.id), Reply::Error(_)));
+        assert!(store.lock().unwrap().pending_proposal(broken.id).is_some());
+
+        let good = store.lock().unwrap().insert_proposal("p", &rule(r"C:\good.exe"), "r", 1).unwrap();
+        assert!(matches!(super::accept_proposal(&store, &rules, good.id), Reply::RuleAdded(_)));
+        assert!(store.lock().unwrap().pending_proposal(good.id).is_none());
+        assert!(matches!(super::accept_proposal(&store, &rules, good.id), Reply::Error(_)));
+        drop(rules);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn only_switching_a_check_off_counts_as_turning_one_off() {

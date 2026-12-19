@@ -307,6 +307,7 @@ mod tests {
             updated_ms: Some(1),
             error: None,
             custom: false,
+            skipped: 2,
         };
         let listed = ServerMessage::Reply { req: 2, result: Reply::Feeds(FeedState { feeds: vec![feed], auto_refresh: false, exceptions: vec!["203.0.113.0/24".into()], blocked: vec!["198.51.100.7/32".into()] }) };
         let mut buffer = Vec::new();
@@ -395,6 +396,10 @@ mod tests {
         let mut buffer = Vec::new();
         write_frame(&mut buffer, &named).unwrap();
         assert_eq!(read_frame::<_, ServerMessage>(&mut Cursor::new(buffer)).unwrap(), Some(named));
+        let settled = ServerMessage::Reply { req: 5, result: Reply::NotPending };
+        let mut buffer = Vec::new();
+        write_frame(&mut buffer, &settled).unwrap();
+        assert_eq!(read_frame::<_, ServerMessage>(&mut Cursor::new(buffer)).unwrap(), Some(settled));
         for reason in [iris_core::WatchReason::DnsChanged, iris_core::WatchReason::ProxyChanged] {
             let alert = ServerMessage::Alert(iris_core::Alert {
                 id: 1,

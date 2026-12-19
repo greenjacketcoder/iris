@@ -49,6 +49,8 @@ pub use netevent::DeniedConnection as PendingConnection;
 #[cfg(windows)]
 pub use network::current_network;
 #[cfg(windows)]
+pub use proc::query_image_path;
+#[cfg(windows)]
 pub use spawn::{random_token, spawn_restricted, RestrictedChild};
 #[cfg(windows)]
 pub use svc::ServiceMap;

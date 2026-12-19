@@ -5,7 +5,7 @@
 //! iris only warns about a listed host; it never blocks one by address, since
 //! these hosts often sit on shared hosting whose addresses serve many sites.
 
-use crate::feed::{FEED_MAX_BYTES, FEED_MAX_ENTRIES};
+use crate::feed::FEED_MAX_ENTRIES;
 use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 use std::sync::Arc;
@@ -77,38 +77,25 @@ fn read_line(entry: &str) -> Option<Line> {
     parse_domain(host).map(Line::Host)
 }
 
-/// parse a domain list strictly. comments start with `#` (a URL's own `#`
-/// fragment only ever follows its host). duplicates collapse
+/// parse a domain list. comments start with `#` (a URL's own `#` fragment
+/// only ever follows its host); unusable lines are skipped (see
+/// [`crate::feed::parse_lines`]). duplicates collapse
 pub fn parse_domain_feed(text: &str) -> Result<Vec<String>, String> {
-    if text.len() > FEED_MAX_BYTES {
-        return Err(format!("the list is larger than {} MB", FEED_MAX_BYTES / (1024 * 1024)));
-    }
+    domain_lines(text).map(|(hosts, _)| hosts)
+}
+
+pub(crate) fn domain_lines(text: &str) -> Result<(Vec<String>, usize), String> {
+    let (listed, skipped) = crate::feed::parse_lines(text, &['#'], |entry| match read_line(entry) {
+        Some(Line::Host(host)) => Ok(Some(host)),
+        Some(Line::Address) => Ok(None),
+        None => Err("not a host name, hosts-file line, or URL"),
+    })?;
     let mut seen = HashSet::new();
-    let mut hosts = Vec::new();
-    for (index, line) in text.lines().enumerate() {
-        let entry = line.split('#').next().unwrap_or("").trim();
-        if entry.is_empty() {
-            continue;
-        }
-        let refuse = || {
-            let shown: String = entry.chars().take(40).collect();
-            format!("line {}: not a host name, hosts-file line, or URL: {shown}", index + 1)
-        };
-        match read_line(entry).ok_or_else(refuse)? {
-            Line::Address => {}
-            Line::Host(host) => {
-                if seen.contains(&host) {
-                    continue;
-                }
-                if hosts.len() == FEED_MAX_ENTRIES {
-                    return Err(format!("the list has more than {FEED_MAX_ENTRIES} entries"));
-                }
-                seen.insert(host.clone());
-                hosts.push(host);
-            }
-        }
+    let hosts: Vec<String> = listed.into_iter().filter(|host| seen.insert(host.clone())).collect();
+    if hosts.len() > FEED_MAX_ENTRIES {
+        return Err(format!("the list has more than {FEED_MAX_ENTRIES} entries"));
     }
-    Ok(hosts)
+    Ok((hosts, skipped))
 }
 
 /// `host` and each parent domain of it, down to two labels:
@@ -151,6 +138,7 @@ impl DomainSet {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::feed::FEED_MAX_BYTES;
 
     #[test]
     fn host_names_are_normalized_and_refused_when_unsafe() {
@@ -180,8 +168,9 @@ mod tests {
     }
 
     #[test]
-    fn one_bad_line_refuses_the_whole_list() {
-        for bad in ["good.example.com\n<html><body>rate limited</body></html>\n", "*.example.com\n", "com\n", "1.2.3.4 a.example.com extra\n", "https:///nohost\n", "bücher.example\n"] {
+    fn a_mostly_bad_list_is_refused() {
+        assert_eq!(domain_lines("good.example.com\n*.example.com\nother.example.org\n").unwrap().1, 1);
+        for bad in ["good.example.com\n<html><body>\nrate limited</body></html>\n", "*.example.com\n", "com\n", "1.2.3.4 a.example.com extra\n", "https:///nohost\n", "bücher.example\n"] {
             let error = parse_domain_feed(bad).unwrap_err();
             assert!(error.starts_with("line "), "{bad}: {error}");
         }
