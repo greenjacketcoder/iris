@@ -183,7 +183,7 @@ mod platform {
     }
 
     fn caps_notice(message: String) -> AlertKind {
-        AlertKind::Watch { reason: WatchReason::CapsPaused, app: None, message }
+        AlertKind::Watch { detail: None, reason: WatchReason::CapsPaused, app: None, message }
     }
 
     /// a qos cmdlet normally answers in a second or two; past this the wmi

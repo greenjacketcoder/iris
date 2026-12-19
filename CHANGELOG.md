@@ -13,6 +13,7 @@ Windows-only, privacy-first fork of [zeo/iris](https://github.com/zeo/iris); eve
 - The automatic update check and install, which ran the original project's installer against its release feed. Out of the box Iris makes no network requests; the only one is the threat-feed refresh, off unless you turn it on. Settings, Check for updates opens this repository's Releases page.
 
 ### Added
+- A Windows installer (Inno Setup): installs or updates the app and engine together, and uninstall removes every Iris firewall filter.
 - Threat-feed blocklists: abuse.ch Feodo Tracker, abuse.ch SSLBL and Emerging Threats compromised IPs, blocked for every app in both directions through a few merged WFP filters. Lists are imported from a file; a daily refresh from the feeds' fixed URLs is available and off by default. Blocked contacts raise a Threat feed alert.
 - A DNS log of which app looked up which host name, written once a minute, with its own view in Alerts.
 - Text search and a date range for alerts, blocked connections and DNS lookups.
@@ -28,6 +29,10 @@ Windows-only, privacy-first fork of [zeo/iris](https://github.com/zeo/iris); eve
 - Bulk lookup in the Threats tab: up to 500 lines of addresses, networks, domains or URLs checked at once, each list read once for the batch, with a verdict per line.
 - File-hash lookup (MD5, SHA-1, SHA-256) against hash lists you import, starting with abuse.ch MalwareBazaar, import-only since its exports need a personal key. A hash with no hash list loaded says so instead of reading as not listed.
 - Custom threat lists: up to 10 address or domain lists added by their https URL, parsed and capped like the built-in feeds, downloaded only by the opt-in daily refresh, and privileged to add or remove.
+- Response actions on suspicious and threat-feed alerts, in the Alerts row and on the card: Isolate app (1 hour, a timed block both ways that shows in Protect), Block app, Block this address (for every app; on a DNS alert, the addresses the name resolved to), Kill connection when the alert carries a live TCP connection, and This is fine. Rule changes take the usual rule path (grant, else one UAC prompt per rule); the result shows inline and resolves the alert.
+- "This is fine": stops one check flagging one app, kept with the suspicious-behaviour switches, listed in Threats with a Remove button. Marking an app fine needs the same elevation as turning a check off.
+- Optional automatic isolation, off by default, for known-bad ports and threat-feed hits only: the app is blocked both ways for an hour, and the alert says so with an Undo. Windows (System), svchost.exe and Iris's own programs are never isolated; their alert says why. Changing it needs elevation.
+- Addresses blocked for every app, enforced with the threat-feed filters but not reported as feed hits, listed in Threats with a Remove button. Privileged.
 - A History tab: one search across every stored alert, blocked connection and DNS lookup, by app name or path, host or address, with a log filter, a date range and Load more. The engine runs the search, so it reaches past the newest 500 alerts.
 - Alert CSV export from History, with spreadsheet formulas defused.
 - Settings, History: how long history is kept (90 days by default) and the largest the database may grow (500 MB by default). Changing them needs the same elevation as a rule change.
@@ -38,6 +43,8 @@ Windows-only, privacy-first fork of [zeo/iris](https://github.com/zeo/iris); eve
 - The app connects to the engine from a Remote Desktop session. The engine used to accept only the PC's own screen, so over Remote Desktop the app always showed the engine as offline.
 
 ### Changed
+- Threat-feed alerts are now watch alerts that name the app, so their cards follow the Watch card switch instead of the Plugin one. IPC protocol 23.
+- README screenshots show the current interface.
 - Alerts, blocked connections and DNS lookups are kept by age instead of by count: 90 days unless changed in Settings, pruned hourly in small batches. A connection decision still waiting for an answer is never pruned. When the database passes its size cap, the oldest history and usage go first. This replaces the old limits (1000 read, 1000 watch, 500 unread first-seen and 1000 plugin alerts; 30 days and 5000 rows for blocks and DNS lookups). Usage history still keeps 45 days.
 - Flatter, quieter interface: no gradients, glows or grain; larger, more readable text; plain labels.
 - Alerts and Usage show app names instead of file names; alert rows use plain line icons; threat feeds read "1,342 addresses · updated today 11:52"; the Plugins tab no longer claims plugins run today.

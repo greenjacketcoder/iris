@@ -21,7 +21,7 @@ pub mod rule;
 pub mod usage;
 
 pub use aggregate::{Aggregator, Flushed, PidSample, RemoteBytes};
-pub use alert::{Alert, AlertKind, AlertTriage, BlockedConnection, DnsLookup, Heuristics, WatchReason};
+pub use alert::{Alert, AlertKind, AlertTriage, BlockedConnection, DnsLookup, Fine, Flagged, Heuristics, WatchReason, FINE_MAX};
 pub use engine::{FirewallController, MonitorSink, NetworkMonitor};
 pub use enrich::{
     Annotation, AnnotationValue, EnrichTarget, Enricher, IpSet, Observer, Severity, TargetKind,
