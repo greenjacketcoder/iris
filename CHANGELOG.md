@@ -7,6 +7,9 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Check the embedded signature of a running process's executable on demand. Iris shows the publisher when Windows verifies the signature offline and supplies a name.
+- Activity ranks the five busiest destinations and known countries by active connection count for the filtered apps.
+- Compare recorded downloads and uploads with yesterday through the same time or the previous seven days. Month compares two 15-day periods within the 45-day history limit.
 - Expand a process in Activity to see its executable path, session downloads and uploads, and up to three levels of parent processes when available.
 - Usage shows the top downloader and uploader and each app's share of traffic in that direction for the selected period.
 

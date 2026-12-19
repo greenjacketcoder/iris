@@ -187,13 +187,24 @@ iris-engine.exe --clear-firewall
   Expand an app and then a process to see its path and session totals. Iris
   checks up to three levels of parent processes on demand. Windows may hide
   protected processes, and parents that have exited may be unavailable.
+  **Check file signature** asks Windows to verify the executable on disk and
+  shows the publisher when available. This offline check covers embedded
+  signatures on fixed drives. It skips catalog signatures and certificate
+  revocation. A verified signature does not guarantee an app is safe.
+  Expand **Top destinations and countries** to rank the current selection by
+  active connections. Unknown countries are omitted. Locations are estimates
+  from the local IP database.
 - **Graph**: bandwidth over time, total and per app, with a live split by
   adapter (Ethernet, Wi-Fi, VPN). Click a point, or focus the graph and press
   Enter, to see which apps were active then, the hosts they talked to and any
   alerts. Pick today, yesterday or any day of the last 45 days.
 - **Usage**: how much each app sent and received, per adapter and per host,
   with CSV export and an optional data-plan warning. The summary shows which
-  apps led uploads and downloads for the selected period. Each app's host history
+  apps led uploads and downloads for the selected period. **Compare** shows
+  today against yesterday through the same local time, or the last week
+  against the previous week. Month compares the latest 15 days with the
+  preceding 15 because Iris retains 45 days. Gaps in monitoring can affect
+  comparisons. Each app's host history
   lists every host and address it has talked to, with first and last seen and
   total data; open it from Usage or Protect.
 - **Alerts**: a new program reaching the network for the first time, a watched

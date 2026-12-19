@@ -24,7 +24,8 @@ it("shows parent details on demand even without an open socket", async () => {
     processes: [{ ...stats, pid: 34, service: null, conns: [] }],
   }]);
   vi.mocked(invoke).mockImplementation(async (name) =>
-    name === "process_parents" ? [{ pid: 12, path: "/editor.exe" }] : null,
+    name === "process_parents" ? [{ pid: 12, path: "/editor.exe" }]
+      : name === "process_signature" ? { status: "Verified", publisher: "Example Ltd" } : null,
   );
   const host = document.createElement("div");
   document.body.append(host);
@@ -35,6 +36,9 @@ it("shows parent details on demand even without an open socket", async () => {
     host.querySelector<HTMLButtonElement>(".proc-row button")!.click();
     await vi.waitFor(() => expect(host.textContent).toContain("Parent · /editor.exe (PID 12)"));
     expect(host.textContent).toContain("Downloaded 12 B · Uploaded 8 B");
+    expect(invoke).not.toHaveBeenCalledWith("process_signature", expect.anything());
+    host.querySelector<HTMLButtonElement>(".process-details button")!.click();
+    await vi.waitFor(() => expect(host.textContent).toContain("Example Ltd"));
   } finally {
     dispose();
     host.remove();
@@ -43,7 +47,7 @@ it("shows parent details on demand even without an open socket", async () => {
   }
 });
 
-it("keeps direction icons stable but inspects the latest connection", () => {
+it("keeps direction icons stable but inspects the latest connection", async () => {
   const first: Conn = {
     remote: { addr: "2001:db8::1", port: 443, protocol: "tcp" },
     local_port: 12345, host: "service.invalid", direction: "outbound",
@@ -141,6 +145,15 @@ it("keeps direction icons stable but inspects the latest connection", () => {
       .toEqual([["process_parents", { pid: 42, path: "/fixture" }]]);
     expect(host.querySelector(".process-details")?.textContent).toContain("Downloaded 500 B");
     expect(vi.mocked(invoke).mock.calls.every(([name]) => ["app_icon", "host_prefs", "process_parents"].includes(name))).toBe(true);
+    vi.spyOn(engine, "annotationsFor").mockReturnValue([
+      { key: "geo.country", label: "Country", value: { Text: "Canada" }, severity: "info" },
+    ]);
+    const details = host.querySelector("details")!;
+    details.open = true;
+    await vi.waitFor(() => expect(details.textContent).toContain("No data"));
+    setApps(appsFor({ ...moved, state: "active" }));
+    await vi.waitFor(() => expect(details.textContent).toContain("Canada"));
+    expect(details.textContent).toContain("192.0.2.7");
   } finally {
     observer.disconnect();
     dispose();

@@ -1260,6 +1260,15 @@ html {
 .tbl.activity .local {
   color: var(--muted);
 }
+.activity-ranks summary {
+  cursor: pointer;
+  margin-bottom: var(--s3);
+  color: var(--muted);
+}
+.activity-ranks .sub {
+  justify-content: space-between;
+  overflow-wrap: anywhere;
+}
 .tbl.activity .process-details td {
   padding: var(--s2) var(--s3) var(--s2) 48px;
   white-space: normal;

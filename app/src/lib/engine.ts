@@ -276,7 +276,9 @@ export function serviceOffer(
 export async function fetchEnrichment(ips: string[]) {
   try {
     const list = await invoke<EnrichmentEvent[]>("get_enrichment", { ips });
-    for (const e of list) mergeEnrichment(e.target, e.annotations);
+    batch(() => {
+      for (const e of list) mergeEnrichment(e.target, e.annotations);
+    });
   } catch {
     // engine offline; the live push path fills these in once it connects
   }

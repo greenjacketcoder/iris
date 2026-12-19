@@ -30,6 +30,26 @@ afterEach(() => {
 });
 
 describe("Usage selection", () => {
+  it("compares adjacent weeks and uses two retained halves for a month", async () => {
+    const ranges: { fromMs: number; toMs: number }[] = [];
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command !== "get_usage_totals") return [];
+      ranges.push(args as { fromMs: number; toMs: number });
+      return [total("/browser")];
+    });
+    localStorage.setItem("usage.span", JSON.stringify("week"));
+    mount();
+    const button = root.querySelector<HTMLButtonElement>(".actions .btn[aria-pressed]")!;
+    await vi.waitFor(() => expect(button.disabled).toBe(false));
+    button.click();
+    await vi.waitFor(() => expect(root.textContent).toContain("unchanged"));
+    expect(ranges[1].toMs).toBe(ranges[0].fromMs);
+    expect(ranges[1].toMs - ranges[1].fromMs).toBe(7 * 86400000);
+    root.querySelectorAll<HTMLButtonElement>(".seg button")[2].click();
+    await vi.waitFor(() => expect(root.textContent).toContain("10 B less"));
+    expect(ranges.at(-1)!.toMs - ranges.at(-1)!.fromMs).toBe(15 * 86400000);
+  });
+
   it("separates upload and download leaders and retries a failed host lookup", async () => {
     let failed = false;
     vi.mocked(invoke).mockImplementation(async (command) => {

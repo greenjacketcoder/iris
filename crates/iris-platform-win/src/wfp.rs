@@ -966,6 +966,24 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "requires an installed engine and WFP read access"]
+    fn live_iris_sublayer() {
+        use windows::Win32::NetworkManagement::WindowsFilteringPlatform::FwpmSubLayerGetByKey0;
+        // Wfp::open creates missing objects, which would invalidate this check.
+        unsafe {
+            let mut engine = HANDLE::default();
+            assert_eq!(FwpmEngineOpen0(None, RPC_C_AUTHN_WINNT, None, None, &mut engine), 0);
+            let mut layer = ptr::null_mut();
+            let rc = FwpmSubLayerGetByKey0(engine, &IRIS_SUBLAYER, &mut layer);
+            let _ = FwpmEngineClose0(engine);
+            assert_eq!(rc, 0);
+            let provider = (*layer).providerKey.as_ref().copied();
+            FwpmFreeMemory0((&raw mut layer).cast());
+            assert_eq!(provider, Some(IRIS_PROVIDER));
+        }
+    }
+
+    #[test]
     fn block_exception_matches_only_non_loopback_traffic() {
         let condition = non_loopback_condition();
         assert_eq!(condition.fieldKey, FWPM_CONDITION_FLAGS);

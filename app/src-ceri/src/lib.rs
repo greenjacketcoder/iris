@@ -188,6 +188,7 @@ const MAIN_COMMANDS: &[&str] = &[
     "set_launch_at_login",
     "save_download",
     "process_parents",
+    "process_signature",
     "app_icon",
     "take_open_alerts",
     "search_history",
@@ -576,6 +577,7 @@ fn commands(app: ceri::App) -> ceri::App {
         )
         .blocking_json_command("app_icon", ceri::command!(|path: String| icon::app_icon(path)))
         .blocking_json_command("process_parents", ceri::command!(|pid: u32, path: String| process::parents(pid, path)))
+        .blocking_json_command("process_signature", ceri::command!(|pid: u32, path: String| process::signature(pid, path)))
         .blocking_json_command("open_alerts", ceri::command!(|| open_alerts(&handle())))
         .blocking_json_command(
             "take_open_alerts",
