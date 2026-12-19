@@ -64,8 +64,6 @@ impl AppId {
         let path = path.trim();
         #[cfg(windows)]
         return AppId(path.to_lowercase());
-        #[cfg(not(windows))]
-        return AppId(path.to_owned());
     }
 
     /// Normalize an owned image path without copying an already trimmed
@@ -145,20 +143,9 @@ mod app_id_tests {
         );
     }
 
-    #[cfg(not(windows))]
-    #[test]
-    fn preserves_case_on_case_sensitive_hosts() {
-        assert_ne!(
-            AppId::from_path("/opt/Foo/app"),
-            AppId::from_path("/opt/foo/app")
-        );
-    }
-
     fn normalized(_path: &str) -> &str {
         #[cfg(windows)]
         return "/opt/iris/app";
-        #[cfg(not(windows))]
-        return _path;
     }
 }
 

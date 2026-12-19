@@ -26,11 +26,6 @@ pub fn local_offset_ms() -> i64 {
     (local as i64 - ticks as i64) / 10_000
 }
 
-#[cfg(not(windows))]
-pub fn local_offset_ms() -> i64 {
-    0
-}
-
 fn local(ms: u64, offset: i64) -> u64 {
     ms.saturating_add_signed(offset)
 }

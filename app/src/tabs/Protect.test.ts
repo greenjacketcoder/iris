@@ -32,8 +32,7 @@ const row = (over: Partial<AppRow> = {}): AppRow => ({
 });
 
 describe("a rule the engine could not install", () => {
-  // the case that shipped as a silent lie: an enabled block rule whose
-  // executable is gone has no WFP filter behind it and enforces nothing
+  // an enabled block rule whose executable is gone has no WFP filter and enforces nothing
   it("is dormant when it is enabled with no backing filter", () => {
     expect(isDormantRule(row({ rules: [rule({ filter_ids: [] })] }), "outbound")).toBe(true);
   });

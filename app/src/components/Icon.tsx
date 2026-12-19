@@ -1,9 +1,7 @@
 import { JSX } from "solid-js";
 
-// hand-authored stroke icons on a 16x16 grid, currentColor, 1.5 stroke. no icon
-// library. each icon is a FUNCTION so every <Icon> call builds fresh path nodes;
-// a shared JSX node can only live in one place in the DOM, so reusing one icon in
-// two spots would make it vanish from the first.
+// stroke icons on a 16x16 grid. each icon is a function so every <Icon> gets
+// fresh nodes: one JSX node can live in only one place in the DOM
 const paths: Record<string, () => JSX.Element> = {
   shield: () => <path d="M8 1.6 2.6 3.6v4.2c0 3.1 2.2 5.3 5.4 6.6 3.2-1.3 5.4-3.5 5.4-6.6V3.6L8 1.6Z" />,
   activity: () => <path d="M1 8 L4.5 8 L6.4 3 L8.4 13 L10 8 L15 8" />,

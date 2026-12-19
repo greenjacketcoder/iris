@@ -7,7 +7,6 @@ import {
   matchesText,
   decisionAlreadySettled,
   needsDecision,
-  needsNativeNotification,
   visibleInfoCards,
   promptHost,
   visibleDecisionPrompts,
@@ -18,6 +17,7 @@ const pending = {
   id: 7,
   at_ms: 1,
   acknowledged: false,
+  triage: "new",
   kind: {
     kind: "new_app",
     app: "/usr/bin/browser",
@@ -57,21 +57,6 @@ describe("needsDecision", () => {
     expect(visibleInfoCards(info, 2).map((c) => c.id)).toEqual([1, 5]);
     expect(visibleInfoCards(info, 4).map((c) => c.id)).toEqual([1, 3, 4, 5]);
     expect(visibleInfoCards(info, 0)).toEqual([]);
-  });
-
-  it("uses the actionable prompt without also raising a generic notification", () => {
-    expect(needsNativeNotification(pending)).toBe(false);
-    expect(needsNativeNotification({ ...pending, acknowledged: true })).toBe(true);
-    expect(
-      needsNativeNotification({
-        ...pending,
-        kind: {
-          kind: "blocked",
-          app: pending.kind.app,
-          remote: { addr: "203.0.113.7", port: 443 },
-        },
-      }),
-    ).toBe(true);
   });
 
   it("keeps two prompts visible and pulls the queue down after dismissal", () => {
@@ -115,7 +100,7 @@ describe("search and date range", () => {
   it("matches every word, ignoring case, against the app, host and message", () => {
     const watch: Alert = {
       ...pending,
-      kind: { kind: "watch", reason: "new_host", app: "C:\\Apps\\Chrome.exe", message: "reached cdn.example.net" },
+      kind: { kind: "watch", reason: "new_host", app: "C:\\Apps\\Chrome.exe", message: "reached cdn.example.net", detail: null },
     };
     expect(matchesText(alertText(watch), "chrome CDN")).toBe(true);
     expect(matchesText(alertText(watch), "chrome other")).toBe(false);

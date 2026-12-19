@@ -44,8 +44,7 @@ pub const FEEDS: &[FeedSource] = &[
         id: "spamhaus-drop",
         name: "Spamhaus DROP",
         kind: FeedKind::Ip,
-        // hijacked and criminal-run networks; replaces abuse.ch SSLBL, retired
-        // in January 2025
+        // hijacked and criminal-run networks
         url: Some("https://www.spamhaus.org/drop/drop.txt"),
     },
     FeedSource {

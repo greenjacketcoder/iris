@@ -71,8 +71,6 @@ impl Geo {
             None => maxminddb::Reader::from_source(Cow::Borrowed(BUNDLED_COUNTRY))
                 .inspect_err(|e| tracing::warn!("bundled country database unreadable: {e}"))
                 .ok(),
-            #[cfg(not(windows))]
-            None => None,
         };
         if reader.is_none() {
             tracing::warn!("country database unavailable; endpoints stay without a country");
@@ -96,8 +94,8 @@ impl Geo {
         Ok(Cow::Owned(bytes))
     }
 
-    // Older installs may still have the identical sidecar. Compare in chunks
-    // so an upgrade does not momentarily keep two full databases resident.
+    // a sidecar left by an install from before the database was bundled can be
+    // identical to it; compare in chunks so the check never holds two databases
     #[cfg(windows)]
     fn matches_bundle(reader: &mut impl std::io::Read) -> std::io::Result<bool> {
         let mut buf = [0; 32 * 1024];
@@ -111,12 +109,7 @@ impl Geo {
         Ok(reader.read(&mut buf[..1])? == 0)
     }
 
-    #[cfg(not(windows))]
-    fn external(path: &Path) -> std::io::Result<Cow<'static, [u8]>> {
-        std::fs::read(path).map(Cow::Owned)
-    }
-
-    /// Keep the existing override order, including sidecars from older installs.
+    /// sidecar overrides, highest priority first
     fn locate() -> Option<PathBuf> {
         let mut candidates = Vec::new();
         if let Ok(base) = std::env::var("ProgramData") {

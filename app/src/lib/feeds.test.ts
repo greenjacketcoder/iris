@@ -6,6 +6,7 @@ const plugin = (source: string, message: string): Alert => ({
   id: 1,
   at_ms: 1,
   acknowledged: false,
+  triage: "new",
   kind: { kind: "plugin", source, message },
 });
 
@@ -62,6 +63,7 @@ describe("feedAlertTarget", () => {
     id: 2,
     at_ms: 1,
     acknowledged: false,
+    triage: "new",
     kind: {
       kind: "watch",
       reason,

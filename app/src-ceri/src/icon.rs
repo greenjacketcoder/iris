@@ -36,11 +36,6 @@ pub fn app_icon(path: String) -> Option<String> {
         let png = win::extract_png(&path)?;
         icon_uri(&png, PNG_PREFIX)
     }
-    #[cfg(not(windows))]
-    {
-        let _ = path;
-        None
-    }
 }
 
 #[cfg(windows)]

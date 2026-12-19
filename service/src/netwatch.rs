@@ -81,11 +81,8 @@ pub fn spawn(engine: Engine, store: Arc<Mutex<Store>>) {
         let user = || crate::grant::calling_account().ok();
         start("proxy", crate::platform::ProxyWatch::new(user), WatchReason::ProxyChanged, engine, store);
     }
-    #[cfg(not(has_platform))]
-    let _ = (engine, store);
 }
 
-#[cfg_attr(not(has_platform), allow(dead_code))]
 fn start<S: Source + Send + 'static>(
     name: &'static str,
     source: Option<S>,

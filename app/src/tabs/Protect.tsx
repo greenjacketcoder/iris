@@ -62,10 +62,9 @@ function decisionFor(row: AppRow, direction: Direction): Decision {
   return directional.length ? "paused" : "open";
 }
 
-// a rule the engine accepted but could not install: no backing filter exists, so
-// it decides nothing. the usual cause is an executable that has been uninstalled
-// or moved, which the engine retries until the image comes back. showing this as
-// a confident block would be a lie about what the firewall is doing.
+// accepted by the engine but not installed: no backing filter, so it decides
+// nothing. usually the executable was uninstalled or moved; the engine retries
+// until it comes back
 export function isDormantRule(row: AppRow, direction: Direction, active: string | null = null): boolean {
   return row.rules.some(
     (stored) =>
@@ -1147,8 +1146,6 @@ function DecisionSelect(props: {
 }) {
   const value = () => decisionFor(props.row, props.direction);
   const busy = () => props.changing === `${props.row.app}:${props.direction}`;
-  // a rule with no backing filter is not deciding anything yet; say so instead
-  // of rendering the same confident state as an enforced one
   const dormant = () => isDormantRule(props.row, props.direction, activeProfile());
   const label = () => {
     const base = `${props.direction} rule for ${fileName(props.row.app)}`;

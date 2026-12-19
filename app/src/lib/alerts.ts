@@ -34,8 +34,8 @@ export type AlertKind =
         | "proxy_changed";
       app: string | null;
       message: string;
-      // what a suspicious or threat-feed alert flagged; older engines send none
-      detail?: Flagged | null;
+      // what a suspicious or threat-feed alert flagged
+      detail: Flagged | null;
     };
 
 export type WatchReason = Extract<AlertKind, { kind: "watch" }>["reason"];
@@ -59,11 +59,10 @@ export interface Alert {
   at_ms: number;
   kind: AlertKind;
   acknowledged: boolean;
-  // older engines send none; treat that as new unless read
-  triage?: Triage;
+  triage: Triage;
 }
 
-export const triageOf = (alert: Alert): Triage => alert.triage ?? (alert.acknowledged ? "resolved" : "new");
+export const triageOf = (alert: Alert): Triage => alert.triage;
 
 // what reading an alert does to its triage: a new one counts as resolved
 const read = (alert: Alert): Alert => ({
@@ -175,12 +174,6 @@ export const needsDecision = (alert: Alert, mode: FirewallMode | undefined = fir
   alert.kind.kind === "new_app" &&
   alert.kind.remote !== null &&
   alert.kind.direction !== null;
-
-// which alerts get a passing info card rather than the actionable prompt.
-// the card itself is raised by the Rust host (notify.rs), which stays alive
-// even when this webview is hidden, throttled, or suspended in the tray; this
-// predicate is kept here as the single documented mirror of that logic.
-export const needsNativeNotification = (alert: Alert): boolean => !needsDecision(alert);
 
 // the code the host returns for the engine's typed "not pending" reply
 export const decisionAlreadySettled = (reason: unknown): boolean =>
