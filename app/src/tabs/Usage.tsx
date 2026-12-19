@@ -10,6 +10,7 @@ import { fileName } from "../lib/path";
 import { formatGb, quota } from "../lib/quota";
 import { blockHosts, blocksHosts, refreshRules } from "../lib/rules";
 import { isAddress } from "../lib/feeds";
+import { openAppHosts } from "../lib/drill";
 import { csvCell } from "../lib/csv";
 
 
@@ -305,6 +306,9 @@ export function Usage() {
                       <span class="usage-hosts-empty">and {hostSummary().hidden} more</span>
                     </Show>
                   </Show>
+                  <button class="usage-history" onClick={() => openAppHosts(a.app)}>
+                    All hosts and when it talked to them
+                  </button>
                 </div>
               </Show>
               </>

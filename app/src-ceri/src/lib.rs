@@ -109,6 +109,8 @@ const MAIN_COMMANDS: &[&str] = &[
     "decide_alert",
     "get_usage",
     "get_graph_usage",
+    "get_moment",
+    "get_host_history",
     "get_usage_totals",
     "get_adapter_usage",
     "kill_connection",
@@ -413,6 +415,17 @@ fn commands(app: ceri::App) -> ceri::App {
                 to_ms,
                 granularity
             ))),
+        )
+        .blocking_json_command(
+            "get_moment",
+            ceri::command!(|from_ms: f64, to_ms: f64, granularity: String| wait(ipc::get_moment(from_ms,
+                to_ms,
+                granularity
+            ))),
+        )
+        .blocking_json_command(
+            "get_host_history",
+            ceri::command!(|path: String| wait(ipc::get_host_history(path))),
         )
         .blocking_json_command(
             "get_usage_totals",

@@ -1,5 +1,5 @@
 use iris_core::{
-    AdapterKind, Alert, AlertTriage, Annotation, AppId, BlockedConnection, ByteCounts, DnsLookup, EnrichTarget, FeedKind, FeedState, FirewallMode, Heuristics, HistoryPage, HistoryQuery, HostUsage, KnownApp, Profile, ProfileState, RateCap,
+    AdapterKind, Alert, AlertTriage, Annotation, AppId, BlockedConnection, ByteCounts, DnsLookup, EnrichTarget, FeedKind, FeedState, FirewallMode, Heuristics, HostHistory, HistoryPage, HistoryQuery, HostUsage, KnownApp, Profile, ProfileState, RateCap,
     Panel, Quota, QuotaLimit, Retention, Rule, RuleAction, RuleLifetime, RuleProposal, RuleScope, StatsTick, StoredRule, UsageBucket,
     UsageQuery,
 };
@@ -40,7 +40,9 @@ use std::net::IpAddr;
 /// alerts as watch reasons, "this is fine" and auto-isolation in the
 /// suspicious behaviour switches, and addresses blocked for every app.
 /// v24 adds the history search, history retention and diagnostics.
-pub const PROTOCOL_VERSION: u32 = 24;
+/// v25 adds alerts by time window and an app's host history, for the graph
+/// drill-down.
+pub const PROTOCOL_VERSION: u32 = 25;
 
 /// conditions that quietly undermine the engine, for the UI to surface
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -385,6 +387,17 @@ pub enum ClientMessage {
     GetDiagnostics {
         req: u64,
     },
+    /// alerts raised within a window, newest first. read-only
+    ListAlertsBetween {
+        req: u64,
+        from_ms: u64,
+        to_ms: u64,
+    },
+    /// every host one app has exchanged data with, biggest first. read-only
+    GetHostHistory {
+        req: u64,
+        app: AppId,
+    },
 }
 
 /// a service -> UI message: either an unsolicited push (`Tick`, `Alert`,
@@ -469,4 +482,6 @@ pub enum Reply {
     History(HistoryPage),
     Retention(Retention),
     Diagnostics(Diagnostics),
+    /// one app's hosts with first and last seen, biggest first
+    HostHistory(Vec<HostHistory>),
 }

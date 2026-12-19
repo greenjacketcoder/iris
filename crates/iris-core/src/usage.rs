@@ -54,3 +54,13 @@ pub struct UsageBucket {
     pub bucket_start_ms: u64,
     pub bytes: ByteCounts,
 }
+
+/// everything recorded about one app's traffic with one host: the hour
+/// buckets it was first and last seen in, and the bytes over all of them
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostHistory {
+    pub host: String,
+    pub first_ms: u64,
+    pub last_ms: u64,
+    pub bytes: ByteCounts,
+}

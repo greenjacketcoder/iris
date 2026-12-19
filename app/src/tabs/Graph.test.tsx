@@ -5,6 +5,7 @@ import { expect, it, vi } from "vitest";
 import { engine, initEngine, type AdapterSample, type AppSample } from "../lib/engine";
 import * as format from "../lib/format";
 import { Graph } from "./Graph";
+import { closeDrill, drill } from "../lib/drill";
 
 const mock = vi.hoisted(() => ({
   tick: undefined as undefined | ((event: { payload: unknown }) => void),
@@ -14,9 +15,11 @@ const mock = vi.hoisted(() => ({
 }));
 
 let series: () => unknown;
+let pick: (index: number) => void;
 vi.mock("../components/BandwidthGraph", () => ({
-  BandwidthGraph(props: { data: () => unknown }) {
+  BandwidthGraph(props: { data: () => unknown; onPick: (index: number) => void }) {
     series = props.data;
+    pick = props.onPick;
     return null;
   },
 }));
@@ -112,7 +115,7 @@ it("keeps live Graph slots while updating ranks, adapter labels, rates and icons
 it("uses compact history totals and scales each direction by the bucket width", async () => {
   const now = 1_800_000_012_345;
   vi.spyOn(Date, "now").mockReturnValue(now);
-  mock.history.mockResolvedValue([[13, 71], [0, 0], [91, 7]]);
+  mock.history.mockResolvedValue([[0, 13, 71], [1, 0, 0], [2, 91, 7]]);
   const host = document.createElement("div");
   document.body.append(host);
   const dispose = render(Graph, host);
@@ -147,12 +150,12 @@ it("uses compact history totals and scales each direction by the bucket width", 
 });
 
 it("never displays a previous history window or peak under a newly selected range", async () => {
-  const day = Promise.withResolvers<[number, number][]>();
-  const back = Promise.withResolvers<[number, number][]>();
-  const week = Promise.withResolvers<[number, number][]>();
-  const late = Promise.withResolvers<[number, number][]>();
+  const day = Promise.withResolvers<number[][]>();
+  const back = Promise.withResolvers<number[][]>();
+  const week = Promise.withResolvers<number[][]>();
+  const late = Promise.withResolvers<number[][]>();
   mock.history.mockReset()
-    .mockResolvedValueOnce([[6000, 0], [0, 60]])
+    .mockResolvedValueOnce([[0, 6000, 0], [1, 0, 60]])
     .mockReturnValueOnce(day.promise)
     .mockReturnValueOnce(back.promise)
     .mockReturnValueOnce(week.promise)
@@ -182,11 +185,11 @@ it("never displays a previous history window or peak under a newly selected rang
     expect(peak()).toBe("100 B/s");
 
     buttons[3].click();
-    back.resolve([[60, 120]]);
-    day.resolve([[3600, 7200], [0, 3600]]);
+    back.resolve([[0, 60, 120]]);
+    day.resolve([[0, 3600, 7200], [1, 0, 3600]]);
     await settle();
     expect(series()).toEqual([]);
-    week.resolve([[0, 864000], [86400, 0]]);
+    week.resolve([[0, 0, 864000], [1, 86400, 0]]);
     await settle();
     expect(series()).toEqual([{ sent: 0, recv: 10 }, { sent: 1, recv: 0 }]);
     expect(peak()).toBe("10 B/s");
@@ -213,10 +216,10 @@ it("never displays a previous history window or peak under a newly selected rang
 it("keeps the selected window on reconnect until its latest refresh settles", async () => {
   const [online, setOnline] = createSignal(false);
   vi.spyOn(engine, "online").mockImplementation(online);
-  const old = Promise.withResolvers<[number, number][]>();
-  const current = Promise.withResolvers<[number, number][]>();
+  const old = Promise.withResolvers<number[][]>();
+  const current = Promise.withResolvers<number[][]>();
   mock.history.mockReset()
-    .mockResolvedValueOnce([[6000, 0]])
+    .mockResolvedValueOnce([[0, 6000, 0]])
     .mockReturnValueOnce(old.promise)
     .mockReturnValueOnce(current.promise)
     .mockRejectedValueOnce(new Error("offline"));
@@ -232,9 +235,9 @@ it("keeps the selected window on reconnect until its latest refresh settles", as
     expect(series()).toBe(first);
     expect(peak()).toBe("100 B/s");
     setOnline(false);
-    current.resolve([[120, 0]]);
+    current.resolve([[0, 120, 0]]);
     await vi.waitFor(() => expect(peak()).toBe("2 B/s"));
-    old.resolve([[600, 0]]);
+    old.resolve([[0, 600, 0]]);
     for (let i = 0; i < 6; i++) await Promise.resolve();
     expect(peak()).toBe("2 B/s");
     setOnline(true);
@@ -293,6 +296,50 @@ it("skips repeated idle ranks, peak and tile text without hiding adapter or traf
     expect(host.querySelector(".adapters")).toBeNull();
   } finally {
     dispose();
+    vi.restoreAllMocks();
+  }
+});
+
+it("opens the clicked bucket at the graph's own size, and plots a picked day by the hour", async () => {
+  const now = new Date(2026, 11, 18, 15, 30).getTime();
+  vi.spyOn(Date, "now").mockReturnValue(now);
+  mock.history.mockReset().mockResolvedValue([[3_600_000, 10, 20], [7_200_000, 0, 5]]);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const dispose = render(Graph, host);
+  try {
+    host.querySelectorAll<HTMLButtonElement>(".seg button")[2].click();
+    await vi.waitFor(() => expect(series()).toHaveLength(2));
+    pick(1);
+    expect(drill()).toEqual({ kind: "moment", from: 7_200_000, to: 10_800_000, granularity: "hour" });
+    closeDrill();
+
+    const yesterday = host.querySelector<HTMLButtonElement>('[aria-label="day"] button:last-child')!;
+    yesterday.click();
+    expect(yesterday.getAttribute("aria-pressed")).toBe("true");
+    expect(host.querySelector('[aria-pressed="true"]')).toBe(yesterday);
+    expect(mock.history).toHaveBeenLastCalledWith({
+      fromMs: new Date(2026, 11, 17).getTime(),
+      toMs: new Date(2026, 11, 18).getTime(),
+      granularity: "hour",
+    });
+    expect(host.querySelector(".scope-foot b")?.textContent).toBe("Yesterday");
+
+    const input = host.querySelector<HTMLInputElement>(".day-pick")!;
+    input.value = "2026-01-01";
+    input.dispatchEvent(new Event("change"));
+    expect(yesterday.getAttribute("aria-pressed")).toBe("true");
+
+    host.querySelectorAll<HTMLButtonElement>(".seg button")[0].click();
+    expect(yesterday.getAttribute("aria-pressed")).toBe("false");
+    pick(0);
+    const live = drill();
+    expect(live?.kind === "moment" && live.granularity).toBe("minute");
+  } finally {
+    closeDrill();
+    dispose();
+    host.remove();
+    mock.history.mockReset();
     vi.restoreAllMocks();
   }
 });

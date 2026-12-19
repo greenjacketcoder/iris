@@ -6,7 +6,7 @@
 //! admin pipe (see `rulectl`). it reconnects on its own.
 
 use iris_core::{
-    AdapterKind, Alert, Annotation, BlockedConnection, ByteCounts, DnsLookup, EnrichTarget, Granularity, KnownApp, Panel,
+    AdapterKind, Alert, Annotation, BlockedConnection, ByteCounts, DnsLookup, EnrichTarget, Granularity, HostHistory, KnownApp, Panel,
     RuleAction, RuleProposal, StatsTick, StoredRule, UsageBucket, UsageQuery,
 };
 use iris_ipc::message::{ClientMessage, PluginInfo, Reply, ServerMessage, PROTOCOL_VERSION};
@@ -194,6 +194,8 @@ pub enum EngineCmd {
     GetRetention,
     SetRetention(iris_core::Retention),
     GetDiagnostics,
+    ListAlertsBetween(u64, u64),
+    GetHostHistory(String),
 }
 pub struct Command {
     cmd: EngineCmd,
@@ -575,9 +577,9 @@ pub async fn get_usage(
     }
 }
 
-/// The graph needs only [sent, received] for each occupied bucket, oldest
-/// first. Keep app paths and per-app rows out of its webview response.
-fn graph_buckets(rows: Vec<UsageBucket>) -> Vec<[f64; 2]> {
+/// The graph needs only [start, sent, received] for each occupied bucket,
+/// oldest first. Keep app paths and per-app rows out of its webview response.
+fn graph_buckets(rows: Vec<UsageBucket>) -> Vec<[f64; 3]> {
     let mut buckets = BTreeMap::<u64, [f64; 2]>::new();
     for row in rows {
         // Match the old JS Map's Number keys and per-row addition, even
@@ -587,15 +589,71 @@ fn graph_buckets(rows: Vec<UsageBucket>) -> Vec<[f64; 2]> {
         *sent += row.bytes.sent as f64;
         *recv += row.bytes.recv as f64;
     }
-    buckets.into_values().collect()
+    buckets.into_iter().map(|(start, [sent, recv])| [start as f64, sent, recv]).collect()
 }
 
 pub async fn get_graph_usage(
     from_ms: f64,
     to_ms: f64,
     granularity: String,
-) -> Result<Vec<[f64; 2]>, String> {
+) -> Result<Vec<[f64; 3]>, String> {
     get_usage(from_ms, to_ms, granularity).await.map(graph_buckets)
+}
+
+/// most rows of each kind the graph's moment panel shows
+const MOMENT_ROWS: usize = 30;
+
+/// the first rows of a list, and how many more there were
+#[derive(Serialize)]
+pub struct Part<T> {
+    rows: Vec<T>,
+    hidden: usize,
+}
+
+fn part<T>(mut rows: Vec<T>) -> Part<T> {
+    let hidden = rows.len().saturating_sub(MOMENT_ROWS);
+    rows.truncate(MOMENT_ROWS);
+    Part { rows, hidden }
+}
+
+/// one moment of the graph: the apps that moved data in it, the hosts they
+/// talked to, and the alerts raised
+#[derive(Serialize)]
+pub struct Moment {
+    apps: Part<AppUsageTotal>,
+    hosts: Part<iris_core::HostUsage>,
+    alerts: Part<Alert>,
+}
+
+fn moment(usage: Vec<UsageBucket>, hosts: Vec<iris_core::HostUsage>, alerts: Vec<Alert>) -> Moment {
+    let mut apps = usage_totals(usage);
+    apps.sort_by(|a, b| (b.sent + b.recv).total_cmp(&(a.sent + a.recv)));
+    Moment { apps: part(apps), hosts: part(hosts), alerts: part(alerts) }
+}
+
+pub async fn get_moment(from_ms: f64, to_ms: f64, granularity: String) -> Result<Moment, String> {
+    let (usage, hosts, alerts) = tokio::join!(
+        get_usage(from_ms, to_ms, granularity),
+        get_host_usage(None, from_ms as u64, to_ms as u64),
+        list_alerts_between(from_ms as u64, to_ms as u64),
+    );
+    Ok(moment(usage?, hosts?, alerts?))
+}
+
+async fn list_alerts_between(from_ms: u64, to_ms: u64) -> Result<Vec<Alert>, String> {
+    match dispatch(EngineCmd::ListAlertsBetween(from_ms, to_ms)).await? {
+        Reply::Alerts(alerts) => Ok(alerts),
+        Reply::Error(error) => Err(error),
+        _ => Err("unexpected reply".into()),
+    }
+}
+
+pub async fn get_host_history(path: String) -> Result<Vec<HostHistory>, String> {
+    match dispatch(EngineCmd::GetHostHistory(path)).await? {
+        Reply::HostHistory(rows) => Ok(rows),
+        Reply::Error(error) => Err(error),
+        _ => Err("unexpected reply".into()),
+    }
 }
 
 /// One row per app for the Usage view and its CSV export.
@@ -966,6 +1024,10 @@ async fn session(app: &AppHandle, rx: &mut mpsc::Receiver<Command>) -> anyhow::R
                     EngineCmd::GetRetention => ClientMessage::GetRetention { req },
                     EngineCmd::SetRetention(retention) => ClientMessage::SetRetention { req, retention },
                     EngineCmd::GetDiagnostics => ClientMessage::GetDiagnostics { req },
+                    EngineCmd::ListAlertsBetween(from_ms, to_ms) =>
+                        ClientMessage::ListAlertsBetween { req, from_ms, to_ms },
+                    EngineCmd::GetHostHistory(path) =>
+                        ClientMessage::GetHostHistory { req, app: iris_core::AppId::from_path(&path) },
                 };
                 pending.insert(req, command.resp);
                 if let Err(e) = transport::write_frame(&mut send, &msg).await {
@@ -1085,7 +1147,7 @@ fn set_status(app: &AppHandle, online: bool, version: Option<String>, mismatch: 
 
 #[cfg(test)]
 mod tests {
-    use super::{clear_last_tick, emit_compact, graph_buckets, host_summary, take_last_tick, usage_totals};
+    use super::{clear_last_tick, emit_compact, graph_buckets, host_summary, moment, take_last_tick, usage_totals};
     use iris_core::{AppId, AppSample, ByteCounts, FirewallMode, ProcSample, StatsTick};
 
     #[test]
@@ -1120,7 +1182,33 @@ mod tests {
             row("a", large, 0, u64::MAX),
             row("b", large + 1, 9, u64::MAX),
         ]);
-        assert_eq!(points, [[large as f64, 3.0], [19.0, 18.0], [9.0, 2.0 * u64::MAX as f64]]);
+        assert_eq!(
+            points,
+            [[0.0, large as f64, 3.0], [180_000.0, 19.0, 18.0], [large as f64, 9.0, 2.0 * u64::MAX as f64]]
+        );
+    }
+
+    #[test]
+    fn a_moment_ranks_apps_by_total_and_caps_each_list() {
+        let usage = (0..40u64)
+            .map(|i| iris_core::UsageBucket {
+                app: AppId(format!("c:/app-{i}.exe")),
+                bucket_start_ms: 60_000,
+                bytes: ByteCounts { sent: i, recv: 1 },
+            })
+            .collect();
+        let hosts = (0..3)
+            .map(|i| iris_core::HostUsage {
+                app: AppId("c:/app.exe".into()),
+                host: format!("host-{i}.test"),
+                bytes: ByteCounts { sent: 1, recv: 1 },
+            })
+            .collect();
+        let m = moment(usage, hosts, Vec::new());
+        assert_eq!((m.apps.rows.len(), m.apps.hidden), (super::MOMENT_ROWS, 10));
+        assert_eq!(m.apps.rows[0].app, "c:/app-39.exe");
+        assert_eq!((m.hosts.rows.len(), m.hosts.hidden), (3, 0));
+        assert!(m.alerts.rows.is_empty());
     }
 
     #[test]
