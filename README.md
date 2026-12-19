@@ -280,8 +280,9 @@ IP or CIDR per line (with `#` comments) in `%ProgramData%\Iris\watchlist.txt`.
 
 | Area | Status |
 |---|---|
-| Rules, modes, profiles, caps | From upstream 0.3.0, unchanged apart from removing Linux |
-| Activity, Graph, Usage, alerts | From upstream 0.3.0 |
+| 0.6.0 upgrade | Tested over 0.5.0 with existing rules, settings and history. The engine passed three reconnect checks. |
+| Firewall | Blocking and unblocking a test app worked. Verification that the block survives a Windows restart is pending. |
+| Activity and Usage | Process details, signature checks, connection rankings and period comparisons tested on Windows. |
 | Threat feeds | **Built, not yet run on a live engine.** Parsing, merging, exceptions and filter chunking are unit-tested; entries touching private, Tailscale, loopback or multicast space are refused |
 | Domain feeds | **Built, not yet run on a live engine.** Alert only, no blocking. URLhaus is import-only: abuse.ch exports need a personal Auth-Key since October 2026 |
 | Suspicious behaviour | **Built, not yet run on a live engine.** Heuristics unit-tested with sample traffic; false-positive rate on real traffic unknown |
