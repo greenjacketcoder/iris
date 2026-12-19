@@ -19,7 +19,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 use tokio::select;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::mpsc;
@@ -27,12 +27,7 @@ use tokio::sync::mpsc;
 const PLUGIN_IO_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_PENDING_REQUESTS: usize = 64;
 
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
-}
+use iris_core::now_ms;
 
 fn enrich_cap(target: &EnrichTarget) -> &'static str {
     match target {

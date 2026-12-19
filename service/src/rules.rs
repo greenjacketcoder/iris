@@ -919,12 +919,7 @@ fn is_not_found(error: &anyhow::Error) -> bool {
     matches!(error.downcast_ref::<EngineError>(), Some(EngineError::NotFound(_)))
 }
 
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_millis() as u64)
-        .unwrap_or(0)
-}
+use iris_core::now_ms;
 
 fn store_path() -> PathBuf {
     crate::paths::rules_file()

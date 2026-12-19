@@ -1478,12 +1478,7 @@ fn outbound_frame(feed: Feed, mut msg: Arc<ServerMessage>) -> Option<Arc<ServerM
     }
 }
 
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
-}
+use iris_core::now_ms;
 
 /// why a prompt answer cannot stand: it may only narrow to the host the
 /// prompt is about, and a lifetime already over would add a rule that is
