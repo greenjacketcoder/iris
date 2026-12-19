@@ -1,19 +1,17 @@
 import { createSignal, For, onMount, Show } from "solid-js";
-import { invoke } from "../lib/host";
+import { Icon } from "../components/Icon";
+import { fileName } from "../lib/path";
+import { CHECK_NAMES, getHeuristics, removeFine, setHeuristics, type Heuristics } from "../lib/respond";
 
-type Heuristics = {
-  bad_port: boolean;
-  beaconing: boolean;
-  dns_long_label: boolean;
-  dns_random: boolean;
-  dns_flood: boolean;
-};
+type Switch = "bad_port" | "beaconing" | "dns_long_label" | "dns_random" | "dns_flood";
+type AutoSwitch = "isolate_bad_port" | "isolate_threat_feed";
 
-const CHECKS: { id: keyof Heuristics; name: string; desc: string }[] = [
+const CHECKS: { id: Switch; name: string; desc: string; auto?: AutoSwitch }[] = [
   {
     id: "bad_port",
     name: "Known-bad ports",
     desc: "An app connects out to a port malware is known for, like 4444 (Metasploit) or 31337 (Back Orifice).",
+    auto: "isolate_bad_port",
   },
   {
     id: "beaconing",
@@ -37,27 +35,58 @@ const CHECKS: { id: keyof Heuristics; name: string; desc: string }[] = [
   },
 ];
 
+// alert only, or isolate the flagged app for an hour. off by default
+function AutoResponse(props: { label: string; on: boolean; disabled: boolean; choose: (on: boolean) => void }) {
+  return (
+    <label class="decision-select">
+      <select
+        aria-label={`When ${props.label} flags an app`}
+        value={props.on ? "isolate" : "alert"}
+        disabled={props.disabled}
+        onChange={(event) => props.choose(event.currentTarget.value === "isolate")}
+      >
+        <option value="alert">Alert only</option>
+        <option value="isolate">Isolate the app for 1 hour automatically</option>
+      </select>
+    </label>
+  );
+}
+
 // Threats > Suspicious behaviour: one switch per heuristic, all on unless
-// turned off. turning one off could hide malware, so the engine asks for
-// elevation then, like a feed change; turning one on never does
+// turned off; the automatic response for the two that are more than guesses;
+// and the apps the user called fine. anything that hides alerts or changes
+// what Iris enforces asks for elevation, like a feed change
 export function Suspicious() {
   const [checks, setChecks] = createSignal<Heuristics>();
   const [msg, setMsg] = createSignal("");
   onMount(async () => {
     try {
-      setChecks(await invoke<Heuristics>("heuristics"));
+      setChecks(await getHeuristics());
     } catch {
       /* engine offline */
     }
   });
-  const toggle = async (id: keyof Heuristics) => {
-    const current = checks();
-    if (!current) return;
-    const next = { ...current, [id]: !current[id] };
+  const change = async (next: Heuristics) => {
     setMsg("");
     try {
-      await invoke("set_heuristics", { heuristics: next });
+      await setHeuristics(next);
       setChecks(next);
+    } catch (error) {
+      setMsg(String(error));
+    }
+  };
+  const toggle = (id: Switch) => {
+    const current = checks();
+    if (current) void change({ ...current, [id]: !current[id] });
+  };
+  const setAuto = (id: AutoSwitch, on: boolean) => {
+    const current = checks();
+    if (current) void change({ ...current, [id]: on });
+  };
+  const unfine = async (fine: Heuristics["fine"][number]) => {
+    setMsg("");
+    try {
+      setChecks(await removeFine(fine.app, fine.check));
     } catch (error) {
       setMsg(String(error));
     }
@@ -70,7 +99,13 @@ export function Suspicious() {
           <span class="set-name">Warn about behaviour malware shows</span>
           <span class="set-desc">
             These are guesses: each alert says what was seen and that it may be malware. Normal programs sometimes do
-            the same, so turn off any check that keeps flagging something you trust.
+            the same, so turn off any check that keeps flagging something you trust, or answer "This is fine" on its
+            alert.
+          </span>
+          <span class="set-desc">
+            Known-bad ports and threat-feed hits can also isolate the app for an hour on their own. The other checks
+            only alert: they are guesses that normal software trips. Iris never isolates Windows, its service host,
+            or itself.
           </span>
           <Show when={msg()}><span class="set-desc">{msg()}</span></Show>
         </div>
@@ -82,19 +117,64 @@ export function Suspicious() {
               <span class="set-name">{check.name}</span>
               <span class="set-desc">{check.desc}</span>
             </div>
+            <Show when={check.auto}>
+              {(auto) => (
+                <AutoResponse
+                  label={check.name}
+                  on={checks()?.[auto()] ?? false}
+                  disabled={!checks() || !(checks()?.[check.id] ?? true)}
+                  choose={(on) => setAuto(auto(), on)}
+                />
+              )}
+            </Show>
             <button
               class="rocker"
               role="switch"
               aria-checked={checks()?.[check.id] ?? true}
               aria-label={check.name}
               disabled={!checks()}
-              onClick={() => void toggle(check.id)}
+              onClick={() => toggle(check.id)}
             >
               <span class="knob" />
             </button>
           </div>
         )}
       </For>
+      <div class="set-row sub">
+        <div class="set-meta">
+          <span class="set-name">Threat-feed hits</span>
+          <span class="set-desc">An app reaches an address, or looks up a domain, that an enabled threat feed lists.</span>
+        </div>
+        <AutoResponse
+          label="a threat feed"
+          on={checks()?.isolate_threat_feed ?? false}
+          disabled={!checks()}
+          choose={(on) => setAuto("isolate_threat_feed", on)}
+        />
+      </div>
+      <Show when={(checks()?.fine ?? []).length > 0}>
+        <div class="set-row sub">
+          <div class="set-meta">
+            <span class="set-name">Marked "This is fine"</span>
+            <span class="set-desc">These checks no longer flag these apps. Remove one to be warned again.</span>
+          </div>
+        </div>
+        <For each={checks()?.fine ?? []}>
+          {(fine) => (
+            <div class="set-row sub">
+              <div class="set-meta">
+                <span class="set-name">{fileName(fine.app)}</span>
+                <span class="set-desc">
+                  {CHECK_NAMES[fine.check]} · {fine.app}
+                </span>
+              </div>
+              <button class="btn" aria-label={`Remove "This is fine" for ${fileName(fine.app)}`} onClick={() => void unfine(fine)}>
+                <Icon name="x" /> Remove
+              </button>
+            </div>
+          )}
+        </For>
+      </Show>
     </div>
   );
 }
