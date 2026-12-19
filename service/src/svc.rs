@@ -3,8 +3,10 @@ use crate::server;
 use std::ffi::OsString;
 use std::sync::mpsc;
 use std::time::Duration;
+use windows::Win32::System::RemoteDesktop::WTSGetActiveConsoleSessionId;
 use windows_service::service::{
     ServiceControl, ServiceControlAccept, ServiceExitCode, ServiceState, ServiceStatus, ServiceType,
+    SessionChangeReason,
 };
 use windows_service::service_control_handler::{self, ServiceControlHandlerResult};
 use windows_service::{define_windows_service, service_dispatcher};
@@ -60,7 +62,16 @@ fn run_service() -> anyhow::Result<()> {
                 let _ = stop_tx.send(());
                 ServiceControlHandlerResult::NoError
             }
-            ServiceControl::Interrogate => ServiceControlHandlerResult::NoError,
+            // the console user's hive cannot unload while the proxy watch
+            // holds a key in it
+            ServiceControl::SessionChange(change)
+                if change.reason == SessionChangeReason::SessionLogoff
+                    && change.notification.session_id == unsafe { WTSGetActiveConsoleSessionId() } =>
+            {
+                crate::platform::release_user_hive();
+                ServiceControlHandlerResult::NoError
+            }
+            ServiceControl::Interrogate | ServiceControl::SessionChange(_) => ServiceControlHandlerResult::NoError,
             _ => ServiceControlHandlerResult::NotImplemented,
         }
     };
@@ -99,7 +110,7 @@ fn run_service() -> anyhow::Result<()> {
 
     status_handle.set_service_status(status(
         ServiceState::Running,
-        ServiceControlAccept::STOP | ServiceControlAccept::SHUTDOWN,
+        ServiceControlAccept::STOP | ServiceControlAccept::SHUTDOWN | ServiceControlAccept::SESSION_CHANGE,
         ServiceExitCode::Win32(0),
     ))?;
 

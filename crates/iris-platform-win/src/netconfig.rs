@@ -12,7 +12,7 @@ use windows::Win32::System::Registry::{
     KEY_NOTIFY, REG_NOTIFY_CHANGE_LAST_SET, REG_NOTIFY_CHANGE_NAME, REG_NOTIFY_THREAD_AGNOSTIC, RRF_RT_REG_DWORD,
     RRF_RT_REG_SZ,
 };
-use windows::Win32::System::Threading::{CreateEventW, WaitForMultipleObjects, INFINITE};
+use windows::Win32::System::Threading::{CreateEventW, SetEvent, WaitForMultipleObjects, INFINITE};
 
 /// labelled values, compared label by label between two reads
 pub type Settings = BTreeMap<String, String>;
@@ -67,17 +67,20 @@ impl Drop for RegWatch {
     }
 }
 
+/// block until one of `events` is signalled or `timeout` passes: the index of
+/// the one that fired, None on a timeout or when the wait itself fails
+fn wait_events(events: &[HANDLE], timeout: Option<Duration>) -> Option<usize> {
+    let millis = timeout.map_or(INFINITE, |timeout| timeout.as_millis().min(u128::from(INFINITE - 1)) as u32);
+    let result = unsafe { WaitForMultipleObjects(events, false, millis) };
+    let fired = result.0.wrapping_sub(WAIT_OBJECT_0.0) as usize;
+    (fired < events.len()).then_some(fired)
+}
+
 /// block until a watch fires or `timeout` passes, re-arming the one that
 /// fired. false on a timeout, or when the wait itself fails
 fn wait_any(watches: &[&RegWatch], timeout: Option<Duration>) -> bool {
     let events: Vec<HANDLE> = watches.iter().map(|watch| watch.event).collect();
-    let millis = timeout.map_or(INFINITE, |timeout| timeout.as_millis().min(u128::from(INFINITE - 1)) as u32);
-    let result = unsafe { WaitForMultipleObjects(&events, false, millis) };
-    let fired = result.0.wrapping_sub(WAIT_OBJECT_0.0) as usize;
-    match watches.get(fired) {
-        Some(watch) => watch.arm(),
-        None => false,
-    }
+    wait_events(&events, timeout).is_some_and(|fired| watches[fired].arm())
 }
 
 /// every connected adapter's DNS servers, keyed by its name
@@ -218,6 +221,20 @@ pub fn user_proxy(sid: &str) -> Settings {
     ])
 }
 
+/// the event [`release_user_hive`] signals, set once the proxy watch exists
+static RELEASE: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+
+/// let go of the watched user's registry hive: the service calls this when
+/// the console user starts signing out, since an open key under
+/// HKEY_USERS\<sid> holds up the profile unload
+pub fn release_user_hive() {
+    if let Some(event) = RELEASE.get() {
+        unsafe {
+            let _ = SetEvent(HANDLE(*event as *mut _));
+        }
+    }
+}
+
 /// wakes when the WinHTTP proxy, the desktop user's proxy, or the set of
 /// loaded user hives changes. a new hive under HKEY_USERS is how a sign-in or
 /// a user switch shows, so the user being watched follows the console
@@ -226,30 +243,61 @@ pub struct ProxyWatch {
     machine: RegWatch,
     hives: RegWatch,
     current: Option<(String, RegWatch)>,
+    /// a user signing out: not watched again until a hive loads or unloads
+    released: Option<String>,
 }
 
 impl ProxyWatch {
     /// `user` names the SID of whoever sits at the console, if anyone
     pub fn new(user: fn() -> Option<String>) -> Option<Self> {
+        let release = *RELEASE.get_or_init(|| {
+            unsafe { CreateEventW(None, false, false, PCWSTR::null()) }.map_or(0, |event| event.0 as usize)
+        });
+        if release == 0 {
+            return None;
+        }
         Some(ProxyWatch {
             user,
             machine: RegWatch::open(HKEY_LOCAL_MACHINE, WINHTTP_KEY, false)?,
             hives: RegWatch::open(HKEY_USERS, "", false)?,
             current: None,
+            released: None,
         })
     }
 
+    /// false only when the machine-wide watches fail. the user's own key going
+    /// away (a sign-out unloading the hive) is a change to read, not the end
     pub fn wait(&mut self, timeout: Option<Duration>) -> bool {
-        let mut watches = vec![&self.machine, &self.hives];
-        watches.extend(self.current.as_ref().map(|(_, watch)| watch));
-        wait_any(&watches, timeout)
+        // set before any ProxyWatch exists, and never closed
+        let release = HANDLE(RELEASE.get().copied().unwrap_or_default() as *mut _);
+        let mut events = vec![self.machine.event, self.hives.event, release];
+        events.extend(self.current.as_ref().map(|(_, watch)| watch.event));
+        match wait_events(&events, timeout) {
+            Some(0) => self.machine.arm(),
+            Some(1) => {
+                self.released = None;
+                self.hives.arm()
+            }
+            Some(2) => {
+                self.released = self.current.take().map(|(sid, _)| sid);
+                true
+            }
+            Some(_) => {
+                if self.current.as_ref().is_some_and(|(_, watch)| !watch.arm()) {
+                    self.current = None;
+                }
+                true
+            }
+            None => false,
+        }
     }
 
     /// the settings and the SID they belong to, empty with nobody at the console
     pub fn read(&mut self) -> (String, Settings) {
         let sid = (self.user)();
-        if self.current.as_ref().map(|(current, _)| current) != sid.as_ref() {
-            self.current = sid.as_ref().and_then(|sid| {
+        let watched = sid.as_ref().filter(|sid| self.released.as_ref() != Some(*sid));
+        if self.current.as_ref().map(|(current, _)| current) != watched {
+            self.current = watched.and_then(|sid| {
                 let watch = RegWatch::open(HKEY_USERS, &format!(r"{sid}\{USER_PROXY_KEY}"), false)?;
                 Some((sid.clone(), watch))
             });
@@ -274,5 +322,13 @@ mod tests {
         let user = user_proxy("S-1-5-21-0-0-0-0");
         assert_eq!(user.get("Proxy").map(String::as_str), Some("off"), "a hive that is not loaded reads as off");
         assert!(DnsWatch::new().is_some(), "the interface keys open for notify");
+    }
+
+    #[test]
+    fn a_released_hive_is_a_change_to_read_not_the_end_of_the_watch() {
+        let mut watch = ProxyWatch::new(|| None).expect("the machine keys open for notify");
+        release_user_hive();
+        assert!(watch.wait(Some(Duration::from_secs(5))), "the release wakes the watch and keeps it going");
+        assert_eq!(watch.read().0, "", "nobody at the console in this test");
     }
 }
