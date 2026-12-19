@@ -50,7 +50,7 @@ it("does not suppress a row when forgetting failed", async () => {
   const snapshot = Promise.withResolvers<unknown[]>();
   vi.mocked(invoke).mockReturnValueOnce(snapshot.promise).mockRejectedValueOnce(new Error("offline"));
   const read = refreshKnownApps();
-  await forgetKnownApp("/one");
+  await expect(forgetKnownApp("/one")).rejects.toThrow("offline");
   snapshot.resolve([app("/one")]);
   await read;
   expect(knownApps()).toEqual([app("/one")]);

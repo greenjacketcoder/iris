@@ -1,5 +1,6 @@
-import { createSignal } from "solid-js";
+import { createMemo, createRoot, createSignal } from "solid-js";
 import { invoke } from "./host";
+import { logUnlessOffline } from "./errors";
 import { fileName, pathKey } from "./path";
 
 export interface KnownApp {
@@ -13,10 +14,21 @@ export interface KnownApp {
 const [knownApps, setKnownApps] = createSignal<KnownApp[]>([]);
 export { knownApps };
 
+// built once per apps read, so a name per row is a lookup rather than a scan
+const namesByKey = createRoot(() =>
+  createMemo(() => {
+    const names = new Map<string, string | null>();
+    for (const app of knownApps()) {
+      const key = pathKey(app.app);
+      if (!names.has(key)) names.set(key, app.name);
+    }
+    return names;
+  }),
+);
+
 /// the name an app shows under, from its version info when the engine has seen it
 export function appName(path: string): string {
-  const key = pathKey(path);
-  return knownApps().find((app) => pathKey(app.app) === key)?.name ?? fileName(path);
+  return namesByKey().get(pathKey(path)) ?? fileName(path);
 }
 
 // A newer read supersedes the old one. Remember successful removals only
@@ -30,21 +42,18 @@ export async function refreshKnownApps(): Promise<void> {
     if (pendingRemovals !== removed) return;
     if (!Array.isArray(next)) return;
     setKnownApps(removed.size ? next.filter((app) => !removed.has(app.app)) : next);
-  } catch {
-    /* engine offline */
+  } catch (error) {
+    logUnlessOffline("list_apps", error);
   } finally {
     if (pendingRemovals === removed) pendingRemovals = undefined;
   }
 }
 
+// rejects with the engine's message, for the caller to show
 export async function forgetKnownApp(path: string): Promise<void> {
-  try {
-    await invoke("forget_app", { path });
-    pendingRemovals?.add(path);
-    setKnownApps((apps) => apps.filter((app) => app.app !== path));
-  } catch {
-    /* engine offline */
-  }
+  await invoke("forget_app", { path });
+  pendingRemovals?.add(path);
+  setKnownApps((apps) => apps.filter((app) => app.app !== path));
 }
 
 /// clear a whole group of apps in one engine round trip; returns how many went

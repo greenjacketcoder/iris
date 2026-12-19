@@ -256,8 +256,8 @@ Iris never phones home.
 - **Everything stays on your machine.** Traffic history, alerts, DNS lookups
   and rules live in a local SQLite database under `%ProgramData%\Iris`.
 - **Lookups are local.** Country data comes from a database bundled with the
-  engine. Host names come from the lookups Windows already made; Iris sends no
-  DNS queries of its own.
+  engine. Host names come only from the lookups Windows already made; Iris sends no
+  DNS queries of its own, not even reverse lookups.
 
 **Threat-feed refresh (off by default).** If you turn on Threats, Threat
 feeds, Refresh the lists daily, the engine downloads only these lists, about

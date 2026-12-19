@@ -1,4 +1,4 @@
-import { createResource, createSignal, For, Match, onCleanup, onMount, Show, Switch, type JSX } from "solid-js";
+import { createResource, createSignal, For, Match, onMount, Show, Switch, type JSX } from "solid-js";
 import { invoke } from "../lib/host";
 import { appName } from "../lib/apps";
 import type { Alert } from "../lib/alerts";
@@ -19,6 +19,7 @@ import {
   type HostSort,
 } from "../lib/drill";
 import { AppIcon } from "./AppIcon";
+import { closeOnEscape } from "../lib/escape";
 import { Icon } from "./Icon";
 
 interface Part<T> {
@@ -45,36 +46,36 @@ const More = (props: { hidden: number }) => (
 );
 
 // the side panel for one moment of the graph or one app's hosts. Esc closes it
-// and focus returns to whatever opened it
+// and focus returns to whatever opened it. a new moment or app of the same
+// kind updates the open view in place, keeping focus and scroll
 export function DrillPanel() {
-  onMount(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && drill()) closeDrill();
-    };
-    window.addEventListener("keydown", onKey);
-    onCleanup(() => window.removeEventListener("keydown", onKey));
-  });
+  const moment = () => {
+    const d = drill();
+    return d?.kind === "moment" ? d : undefined;
+  };
+  const app = () => {
+    const d = drill();
+    return d?.kind === "app" ? d : undefined;
+  };
   return (
-    <Show when={drill()} keyed>
-      {(d) => (
-        <Switch>
-          <Match when={d.kind === "moment" && d}>
-            {(m) => <MomentView from={m().from} to={m().to} granularity={m().granularity} />}
-          </Match>
-          <Match when={d.kind === "app" && d}>
-            {(a) => <HostHistoryView path={a().path} back={a().back} />}
-          </Match>
-        </Switch>
-      )}
-    </Show>
+    <Switch>
+      <Match when={moment()}>
+        {(m) => <MomentView from={m().from} to={m().to} granularity={m().granularity} />}
+      </Match>
+      <Match when={app()}>
+        {(a) => <HostHistoryView path={a().path} back={a().back} />}
+      </Match>
+    </Switch>
   );
 }
 
 function Frame(props: { title: string; sub: string; back?: Drill; children: JSX.Element; wide?: boolean }) {
   let close!: HTMLButtonElement;
+  let panel: HTMLElement | undefined;
+  closeOnEscape(() => panel, closeDrill);
   onMount(() => close.focus());
   return (
-    <aside class="details drill" classList={{ wide: props.wide }} role="dialog" aria-labelledby="drill-title">
+    <aside ref={panel} class="details drill" classList={{ wide: props.wide }} role="complementary" aria-labelledby="drill-title">
       <div class="details-head">
         <Show when={props.back}>
           {(back) => (
