@@ -97,7 +97,7 @@ export function Graph() {
   };
   const today = () => isoDay(Date.now());
   const yesterday = () => {
-    const d = new Date();
+    const d = new Date(Date.now());
     d.setDate(d.getDate() - 1);
     return isoDay(d.getTime());
   };
