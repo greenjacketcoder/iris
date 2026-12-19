@@ -6,7 +6,6 @@ mod clock;
 mod elevate;
 mod icon;
 mod ipc;
-mod net;
 mod notify;
 mod prefs;
 mod prompt;
@@ -161,7 +160,7 @@ const MAIN_COMMANDS: &[&str] = &[
     "list_proposals",
     "reject_proposal",
     "get_plugin_panel",
-    "reverse_dns",
+    "host_names",
     "install_service",
     "uninstall_service",
     "reset_outbound",
@@ -511,7 +510,10 @@ fn commands(app: ceri::App) -> ceri::App {
             "get_plugin_panel",
             ceri::command!(|id: String| wait(ipc::get_plugin_panel(id))),
         )
-        .blocking_json_command("reverse_dns", ceri::command!(|ip: String| wait(net::reverse_dns(ip))))
+        .blocking_json_command(
+            "host_names",
+            ceri::command!(|addrs: Vec<std::net::IpAddr>| wait(ipc::host_names(addrs))),
+        )
         .blocking_json_command("install_service", ceri::command!(|| wait(svcctl::install_service())))
         .blocking_json_command("uninstall_service", ceri::command!(|| wait(svcctl::uninstall_service())))
         .blocking_json_command("reset_outbound", ceri::command!(|| wait(svcctl::reset_outbound())))

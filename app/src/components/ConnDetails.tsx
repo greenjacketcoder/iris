@@ -1,29 +1,28 @@
-import { createEffect, createMemo, createResource, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createResource, createSignal, For, Show } from "solid-js";
 import { invoke, openUrl } from "../lib/host";
 import { Icon } from "./Icon";
+import { closeOnEscape } from "../lib/escape";
 import { engine, fetchEnrichment, type Annotation, type Conn } from "../lib/engine";
 
 // the connection detail drawer: properties + tools for one connection, opened by
 // clicking a connection row. rules are handled in Protect, so this omits them.
 export function ConnDetails(props: { app: string; conn: Conn; onClose: () => void }) {
-  const [rdns] = createResource(
-    () => props.conn.remote.addr,
-    // a failed lookup (engine offline, ipv6, command error) must not throw in
-    // render and take down the whole ui; fall back to unresolved like a miss
-    (ip) => invoke<string | null>("reverse_dns", { ip }).catch(() => null),
+  // the name Iris saw this address looked up as, from the engine's DNS log;
+  // Iris never sends a lookup of its own. offline or unknown shows the address
+  const [loggedName] = createResource(
+    () => (props.conn.host ? undefined : props.conn.remote.addr),
+    (ip) =>
+      invoke<Array<string | null>>("host_names", { addrs: [ip] })
+        .then((names) => names[0] ?? null)
+        .catch(() => null),
   );
   // pull any cached engine annotations for this endpoint; live pushes keep the
   // store current while the drawer is open
   createEffect(() => {
     fetchEnrichment([props.conn.remote.addr]);
   });
-  onMount(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") props.onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    onCleanup(() => window.removeEventListener("keydown", onKey));
-  });
+  let panel: HTMLElement | undefined;
+  closeOnEscape(() => panel, () => props.onClose());
 
   const annotations = createMemo(() => engine.annotationsFor(props.conn.remote.addr));
   const annText = (a: Annotation): string => {
@@ -79,7 +78,7 @@ export function ConnDetails(props: { app: string; conn: Conn; onClose: () => voi
   );
 
   return (
-    <aside class="details">
+    <aside class="details" ref={panel}>
       <div class="details-head">
         <span class="dir">{props.conn.direction === "outbound" ? "↗" : "↘"}</span>
         <div class="titles">
@@ -94,16 +93,10 @@ export function ConnDetails(props: { app: string; conn: Conn; onClose: () => voi
       <div class="props">
         <div class="plabel">Connection properties</div>
         {row("Protocol", props.conn.remote.protocol.toUpperCase())}
-        {row("Host", props.conn.host ?? <span class="unresolved">Unknown</span>)}
+        {row("Host", props.conn.host ?? loggedName() ?? props.conn.remote.addr)}
         {row("Local port", `:${props.conn.local_port}`)}
         {row("Remote address", props.conn.remote.addr)}
         {row("Remote port", props.conn.remote.port)}
-        {row(
-          "Reverse DNS",
-          <Show when={!rdns.loading} fallback={<span class="resolving">resolving…</span>}>
-            {rdns() ?? <span class="unresolved">Unresolved</span>}
-          </Show>,
-        )}
         <For each={annotations()}>
           {(a) => (
             <div class="prow" classList={{ warn: a.severity === "warn", danger: a.severity === "danger" }}>

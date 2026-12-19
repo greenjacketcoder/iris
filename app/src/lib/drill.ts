@@ -49,7 +49,8 @@ export function showDrill(next: Drill) {
 
 export function closeDrill() {
   setDrill(null);
-  opener?.focus?.();
+  // the opener may have left the page (a re-rendered row, another tab)
+  if (opener?.isConnected) opener.focus();
   opener = null;
 }
 

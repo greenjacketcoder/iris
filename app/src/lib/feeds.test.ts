@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ageText, batchEntries, describeLookup, feedAlertTarget, isAddress, isStale, LOOKUP_BATCH_MAX, lookupRows, type Feed } from "./feeds";
-import type { Alert } from "./alerts";
+import type { Alert, Flagged, WatchReason } from "./alerts";
 
 const plugin = (source: string, message: string): Alert => ({
   id: 1,
@@ -58,34 +58,31 @@ describe("describeLookup", () => {
 });
 
 describe("feedAlertTarget", () => {
-  it("finds the address in both directions of a threat-feed block", () => {
-    expect(feedAlertTarget(plugin("Threat feed", "Blocked bot.exe from reaching 198.51.100.7, an address on a threat feed"))).toBe(
-      "198.51.100.7",
-    );
-    expect(feedAlertTarget(plugin("Threat feed", "Blocked 2001:db8::1, an address on a threat feed, from reaching svc.exe"))).toBe(
-      "2001:db8::1",
-    );
+  const watch = (reason: WatchReason, detail: Partial<Flagged> | null): Alert => ({
+    id: 2,
+    at_ms: 1,
+    acknowledged: false,
+    kind: {
+      kind: "watch",
+      reason,
+      app: "c:\\apps\\bot.exe",
+      message: "wording the button must not depend on",
+      detail: detail && { addr: null, remote_port: null, local_port: null, host: null, isolated_until: null, not_isolated: null, ...detail },
+    },
   });
 
-  it("finds the host a domain-feed alert names", () => {
-    expect(
-      feedAlertTarget(plugin("Threat feed (domain)", "bot.exe looked up cdn.evil.example.com, which is on Botvrij.eu domains (listed as evil.example.com)")),
-    ).toBe("cdn.evil.example.com");
+  it("reads the flagged address or host from the alert's detail", () => {
+    expect(feedAlertTarget(watch("threat_feed", { addr: "2001:db8::1", remote_port: 443 }))).toBe("2001:db8::1");
+    expect(feedAlertTarget(watch("threat_feed_domain", { host: "cdn.evil.example.com" }))).toBe("cdn.evil.example.com");
     expect(isAddress("cdn.evil.example.com")).toBe(false);
     expect(isAddress("198.51.100.0/24")).toBe(true);
     expect(isAddress("2001:db8::1")).toBe(true);
   });
 
-  it("ignores other plugin alerts and unknown wording", () => {
-    expect(feedAlertTarget(plugin("Watchlist", "Blocked bot.exe from reaching 198.51.100.7, an address on a threat feed"))).toBeNull();
-    expect(feedAlertTarget(plugin("Threat feed", "something else"))).toBeNull();
-    const watch: Alert = {
-      id: 2,
-      at_ms: 1,
-      acknowledged: false,
-      kind: { kind: "watch", reason: "threat_feed", app: "c:\\apps\\bot.exe", message: "Blocked bot.exe from reaching 198.51.100.7, an address on a threat feed" },
-    };
-    expect(feedAlertTarget(watch)).toBe("198.51.100.7");
+  it("ignores other alerts and alerts without a detail", () => {
+    expect(feedAlertTarget(watch("beaconing", { addr: "198.51.100.7" }))).toBeNull();
+    expect(feedAlertTarget(watch("threat_feed", null))).toBeNull();
+    expect(feedAlertTarget(plugin("Threat feed", "Blocked bot.exe from reaching 198.51.100.7, an address on a threat feed"))).toBeNull();
   });
 });
 

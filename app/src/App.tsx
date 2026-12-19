@@ -1,5 +1,6 @@
-import { createEffect, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { createEffect, createSignal, For, on, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { invoke, listen } from "./lib/host";
+import { logUnlessOffline } from "./lib/errors";
 import { Titlebar } from "./components/Titlebar";
 import { Icon } from "./components/Icon";
 import { createTheme } from "./lib/theme";
@@ -18,6 +19,7 @@ import { Plugins } from "./tabs/Plugins";
 import { Settings } from "./tabs/Settings";
 import { PanelView } from "./components/PanelView";
 import { DrillPanel } from "./components/DrillPanel";
+import { closeDrill } from "./lib/drill";
 import { panelPlugins, refreshPlugins } from "./lib/plugins";
 
 interface Tab {
@@ -81,10 +83,10 @@ export function App() {
     const liveView = tab() === "activity" || tab() === "graph";
     const cadenceMs = liveView ? 1000 : 4000;
     setTickCadence(cadenceMs);
-    void invoke("set_tick_details", {
+    invoke("set_tick_details", {
       enabled: tab() === "activity" && activityExpanded(),
       cadenceMs,
-    });
+    }).catch((error) => logUnlessOffline("set_tick_details", error));
   });
 
   onMount(() => {
@@ -97,6 +99,9 @@ export function App() {
     openAlerts();
     void listen("open-alerts", openAlerts);
   });
+
+  // the drill panel belongs to the view that opened it
+  createEffect(on(tab, () => closeDrill(), { defer: true }));
 
   // the tab list depends on the plugin catalog, so load it with the engine
   createEffect(() => {

@@ -1,5 +1,6 @@
 import { createSignal } from "solid-js";
 import { invoke } from "./host";
+import { logUnlessOffline } from "./errors";
 import { refreshRules, type Rule } from "./rules";
 
 // a rule a plugin suggested. nothing is enforced until the user accepts, which
@@ -31,8 +32,8 @@ export async function refreshProposals(): Promise<void> {
       ...current.filter((p) => pushed.has(p.id)),
       ...next.filter((p) => !pushed.has(p.id)),
     ] : next);
-  } catch {
-    /* engine offline */
+  } catch (error) {
+    logUnlessOffline("list_proposals", error);
   } finally {
     if (pendingPushes === pushed) pendingPushes = undefined;
   }
