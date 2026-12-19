@@ -47,7 +47,6 @@ export function BandwidthGraph(props: {
       const line = style.getPropertyValue("--line").trim() || "#262626";
       const steel = style.getPropertyValue("--steel").trim() || "#d6d6d6";
 
-      // grid: horizontal divisions + faint verticals
       ctx.strokeStyle = line;
       ctx.lineWidth = 1;
       const rows = 4;
@@ -71,7 +70,6 @@ export function BandwidthGraph(props: {
       ctx.globalAlpha = 1;
 
       if (samples.length < 2) {
-        // idle: a plain baseline and a short note
         const deep = style.getPropertyValue("--steel-deep").trim() || "#6f6f6f";
         const faint = style.getPropertyValue("--faint").trim() || "#8a8a8a";
         ctx.strokeStyle = deep;
@@ -88,7 +86,6 @@ export function BandwidthGraph(props: {
         return;
       }
 
-      // live: scale to the peak in view, plot received (filled) + sent (line)
       const n = samples.length;
       let peak = 1;
       for (let i = 0; i < n; i++) {
@@ -97,7 +94,6 @@ export function BandwidthGraph(props: {
       const x = (i: number) => (i / (n - 1)) * w;
       const y = (v: number) => h - (v / peak) * (h - 4) - 1;
 
-      // received: a flat steel area under a solid line
       ctx.beginPath();
       ctx.moveTo(0, h);
       samples.forEach((s, i) => ctx.lineTo(x(i), y(s.recv)));

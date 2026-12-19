@@ -4,8 +4,7 @@ import { Icon } from "./Icon";
 import { closeOnEscape } from "../lib/escape";
 import { engine, fetchEnrichment, type Annotation, type Conn } from "../lib/engine";
 
-// the connection detail drawer: properties + tools for one connection, opened by
-// clicking a connection row. rules are handled in Protect, so this omits them.
+// the connection detail drawer: properties and tools for one connection
 export function ConnDetails(props: { app: string; conn: Conn; onClose: () => void }) {
   // the name Iris saw this address looked up as, from the engine's DNS log;
   // Iris never sends a lookup of its own. offline or unknown shows the address

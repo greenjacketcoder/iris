@@ -92,8 +92,7 @@ it("reuses unchanged name order but breaks ties in the latest stream order", () 
     setApps(initial());
     expect(names).not.toHaveBeenCalled();
 
-    // The old permutation would put /a first. Both names now collate
-    // equally, so the stream's /z must come first, with its fresh data.
+    // both names collate equally, so stream order wins: /z first, with its fresh data
     setApps([sample("/z", 3, "same"), sample("/a", 4, "same")]);
     expect(rows().map((r) => r.cells[6].textContent)).toEqual(["3", "4"]);
     setApps([sample("/a", 5, "same"), sample("/z", 6, "same")]);
