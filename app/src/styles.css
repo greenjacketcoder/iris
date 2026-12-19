@@ -1359,12 +1359,6 @@ html {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.resolving {
-  color: var(--faint);
-}
-.unresolved {
-  color: var(--faint);
-}
 /* engine annotation rows: severity tints the value, links stay understated */
 .prow.warn .pv {
   color: var(--steel);
