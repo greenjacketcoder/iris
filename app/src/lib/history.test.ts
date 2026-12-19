@@ -66,6 +66,8 @@ describe("history queries", () => {
     const alert = (id: number): Alert => ({ id, at_ms: id, acknowledged: true, kind: { kind: "plugin", source: "p", message: `m${id}` } });
     vi.mocked(invoke).mockImplementation(async (command, args) => {
       if (command === "save_download") return "C:\\Downloads\\iris-alerts.csv";
+      // other commands (app display names) are not part of this test
+      if (command !== "search_history") return undefined;
       const { offset } = (args as { query: { offset: number } }).query;
       return offset === 0 ? { entries: [{ alert: alert(2) }], more: true } : { entries: [{ alert: alert(1) }], more: false };
     });
