@@ -19,8 +19,48 @@ and keeps a history of how much each one uses. Nothing leaves your machine.
 </div>
 
 <p align="center">
-  <img src="docs/activity.png" alt="Activity: live per-app traffic" width="820"><br>
-  <img src="docs/graph.png" alt="Graph: bandwidth over time, per adapter" width="820">
+  <img src="docs/protect.png" alt="Protect: every app with its internet switch and inbound and outbound rules" width="820"><br>
+  <sub>Protect: every app, its internet switch, and its inbound and outbound rules</sub>
+</p>
+
+<p align="center">
+  <img src="docs/activity.png" alt="Activity: live per-app traffic, one app expanded to its processes" width="820"><br>
+  <sub>Activity: live traffic per app, down to each process</sub>
+</p>
+
+<p align="center">
+  <img src="docs/graph.png" alt="Graph: download and upload over time, per adapter" width="820"><br>
+  <sub>Graph: download and upload over time, per adapter</sub>
+</p>
+
+<p align="center">
+  <img src="docs/usage.png" alt="Usage: data plan, totals per adapter and per app" width="820"><br>
+  <sub>Usage: the data plan and what each app used</sub>
+</p>
+
+<p align="center">
+  <img src="docs/alerts.png" alt="Alerts: new apps, threat-feed blocks and suspicious behaviour" width="820"><br>
+  <sub>Alerts: new apps, threat-feed blocks and suspicious behaviour</sub>
+</p>
+
+<p align="center">
+  <img src="docs/threats.png" alt="Threats: look up an address and manage the threat feeds" width="820"><br>
+  <sub>Threats: look up an address and switch the threat feeds</sub>
+</p>
+
+<p align="center">
+  <img src="docs/settings.png" alt="Settings: display and notification options" width="820"><br>
+  <sub>Settings</sub>
+</p>
+
+<p align="center">
+  <img src="docs/notifications.png" alt="Notification cards: a threat-feed block above a card for three new apps" width="452"><br>
+  <sub>Notification cards: urgent ones stay on top; new apps are grouped into one card</sub>
+</p>
+
+<p align="center">
+  <img src="docs/protect-light.png" alt="Protect in the light theme" width="820"><br>
+  <sub>The light theme</sub>
 </p>
 
 ---
