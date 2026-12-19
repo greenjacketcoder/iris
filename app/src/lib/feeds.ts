@@ -111,18 +111,9 @@ export const isAddress = (entry: string): boolean => /^[\d.]+(\/\d+)?$/.test(ent
 
 export const removeException = (entry: string) => invoke("feed_exception", { add: false, entry });
 
-// the address or host a threat-feed alert names, for its "Allow" button.
-// shortcut: reads the engine's own wording (monitor.rs feed_alerts); move to a
-// structured alert kind if that wording ever has to change
+// the address or host a threat-feed alert names, for its "Allow" button
 export function feedAlertTarget(alert: Alert): string | null {
   const k = alert.kind;
-  const feed =
-    (k.kind === "plugin" && k.source.startsWith("Threat feed")) ||
-    (k.kind === "watch" && (k.reason === "threat_feed" || k.reason === "threat_feed_domain"));
-  if (!feed) return null;
-  const m =
-    /from reaching (\S+), an address on a threat feed$/.exec(k.message) ??
-    /^Blocked (\S+), an address on a threat feed,/.exec(k.message) ??
-    /looked up (\S+), which is on /.exec(k.message);
-  return m ? m[1] : null;
+  if (k.kind !== "watch" || (k.reason !== "threat_feed" && k.reason !== "threat_feed_domain")) return null;
+  return k.detail?.addr ?? k.detail?.host ?? null;
 }

@@ -11,6 +11,7 @@ Windows-only, privacy-first fork of [zeo/iris](https://github.com/zeo/iris); eve
 ### Removed
 - Linux support: the platform crate, the systemd host, and the Linux CI and release jobs.
 - The automatic update check and install, which ran the original project's installer against its release feed. Out of the box Iris makes no network requests; the only one is the threat-feed refresh, off unless you turn it on. Settings, Check for updates opens this repository's Releases page.
+- The reverse DNS lookup in connection details. It sent a DNS query of its own for each connection you opened. The Host row now shows the name from Iris's own DNS log, or the address.
 
 ### Added
 - A quiet first day: for 24 hours after a fresh install, new apps go to Alerts without a card, and one card says why. Settings can end it early.
@@ -49,6 +50,12 @@ Windows-only, privacy-first fork of [zeo/iris](https://github.com/zeo/iris); eve
 - Per-app host history: every host and address an app has talked to, with first seen, last seen and total data, sortable by each column. Open it from an app in Protect, Usage or the graph's side panel.
 
 ### Fixed
+- Allow and Block on a card always act on the app that card shows. A new card arriving could shift the others, so a click could land on a different app.
+- Clearing a History setting box no longer saves the minimum (which deleted history). An empty or unreadable value puts the saved one back.
+- Esc closes only the topmost side panel, and does nothing while you type in a search or date box. The graph's side panel closes when you switch tabs, and picking another point updates it without moving focus.
+- Allow on a threat-feed alert reads the address or host from the alert itself, not from its wording.
+- A failed read now shows its error in the setting it belongs to, or in the log, instead of looking like an offline engine. Removing an app from Protect shows why when it fails.
+- The card window refits once per change instead of once per card.
 - The card window is sized to the cards it shows, measured by the page, rather than a full card's height per card. It refits when a card grows or shrinks in place, and the click-through region is reapplied after each resize (#14).
 - Cards follow the app theme (System, Dark or Light), including changes made while a card is on screen.
 - Opening Iris no longer re-raises cards for alerts already seen. Pending decisions come back only in Ask mode, and the startup summary counts only alerts newer than the last one announced.
@@ -64,6 +71,9 @@ Windows-only, privacy-first fork of [zeo/iris](https://github.com/zeo/iris); eve
 - A fresh install starts in Notify mode instead of Ask. Ask held every connection on the machine, DNS included, until each app was answered, which cut off the network on first start.
 - The connection sampler locks the DNS map once per tick instead of once per socket.
 - The data-cap poll pauses while the window is hidden.
+- A minimised window gets no live updates; they resume when it shows again.
+- History shows at most 1,000 rows, then asks for a narrower search.
+- A smaller app: the unused web parts of the browser engine (WebGPU, audio and video, WebCodecs) are left out, and only the Latin fonts in one format are bundled.
 - Notifications: Allow and Block cards appear only in Ask mode; in Notify and Lockdown a first connection is a plain notice that says it already happened. Apps seen for the first time within a few seconds share one card ("5 apps connected for the first time"), at most one new card a minute, updated in place while it shows. Suspicious and threat-feed cards rank above others, keep a slot, and carry a red mark; up to six cards queue. Cards name apps without the path or ".exe", fade out before they close, and have larger hit areas.
 - New app icon: an aperture of six blades on a dark tile, with a 16-pixel variant for small sizes. The source SVGs sit beside the icons.
 - The engine protocol is now version 22; the app and the engine must be updated together.

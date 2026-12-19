@@ -1,5 +1,6 @@
 import { createSignal } from "solid-js";
 import { invoke, listen } from "./host";
+import { logUnlessOffline } from "./errors";
 import { fileName } from "./path";
 import { engine } from "./engine";
 import type { FirewallMode } from "./rules";
@@ -235,8 +236,8 @@ export function initAlerts() {
 export async function refreshAlerts(): Promise<void> {
   try {
     setAlerts(await invoke<Alert[]>("list_alerts", { unackedOnly: false }));
-  } catch {
-    /* offline */
+  } catch (error) {
+    logUnlessOffline("list_alerts", error);
   }
 }
 
@@ -244,8 +245,8 @@ export async function ackAlert(id: number): Promise<void> {
   try {
     await invoke("ack_alert", { id });
     setAlerts((a) => a.map((x) => (x.id === id ? read(x) : x)));
-  } catch {
-    /* offline */
+  } catch (error) {
+    logUnlessOffline("ack_alert", error);
   }
 }
 

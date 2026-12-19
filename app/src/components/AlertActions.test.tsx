@@ -7,7 +7,7 @@ import { refreshRules } from "../lib/rules";
 import { AlertActions } from "./AlertActions";
 import { Suspicious } from "../tabs/Suspicious";
 
-vi.mock("../lib/host", () => ({ invoke: vi.fn(async () => null), listen: vi.fn() }));
+vi.mock("../lib/host", () => ({ invoke: vi.fn(async (name: string) => (name === "list_rules" ? [] : null)), listen: vi.fn() }));
 
 const BOT = "C:\\Apps\\bot.exe";
 
@@ -35,7 +35,8 @@ const calls = () => vi.mocked(invoke).mock.calls.map(([name, args]) => [name, ar
 
 afterEach(() => {
   vi.mocked(invoke).mockReset();
-  vi.mocked(invoke).mockImplementation(async () => null);
+  // a list read answers an empty list, as the engine does with nothing stored
+  vi.mocked(invoke).mockImplementation(async (name) => (name === "list_rules" ? [] : null));
 });
 
 describe("which actions an alert offers", () => {
@@ -142,7 +143,7 @@ describe("what each action calls", () => {
   });
 
   it("blocks each address a DNS name resolved to", async () => {
-    vi.mocked(invoke).mockImplementation(async (name) => (name === "host_addresses" ? ["198.51.100.1", "198.51.100.2"] : null));
+    vi.mocked(invoke).mockImplementation(async (name) => (name === "host_addresses" ? ["198.51.100.1", "198.51.100.2"] : name === "list_rules" ? [] : null));
     await press(alert("dns_flood", { host: "tunnel.example" }), "Block the address it resolved to");
     expect(calls()).toContainEqual(["host_addresses", { host: "tunnel.example" }]);
     expect(calls().filter(([name]) => name === "address_block")).toEqual([
@@ -158,7 +159,7 @@ describe("what each action calls", () => {
 
   it("marks the app fine for that one check through set_heuristics", async () => {
     const current = { bad_port: true, beaconing: true, dns_long_label: true, dns_random: true, dns_flood: true, quiet_localhost: false, fine: [], isolate_bad_port: false, isolate_threat_feed: false };
-    vi.mocked(invoke).mockImplementation(async (name) => (name === "heuristics" ? current : null));
+    vi.mocked(invoke).mockImplementation(async (name) => (name === "heuristics" ? current : name === "list_rules" ? [] : null));
     await press(port, "This is fine");
     expect(calls()).toContainEqual(["set_heuristics", { heuristics: { ...current, fine: [{ app: BOT, check: "suspicious_port" }] } }]);
   });
@@ -178,7 +179,7 @@ describe("Threats > Suspicious behaviour", () => {
   };
 
   it("offers auto-isolation only for known-bad ports and threat feeds, off by default", async () => {
-    vi.mocked(invoke).mockImplementation(async (name) => (name === "heuristics" ? heuristics : null));
+    vi.mocked(invoke).mockImplementation(async (name) => (name === "heuristics" ? heuristics : name === "list_rules" ? [] : null));
     const host = document.body.appendChild(document.createElement("div"));
     const dispose = render(Suspicious, host);
     try {
@@ -196,7 +197,7 @@ describe("Threats > Suspicious behaviour", () => {
   });
 
   it("lists the apps marked fine and removes one", async () => {
-    vi.mocked(invoke).mockImplementation(async (name) => (name === "heuristics" ? heuristics : null));
+    vi.mocked(invoke).mockImplementation(async (name) => (name === "heuristics" ? heuristics : name === "list_rules" ? [] : null));
     const host = document.body.appendChild(document.createElement("div"));
     const dispose = render(Suspicious, host);
     try {

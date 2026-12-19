@@ -1,6 +1,7 @@
 import { createSignal, For, onMount, Show } from "solid-js";
 import { Icon } from "../components/Icon";
 import { fileName } from "../lib/path";
+import { shownUnlessOffline } from "../lib/errors";
 import { CHECK_NAMES, getHeuristics, removeFine, setHeuristics, type Heuristics } from "../lib/respond";
 
 type Switch = "bad_port" | "beaconing" | "dns_long_label" | "dns_random" | "dns_flood";
@@ -62,8 +63,8 @@ export function Suspicious() {
   onMount(async () => {
     try {
       setChecks(await getHeuristics());
-    } catch {
-      /* engine offline */
+    } catch (error) {
+      setMsg(shownUnlessOffline(error));
     }
   });
   const change = async (next: Heuristics) => {

@@ -204,6 +204,8 @@ export function initEngine() {
   });
 
   listen<StatsTick>("engine-tick", (e) => {
+    // a minimised window draws nothing; the next tick after it shows catches up
+    if (document.hidden) return;
     const t = e.payload;
     batch(() => {
       // an out-of-order stamp (wall clock stepped back after sleep) must still
