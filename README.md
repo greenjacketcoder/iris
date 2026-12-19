@@ -196,10 +196,16 @@ iris-engine.exe --clear-firewall
   Iris itself are never isolated.
 - **Triage**: mark alerts new, resolved or ignored, and filter by state.
   Reading an alert resolves it.
-- **DNS log**: which app looked up which host name, when, and how often, kept
-  30 days.
+- **DNS log**: which app looked up which host name, when, and how often.
 - **Search**: filter alerts, blocked connections and DNS lookups by text and
   date range.
+- **History**: one search across every stored alert, blocked connection and
+  DNS lookup, by app, path, host or address, with a date range and Load more.
+  Alerts export to CSV. History is kept 90 days by default, and the database
+  is capped at 500 MB; change both in Settings, History.
+- **Diagnostics**: Settings shows the database size, row counts and the end of
+  the engine log, and copies them for a bug report with user names, profile
+  paths and host names taken out. Nothing is sent anywhere.
 
 Rules back up to a JSON file and restore from one. To watch addresses, put one
 IP or CIDR per line (with `#` comments) in `%ProgramData%\Iris\watchlist.txt`.
@@ -214,6 +220,7 @@ IP or CIDR per line (with `#` comments) in `%ProgramData%\Iris\watchlist.txt`.
 | Domain feeds | **Built, not yet run on a live engine.** Alert only, no blocking. URLhaus is import-only: abuse.ch exports need a personal Auth-Key since October 2026 |
 | Suspicious behaviour | **Built, not yet run on a live engine.** Heuristics unit-tested with sample traffic; false-positive rate on real traffic unknown |
 | Alert triage, feed lookup, range export | **Built, not yet run on a live engine** |
+| History search, retention, alert CSV, diagnostics | **Built, not yet run on a live engine.** Search, pruning, CSV escaping and log redaction are unit-tested |
 | DNS log | **Built, not yet run on a live engine.** Unverified that Windows reports the asking app rather than its DNS service |
 | Updates | Manual only: Check for updates opens the Releases page |
 
