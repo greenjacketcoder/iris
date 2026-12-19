@@ -8,6 +8,7 @@ use iris_core::{
     NetworkIdentity, PortRange, Profile, ProfileState, Quota, QuotaAction, QuotaLimit, Rule, RuleAction,
     RuleLifetime, RuleScope, StoredRule, WatchReason,
 };
+use crate::durable::{load, load_or_default, write_with_backup, Loaded};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -25,41 +26,6 @@ struct Persisted {
     id: i64,
     rule: Rule,
     enabled: bool,
-}
-
-/// outcome of reading the rules file, keeping "no file yet" distinct from "file
-/// present but unreadable" so a corrupt file never masquerades as an empty rule
-/// set and silently drops all firewall enforcement.
-enum Loaded {
-    Empty,
-    Rules(Vec<Persisted>),
-    Corrupt,
-}
-
-fn load_persisted(path: &Path) -> Loaded {
-    match std::fs::read_to_string(path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Loaded::Empty,
-        Err(e) => {
-            tracing::error!("cannot read rules file {}: {e}", path.display());
-            Loaded::Corrupt
-        }
-        Ok(s) if s.trim().is_empty() => Loaded::Empty,
-        Ok(s) => match serde_json::from_str::<Vec<Persisted>>(&s) {
-            Ok(v) => Loaded::Rules(v),
-            Err(e) => {
-                tracing::error!("rules file {} is corrupt: {e}", path.display());
-                Loaded::Corrupt
-            }
-        },
-    }
-}
-
-fn back_up_corrupt(path: &Path) {
-    let bak = path.with_extension("json.corrupt");
-    match std::fs::rename(path, &bak) {
-        Ok(()) => tracing::warn!("moved corrupt rules file to {}", bak.display()),
-        Err(e) => tracing::error!("could not set aside corrupt rules file: {e}"),
-    }
 }
 
 pub struct RuleStore {
@@ -99,22 +65,7 @@ fn profiles_path(rules: &Path) -> PathBuf {
 }
 
 fn load_profiles(rules: &Path) -> SavedProfiles {
-    std::fs::read_to_string(profiles_path(rules))
-        .ok()
-        .and_then(|json| serde_json::from_str(&json).ok())
-        .unwrap_or_default()
-}
-
-/// write json beside the rules file through a temp file, so a crash mid-write
-/// never leaves a truncated one behind
-pub(crate) fn write_atomic(path: &Path, json: &[u8]) -> anyhow::Result<()> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, json)?;
-    std::fs::rename(&tmp, path)?;
-    Ok(())
+    load_or_default(&profiles_path(rules), "network profiles")
 }
 
 #[cfg(all(has_platform, not(test)))]
@@ -127,7 +78,6 @@ fn current_network() -> Option<NetworkIdentity> {
     None
 }
 
-/// the saved mode, or the notify default when none was saved or it is unreadable
 /// whether a feed exception is an address or network. only those change the
 /// firewall's feed filters; a domain exception only quiets domain-feed alerts
 fn is_range_exception(entry: &str) -> bool {
@@ -140,22 +90,26 @@ fn heuristics_path(rules: &Path) -> PathBuf {
 
 /// the saved suspicious-behaviour switches, or all on
 fn load_heuristics(rules: &Path) -> iris_core::Heuristics {
-    std::fs::read_to_string(heuristics_path(rules))
-        .ok()
-        .and_then(|json| serde_json::from_str(&json).ok())
-        .unwrap_or_default()
+    load_or_default(&heuristics_path(rules), "suspicious behaviour settings")
 }
 
+/// the saved mode, or the notify default on a fresh install. a damaged file
+/// with no good backup falls back to ask: guessing notify could silently
+/// downgrade a machine the user had set to ask or lockdown
 fn load_mode(rules: &Path) -> FirewallMode {
-    std::fs::read_to_string(mode_path(rules))
-        .ok()
-        .and_then(|json| serde_json::from_str(&json).ok())
-        .unwrap_or_default()
+    match load(&mode_path(rules), "firewall mode") {
+        Loaded::Ok(mode) => mode,
+        Loaded::Missing => FirewallMode::default(),
+        Loaded::Corrupt => FirewallMode::Ask,
+    }
 }
 
 impl RuleStore {
-    pub fn new() -> anyhow::Result<Self> {
-        Self::open_at(store_path(), crate::caps::CapStore::open, crate::quota::QuotaBook::open)
+    /// load the rules and put them in force. `trusted` are the apps the user
+    /// already accepted, permitted underneath the rules so ask mode does not
+    /// cut off a machine's worth of software
+    pub fn new(trusted: &[String]) -> anyhow::Result<Self> {
+        Self::open_at(store_path(), trusted, crate::caps::CapStore::open, crate::quota::QuotaBook::open)
     }
 
     /// load the rules file at `path`, with its mode and profile files beside
@@ -163,27 +117,35 @@ impl RuleStore {
     /// are in force, so tests can pass ones that touch nothing on the machine
     fn open_at(
         path: PathBuf,
+        #[cfg_attr(not(windows), allow(unused_variables))] trusted: &[String],
         open_caps: fn() -> crate::caps::CapStore,
         open_quotas: fn() -> crate::quota::QuotaBook,
     ) -> anyhow::Result<Self> {
-        let loaded = load_persisted(&path);
+        let loaded = load::<Vec<Persisted>>(&path, "firewall rules");
 
         #[cfg(has_platform)]
         let mut wfp = Some(Wfp::open()?);
+        // the wipe, the re-apply, the mode and the feed blocks are one
+        // transaction (see `finish_start`), so a boot never has a moment with
+        // the old filters gone and the new ones not yet in
+        #[cfg(has_platform)]
+        if let Some(w) = wfp.as_mut() {
+            w.begin()?;
+        }
 
         // a corrupt file is the one case we must not reset on: we cannot know the
         // intended rules, so leaving the last-good filters enforcing and starting
         // with an empty in-memory set is the fail-safe. otherwise wipe stale
         // filters and re-apply from the file (the single source of truth).
         let persisted: Vec<Persisted> = match loaded {
-            Loaded::Rules(v) => {
+            Loaded::Ok(v) => {
                 #[cfg(has_platform)]
                 if let Some(w) = wfp.as_mut() {
                     w.reset()?;
                 }
                 v
             }
-            Loaded::Empty => {
+            Loaded::Missing => {
                 #[cfg(has_platform)]
                 if let Some(w) = wfp.as_mut() {
                     w.reset()?;
@@ -191,7 +153,10 @@ impl RuleStore {
                 Vec::new()
             }
             Loaded::Corrupt => {
-                back_up_corrupt(&path);
+                #[cfg(has_platform)]
+                if let Some(w) = wfp.as_mut() {
+                    w.adopt_catch_alls();
+                }
                 Vec::new()
             }
         };
@@ -264,6 +229,16 @@ impl RuleStore {
         let mode = load_mode(&path);
         let feeds = crate::feeds::FeedBook::open(path.with_file_name("feeds"));
         let heuristics = load_heuristics(&path);
+        #[cfg(windows)]
+        let unsettled = match wfp.as_mut() {
+            Some(w) => {
+                let profile = profiles.profiles.iter().find(|profile| Some(&profile.name) == active.as_ref());
+                finish_start(w, trusted, effective_mode(mode, profile), feeds.enforced())?
+            }
+            None => false,
+        };
+        #[cfg(not(windows))]
+        let unsettled = false;
         let mut store = RuleStore {
             #[cfg(has_platform)]
             wfp,
@@ -274,17 +249,13 @@ impl RuleStore {
             profiles,
             network,
             active,
-            unsettled: false,
+            unsettled,
             caps: open_caps(),
             quotas: open_quotas(),
             feeds,
             heuristics,
         };
         store.sync_throttles(now);
-        // the reset above lifted the feed filters with everything else
-        if let Err(error) = store.apply_feeds() {
-            tracing::error!("threat feeds are not enforced: {error}");
-        }
         // persist the drops above so a session rule cannot return on a crash.
         // only then: rewriting after a corrupt file would replace the fail-safe
         // with an empty rule set
@@ -310,7 +281,7 @@ impl RuleStore {
     pub fn set_mode(&mut self, mode: FirewallMode) -> anyhow::Result<()> {
         self.enforce_mode(effective_mode(mode, self.active_profile()))?;
         self.mode = mode;
-        write_atomic(&mode_path(&self.path), &serde_json::to_vec(&mode)?)
+        write_with_backup(&mode_path(&self.path), &serde_json::to_vec(&mode)?)
     }
 
     /// bring the platform in line with the saved mode; run once at startup.
@@ -332,7 +303,7 @@ impl RuleStore {
         if heuristics.fine.len() > iris_core::FINE_MAX {
             anyhow::bail!("there are already {} apps marked fine", iris_core::FINE_MAX);
         }
-        write_atomic(&heuristics_path(&self.path), &serde_json::to_vec(&heuristics)?)?;
+        write_with_backup(&heuristics_path(&self.path), &serde_json::to_vec(&heuristics)?)?;
         self.heuristics = heuristics;
         Ok(())
     }
@@ -574,7 +545,7 @@ impl RuleStore {
             }
         }
         let saved = SavedProfiles { profiles, manual };
-        write_atomic(&profiles_path(&self.path), &serde_json::to_vec_pretty(&saved)?)?;
+        write_with_backup(&profiles_path(&self.path), &serde_json::to_vec_pretty(&saved)?)?;
         self.profiles = saved;
         self.settle_profile()
     }
@@ -661,11 +632,7 @@ impl RuleStore {
         let Some(wfp) = self.wfp.as_mut() else {
             anyhow::bail!("firewall enforcement is unavailable");
         };
-        // lockdown leaves ask in place underneath, so leaving it lands back on
-        // the safer of the two
-        wfp.set_ask_mode(mode != FirewallMode::Notify)?;
-        wfp.set_lockdown(mode == FirewallMode::Lockdown)?;
-        Ok(())
+        enforce(wfp, mode)
     }
 
     #[cfg(not(has_platform))]
@@ -776,18 +743,11 @@ impl RuleStore {
             .is_some_and(Wfp::ask_mode_active)
     }
 
-    /// carry forward the applications the user already accepted, so enabling
-    /// ask-before-connect does not retroactively deny a machine's worth of
-    /// software, by seeding permits underneath the user's own rules.
-    #[cfg(windows)]
-    pub fn trust_apps(&mut self, paths: &[String]) {
-        if let Some(wfp) = self.wfp.as_mut() {
-            wfp.trust_apps(paths);
-        }
-    }
-
     /// add (or replace) a rule for an app, direction, and scope and enforce it now
     pub fn add(&mut self, rule: Rule) -> anyhow::Result<StoredRule> {
+        if rule.scope.remote.is_some_and(|cidr| !cidr.is_valid()) {
+            anyhow::bail!("the address range's prefix is wider than the address");
+        }
         // take each rule in the slot out of force before dropping it, so a
         // failure leaves the store matching what the firewall enforces
         let mut replaced = Vec::new();
@@ -911,17 +871,40 @@ impl RuleStore {
                 enabled: r.enabled,
             })
             .collect();
-        if let Some(parent) = self.path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let json = serde_json::to_string_pretty(&persisted)?;
-        // write a temp file then rename over the target so a crash mid-write can
-        // never truncate the live rules file into something that parses as empty
-        let tmp = self.path.with_extension("json.tmp");
-        std::fs::write(&tmp, json.as_bytes())?;
-        std::fs::rename(&tmp, &self.path)?;
-        Ok(())
+        write_with_backup(&self.path, &serde_json::to_vec_pretty(&persisted)?)
     }
+}
+
+#[cfg(windows)]
+fn enforce(wfp: &mut Wfp, mode: FirewallMode) -> anyhow::Result<()> {
+    // lockdown leaves ask in place underneath, so leaving it lands back on
+    // the safer of the two
+    wfp.set_ask_mode(mode != FirewallMode::Notify)?;
+    wfp.set_lockdown(mode == FirewallMode::Lockdown)?;
+    Ok(())
+}
+
+/// the rest of start-up's firewall work, inside the transaction the reset
+/// began: permit the apps already accepted, put the saved mode and the feed
+/// blocks back, then commit, so the old filters give way to the new in one
+/// step. a failed commit leaves the old filters in force and fails the start,
+/// for the service manager to retry. true when the mode did not take, for
+/// the next network check to retry
+#[cfg(windows)]
+fn finish_start(wfp: &mut Wfp, trusted: &[String], mode: FirewallMode, feeds: &iris_core::ThreatRanges) -> anyhow::Result<bool> {
+    wfp.trust_apps(trusted);
+    let unsettled = match enforce(wfp, mode) {
+        Ok(()) => false,
+        Err(error) => {
+            tracing::error!(mode = mode.as_str(), "firewall mode unavailable: {error}");
+            true
+        }
+    };
+    if let Err(error) = wfp.set_feed_blocks(feeds) {
+        tracing::error!("threat feeds are not enforced: {error}");
+    }
+    wfp.commit()?;
+    Ok(unsettled)
 }
 
 #[cfg(has_platform)]
@@ -986,6 +969,16 @@ mod fake {
             self.live.clear();
             Ok(())
         }
+
+        pub fn begin(&mut self) -> EngineResult<()> {
+            Ok(())
+        }
+
+        pub fn commit(&mut self) -> EngineResult<()> {
+            Ok(())
+        }
+
+        pub fn adopt_catch_alls(&mut self) {}
 
         pub fn apply(
             &mut self,
@@ -1081,7 +1074,7 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn open(dir: &Path) -> RuleStore {
-        RuleStore::open_at(dir.join("rules.json"), crate::caps::CapStore::empty, crate::quota::QuotaBook::default)
+        RuleStore::open_at(dir.join("rules.json"), &[], crate::caps::CapStore::empty, crate::quota::QuotaBook::default)
             .unwrap()
     }
 
@@ -1241,6 +1234,45 @@ pub(crate) mod tests {
         assert!(dir.join("rules.json.corrupt").exists());
         assert!(!dir.join("rules.json").exists());
         drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_rule_with_a_prefix_wider_than_its_address_is_refused() {
+        let dir = scratch("wide-prefix");
+        let mut store = open(&dir);
+        let remote = iris_core::Cidr { addr: "1.2.3.4".parse().unwrap(), prefix: 200 };
+        let wide = Rule { scope: RuleScope { remote: Some(remote), ..RuleScope::default() }, ..rule(r"C:\apps\a.exe") };
+        assert!(store.add(wide).is_err());
+        assert!(store.list().is_empty());
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_empty_rules_file_loads_the_last_good_backup() {
+        let dir = scratch("rules-bak");
+        let mut store = open(&dir);
+        store.add(rule(r"C:\apps\editor.exe")).unwrap();
+        // the second save keeps the first as rules.json.bak
+        store.add(rule(r"C:\apps\mail.exe")).unwrap();
+        drop(store);
+        // a power cut that left the live file empty
+        std::fs::write(dir.join("rules.json"), b"").unwrap();
+        let store = open(&dir);
+        let apps: Vec<_> = store.list().into_iter().map(|stored| stored.rule.app).collect();
+        assert_eq!(apps, vec![AppId::from_path(r"C:\apps\editor.exe")]);
+        assert!(dir.join("rules.json.corrupt").exists());
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_damaged_mode_file_with_no_backup_keeps_asking() {
+        let dir = scratch("mode-corrupt");
+        open(&dir).set_mode(FirewallMode::Ask).unwrap();
+        std::fs::write(dir.join("mode.json"), b"\"as").unwrap();
+        assert_eq!(open(&dir).mode(), FirewallMode::Ask);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1499,9 +1531,12 @@ pub(crate) mod tests {
     #[test]
     fn a_mode_that_failed_at_startup_is_retried() {
         let dir = scratch("startup-mode-retry");
-        // a saved ask mode, then a fresh engine start that has not enforced it yet
+        // a saved ask mode is put back by the start-up transaction
         open(&dir).set_mode(FirewallMode::Ask).unwrap();
         let mut store = open(&dir);
+        assert!(store.ask_mode());
+        // then lost, and refused when put back
+        firewall(&mut store).set_ask_mode(false).unwrap();
         firewall(&mut store).fail_mode = true;
         assert!(store.restore_mode().is_err());
         assert!(!store.ask_mode());

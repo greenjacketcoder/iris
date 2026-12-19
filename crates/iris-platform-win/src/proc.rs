@@ -41,7 +41,8 @@ impl Default for PidCache {
     }
 }
 
-fn query_image_path(pid: u32) -> Option<String> {
+/// the full Win32 path of the image a process runs, uncached
+pub fn query_image_path(pid: u32) -> Option<String> {
     unsafe {
         let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
         let path = image_path_of(handle);

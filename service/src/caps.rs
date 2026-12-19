@@ -27,10 +27,7 @@ pub struct CapStore {
 impl CapStore {
     /// load the saved caps and put them in force
     pub fn open() -> CapStore {
-        let caps: Vec<RateCap> = std::fs::read_to_string(caps_path())
-            .ok()
-            .and_then(|json| serde_json::from_str(&json).ok())
-            .unwrap_or_default();
+        let caps: Vec<RateCap> = crate::durable::load_or_default(&caps_path(), "speed caps");
         let mut backend = platform::Backend::default();
         if let Err(error) = backend.clear() {
             tracing::warn!("could not clear stale upload caps: {error}");
@@ -88,13 +85,7 @@ impl CapStore {
         if capped {
             self.caps.push(cap);
         }
-        let tmp = caps_path().with_extension("json.tmp");
-        if let Some(parent) = tmp.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::write(&tmp, serde_json::to_vec_pretty(&self.caps)?)?;
-        std::fs::rename(&tmp, caps_path())?;
-        Ok(())
+        crate::durable::write_with_backup(&caps_path(), &serde_json::to_vec_pretty(&self.caps)?)
     }
 
     /// hold each app in `wanted` to its rate and give every app no longer in

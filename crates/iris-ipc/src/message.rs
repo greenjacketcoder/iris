@@ -44,7 +44,9 @@ use std::net::IpAddr;
 /// drill-down.
 /// v26 adds the DNS and proxy change watchers and the host name lookup for
 /// alert cards.
-pub const PROTOCOL_VERSION: u32 = 26;
+/// v27 adds the skipped-line count to each feed, and a typed reply for a
+/// connection decision that is no longer pending.
+pub const PROTOCOL_VERSION: u32 = 27;
 
 /// conditions that quietly undermine the engine, for the UI to surface
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -494,4 +496,7 @@ pub enum Reply {
     HostHistory(Vec<HostHistory>),
     /// one entry per asked address, in order; none when iris saw no lookup
     HostNames(Vec<Option<String>>),
+    /// the connection decision was already answered, or expired, so there is
+    /// nothing left to decide
+    NotPending,
 }

@@ -28,7 +28,8 @@ const pending = {
 
 describe("needsDecision", () => {
   it("recognizes a decision settled by another prompt", () => {
-    expect(decisionAlreadySettled("connection decision is no longer pending")).toBe(true);
+    expect(decisionAlreadySettled("decision-not-pending")).toBe(true);
+    expect(decisionAlreadySettled("connection decision is no longer pending")).toBe(false);
     expect(decisionAlreadySettled("the engine is offline")).toBe(false);
   });
 
