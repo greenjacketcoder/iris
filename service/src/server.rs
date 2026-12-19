@@ -55,9 +55,7 @@ pub async fn serve(
             Ok(conn) => conn,
             Err(e) => {
                 tracing::warn!("accept failed: {e}");
-                // a brief pause so a hypothetical persistent accept error backs
-                // off instead of spinning the CPU; imperceptible for the normal
-                // rare transient case
+                // back off so a persistent accept error cannot spin the CPU
                 tokio::time::sleep(std::time::Duration::from_millis(50)).await;
                 continue;
             }
@@ -200,11 +198,6 @@ fn peer_scope_is_active(scope: u32) -> bool {
         WTSFreeMemory(buf.0.cast());
         ok
     }
-}
-
-#[cfg(not(windows))]
-fn peer_scope_is_active(_scope: u32) -> bool {
-    true
 }
 
 /// one client session: negotiate, then multiplex inbound commands against the
@@ -566,18 +559,11 @@ async fn handle(
                     ClientMessage::HostAddresses { req, host } => {
                         #[cfg(has_platform)]
                         let addresses = crate::platform::addresses_of(&engine.dns, &host);
-                        #[cfg(not(has_platform))]
-                        let addresses = {
-                            let _ = host;
-                            Vec::new()
-                        };
                         reply(&mut send, req, Reply::HostAddresses(addresses)).await?;
                     }
                     ClientMessage::HostNames { req, addrs } => {
                         #[cfg(has_platform)]
                         let names = crate::platform::names_of(&engine.dns, &addrs);
-                        #[cfg(not(has_platform))]
-                        let names = vec![None; addrs.len()];
                         reply(&mut send, req, Reply::HostNames(names)).await?;
                     }
                     ClientMessage::ListAlerts { req, unacked_only } => {
@@ -682,7 +668,6 @@ async fn handle(
                     ClientMessage::GetHealth { req } => {
                         let store = store.clone();
                         let health = tokio::task::spawn_blocking(move || {
-                            #[cfg_attr(not(windows), allow(unused_mut))]
                             let mut health = Health {
                                 history_in_memory: store.lock().unwrap_or_else(|e| e.into_inner()).in_memory(),
                                 ..Health::default()
@@ -770,10 +755,6 @@ async fn handle(
                                                 .lock()
                                                 .unwrap_or_else(|error| error.into_inner())
                                                 .ask_mode()
-                                        }
-                                        #[cfg(not(has_platform))]
-                                        {
-                                            false
                                         }
                                     };
                                     // an app gone since it asked has nothing left to
@@ -1537,11 +1518,6 @@ fn kill_conn(local_port: u16, remote_addr: &str, remote_port: u16, peer_scope: u
             Ok(ip) => crate::platform::kill_connection(local_port, ip, remote_port, peer_scope),
             Err(_) => false,
         }
-    }
-    #[cfg(not(has_platform))]
-    {
-        let _ = (local_port, remote_addr, remote_port, peer_scope);
-        false
     }
 }
 

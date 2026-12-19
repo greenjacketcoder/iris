@@ -151,9 +151,7 @@ impl Default for Heuristics {
     }
 }
 
-// Derive both wire formats directly against AlertKind. Serde's remote
-// helpers borrow the alert when writing and construct it directly when
-// reading, without cloning paths and messages into a second enum.
+// the json wire format for AlertKind, derived with serde's remote attribute
 #[derive(Serialize, Deserialize)]
 #[serde(remote = "AlertKind", tag = "kind", rename_all = "snake_case")]
 enum HumanAlertKind {

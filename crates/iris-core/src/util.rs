@@ -13,8 +13,7 @@ pub fn wide(text: &str) -> Vec<u16> {
 }
 
 /// the `RUST_LOG` filter, or `default` when it is unset or unreadable. empty
-/// entries are skipped as `EnvFilter` skipped them: tracing's `Targets` reads
-/// one as every target at trace
+/// entries are dropped: tracing's `Targets` reads one as every target at trace
 pub fn log_filter<T: std::str::FromStr + Default>(default: T) -> T {
     let Ok(dirs) = std::env::var("RUST_LOG") else {
         return default;

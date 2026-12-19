@@ -126,7 +126,6 @@ fn effective(app: &AppId, saved: Option<&RateCap>, throttle: Option<u64>) -> Opt
 
 /// lift every cap iris put in force without touching the saved list, for
 /// uninstall and firewall recovery
-#[cfg_attr(not(windows), allow(dead_code))]
 pub fn clear_all() -> anyhow::Result<()> {
     platform::Backend::default().clear()
 }
@@ -381,36 +380,6 @@ mod platform {
         let error = run("[Console]::Error.Write($env:IRIS_MSG); exit 3", &[("IRIS_MSG", "qos said no".into())])
             .unwrap_err();
         assert_eq!(error.to_string(), "qos said no");
-    }
-}
-
-#[cfg(not(has_platform))]
-mod platform {
-    use iris_core::{AlertKind, AppId, AppSample, RateCap};
-
-    #[derive(Default)]
-    pub struct Backend {}
-
-    impl Backend {
-        pub fn apply(&mut self, _cap: &RateCap) -> anyhow::Result<()> {
-            anyhow::bail!("caps are not available on this platform")
-        }
-
-        pub fn follow_flows(&mut self, _apps: &[AppSample]) -> Option<AlertKind> {
-            None
-        }
-
-        pub fn remove(&mut self, _app: &AppId) -> anyhow::Result<()> {
-            Ok(())
-        }
-
-        pub fn clear(&mut self) -> anyhow::Result<()> {
-            Ok(())
-        }
-
-        pub fn follow_route(&mut self) -> anyhow::Result<()> {
-            Ok(())
-        }
     }
 }
 

@@ -373,12 +373,9 @@ impl Supervisor {
 
         let this = Arc::new(self);
 
-        // fail closed: a child that cannot be pinned to its granted egress
-        // never runs at all. the pinner owns the network filters (a dynamic WFP
-        // session), so it must
-        // outlive the launch tasks: bind it here so it lives for the whole serve
-        // loop rather than being dropped after launch, which would tear the pins
-        // down (and reopen the plugin's network) the moment spawning finished.
+        // fail closed: a child that cannot be pinned to its granted egress never
+        // runs. the pinner's dynamic WFP session holds the pins, so it lives for the
+        // whole serve loop; dropping it after launch would reopen every plugin's network.
         #[cfg(has_platform)]
         let _pinner = match crate::plugins::egress::Pinner::open() {
             Ok(pinner) => {

@@ -28,7 +28,6 @@ fn target_name(target: &EnrichTarget) -> String {
 }
 
 #[cfg(has_platform)]
-#[allow(unused_imports)]
 use std::collections::HashMap;
 
 #[cfg(has_platform)]
@@ -431,7 +430,7 @@ mod tests {
             panic!("expected first alert");
         };
 
-        // Simulate 1 second later retry
+        // the per-app throttle has lapsed
         last_notified.insert((app.clone(), Direction::Outbound), 0);
         publish_pending(vec![conn], &store, &engine, &mut last_notified);
         let ServerMessage::Alert(alert2) = Arc::unwrap_or_clone(events.try_recv().unwrap()) else {
@@ -596,8 +595,6 @@ pub fn spawn(
     store: Arc<Mutex<Store>>,
     enrich: Arc<EnrichmentRegistry>,
 ) {
-    #[cfg(not(has_platform))]
-    let _ = &rules;
     let agg = Arc::new(Mutex::new(Aggregator::new(Instant::now())));
 
     #[cfg(has_platform)]
@@ -733,7 +730,6 @@ fn enrich_one(
 /// run the per-second sampler until it unwinds. [`respawn`] restarts this
 /// whole function after a panic so one bad tick never ends
 /// monitoring.
-#[cfg_attr(not(has_platform), allow(unused_variables))]
 fn sample_forever(
     engine: Engine,
     rules: Arc<Mutex<RuleStore>>,
@@ -746,13 +742,10 @@ fn sample_forever(
 ) {
     #[cfg(has_platform)]
     let mut tracker = Tracker::new(agg.clone(), dns.clone());
-    #[cfg(not(has_platform))]
-    let mut tracker = Tracker::new(agg);
     let mut watcher = crate::watch::Watcher::default();
     let mut suspects = crate::suspect::Suspects::default();
     let mut heuristics = rules.lock().unwrap_or_else(|e| e.into_inner()).heuristics();
 
-    // the capture restart paths reassign this, so mutability lives in a local instead of the signature
     #[cfg(has_platform)]
     let mut byte_monitor = byte_monitor;
 
@@ -780,7 +773,6 @@ fn sample_forever(
         // record usage + first-seen alerts under one store lock. recover a
         // poisoned guard so one panicking tick never silently ends all
         // history and alerting
-        #[cfg_attr(not(target_os = "windows"), allow(unused_variables))]
         let any_online = tick.apps.iter().any(|app| app.online);
         let checks_gateway = baseline_done && watcher.checks_gateway();
         let mut network = None;
