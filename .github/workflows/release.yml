@@ -138,3 +138,38 @@ jobs:
             dist/installer.json
             dist/installer.json.minisig
           fail_on_unmatched_files: true
+
+  # the Inno Setup installer and a portable zip of the same layout, unsigned
+  installer:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+      - name: isolate cargo source extraction
+        shell: powershell
+        run: |
+          $cargoHome = Join-Path $env:RUNNER_TEMP 'iris-cargo-home'
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value "CARGO_HOME=$cargoHome" -Encoding utf8
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 9
+      - name: install Inno Setup
+        run: choco install innosetup --version 6.7.1 --no-progress -y
+      - name: build installer
+        shell: powershell
+        # -Version fails the build when the tag and Cargo.toml disagree
+        run: ./installer/build.ps1 -Version ($env:GITHUB_REF_NAME -replace '^v','')
+      - uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+        with:
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          files: |
+            dist/Iris-Setup-*.exe
+            dist/Iris-*-portable.zip
+            dist/SHA256SUMS.txt
+          fail_on_unmatched_files: true
