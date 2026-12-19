@@ -39,6 +39,7 @@ Windows-only, privacy-first fork of [zeo/iris](https://github.com/zeo/iris); eve
 
 ### Changed
 - Threat-feed alerts are now watch alerts that name the app, so their cards follow the Watch card switch instead of the Plugin one. IPC protocol 23.
+- README screenshots show the current interface.
 - Flatter, quieter interface: no gradients, glows or grain; larger, more readable text; plain labels.
 - Alerts and Usage show app names instead of file names; alert rows use plain line icons; threat feeds read "1,342 addresses · updated today 11:52"; the Plugins tab no longer claims plugins run today.
 - A fresh install starts in Notify mode instead of Ask. Ask held every connection on the machine, DNS included, until each app was answered, which cut off the network on first start.
