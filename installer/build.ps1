@@ -71,7 +71,7 @@ New-Item -ItemType Directory -Force (Join-Path $stage 'engine') | Out-Null
 $release = Join-Path $root 'target\release'
 $windivert = Join-Path $root 'vendor\windivert'
 Copy-Item -LiteralPath (Join-Path $release 'iris.exe') -Destination $stage
-foreach ($file in 'LICENSE-MIT', 'LICENSE-APACHE', 'NOTICE') {
+foreach ($file in 'LICENSE', 'NOTICE') {
     Copy-Item -LiteralPath (Join-Path $root $file) -Destination $stage
 }
 $engine = Join-Path $stage 'engine'

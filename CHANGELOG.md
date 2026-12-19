@@ -79,6 +79,7 @@ Windows-only, privacy-first fork of [zeo/iris](https://github.com/zeo/iris); eve
 - A daily threat-feed refresh no longer delays timed rules, quotas or network profile switches. The downloads run on their own, and the feed filters are rebuilt once per refresh instead of once per feed.
 
 ### Changed
+- Iris is now licensed under MIT only. The original project was dual-licensed MIT or Apache-2.0, and this fork takes the MIT option. Bundled WinDivert (LGPLv3) and DB-IP data (CC-BY-4.0) keep their own licenses.
 - Spamhaus DROP replaces abuse.ch SSLBL as a built-in threat feed. abuse.ch retired SSLBL in January 2025 and it has had no entries since.
 - Threat-feed alerts are now watch alerts that name the app, so their cards follow the Watch card switch instead of the Plugin one. IPC protocol 23.
 - README screenshots show the current interface.

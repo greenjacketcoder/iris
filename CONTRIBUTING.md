@@ -61,4 +61,4 @@ accepted. For anything security-sensitive, read
 discloses the issue.
 
 By contributing you agree that your contribution is licensed under the same
-terms as the project, MIT or Apache-2.0 at the user's option.
+terms as the project, the MIT license.
