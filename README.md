@@ -88,7 +88,7 @@ Based on upstream Iris 0.3.0. This fork adds, on top:
 - **Windows only.** The Linux backend, systemd host and Linux CI jobs are gone.
 - **No calls home.** The automatic updater that installed upstream's builds is
   removed; Check for updates opens this repository's Releases page.
-- **Threat-feed blocklists** (abuse.ch Feodo Tracker, abuse.ch SSLBL, Emerging
+- **Threat-feed blocklists** (abuse.ch Feodo Tracker, Spamhaus DROP, Emerging
   Threats, CINS Score, Botvrij.eu) with exceptions, a lookup and an export,
   **domain feeds** (URLhaus, OpenPhish, Botvrij.eu) that warn on lookups,
   **suspicious-behaviour alerts**, alert **triage**, a **DNS lookup log**,
@@ -222,7 +222,6 @@ IP or CIDR per line (with `#` comments) in `%ProgramData%\Iris\watchlist.txt`.
 | Alert triage, feed lookup, range export | **Built, not yet run on a live engine** |
 | History search, retention, alert CSV, diagnostics | **Built, not yet run on a live engine.** Search, pruning, CSV escaping and log redaction are unit-tested |
 | DNS log | **Built, not yet run on a live engine.** Unverified that Windows reports the asking app rather than its DNS service |
-| SSLBL feed | Retired by abuse.ch in January 2025; it currently has 0 entries |
 | Updates | Manual only: Check for updates opens the Releases page |
 
 ## Privacy
@@ -246,7 +245,7 @@ once a day, with a plain HTTPS GET (no cookies, no identifiers, redirects
 refused):
 
 - `https://feodotracker.abuse.ch/downloads/ipblocklist.txt`
-- `https://sslbl.abuse.ch/blacklist/sslipblacklist.txt`
+- `https://www.spamhaus.org/drop/drop.txt`
 - `https://rules.emergingthreats.net/blockrules/compromised-ips.txt`
 - `https://cinsscore.com/list/ci-badguys.txt`
 - `https://www.botvrij.eu/data/ioclist.ip-dst.raw`
