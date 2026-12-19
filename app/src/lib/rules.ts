@@ -1,5 +1,6 @@
 import { batch, createSignal } from "solid-js";
 import { invoke } from "./host";
+import { logUnlessOffline } from "./errors";
 import { pathKey } from "./path";
 
 export interface RuleScope {
@@ -75,22 +76,24 @@ export function describeLifetime(rule: Rule, now = Date.now()): string {
 let latestRulesRead = 0;
 export async function refreshRules(): Promise<void> {
   const read = ++latestRulesRead;
+  let next: StoredRule[];
   try {
-    const next = await invoke<StoredRule[]>("list_rules");
-    if (read !== latestRulesRead) return;
-    const blocked = new Set<string>();
-    for (const r of next) {
-      if (r.enabled && r.rule.action === "block" && coversWholeApp(r.rule)) {
-        blocked.add(r.rule.app);
-      }
-    }
-    batch(() => {
-      setRules(next);
-      setBlockedApps(blocked);
-    });
-  } catch {
-    /* engine offline */
+    next = await invoke<StoredRule[]>("list_rules");
+  } catch (error) {
+    logUnlessOffline("list_rules", error);
+    return;
   }
+  if (read !== latestRulesRead) return;
+  const blocked = new Set<string>();
+  for (const r of next) {
+    if (r.enabled && r.rule.action === "block" && coversWholeApp(r.rule)) {
+      blocked.add(r.rule.app);
+    }
+  }
+  batch(() => {
+    setRules(next);
+    setBlockedApps(blocked);
+  });
 }
 
 /// is there an enabled block rule covering this app path?
@@ -160,17 +163,19 @@ export function capFor(path: string): RateCap | undefined {
 }
 
 export async function refreshCaps(): Promise<void> {
+  let next: RateCap[];
   try {
-    const next = await invoke<RateCap[]>("list_caps");
-    const map = new Map<string, RateCap>();
-    for (const cap of next) map.set(pathKey(cap.app), cap);
-    batch(() => {
-      setCaps(next);
-      setCapsByKey(map);
-    });
-  } catch {
-    /* engine offline */
+    next = await invoke<RateCap[]>("list_caps");
+  } catch (error) {
+    logUnlessOffline("list_caps", error);
+    return;
   }
+  const map = new Map<string, RateCap>();
+  for (const cap of next) map.set(pathKey(cap.app), cap);
+  batch(() => {
+    setCaps(next);
+    setCapsByKey(map);
+  });
 }
 
 /// cap an app's upload and download in bytes per second, lifting each with null

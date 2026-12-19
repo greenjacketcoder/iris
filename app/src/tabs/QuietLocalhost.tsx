@@ -1,5 +1,6 @@
 import { createSignal, onMount, Show } from "solid-js";
 import { invoke } from "../lib/host";
+import { shownUnlessOffline } from "../lib/errors";
 
 type Heuristics = Record<string, boolean> & { quiet_localhost?: boolean };
 
@@ -20,8 +21,8 @@ export function QuietLocalhost() {
   onMount(async () => {
     try {
       setChecks(await invoke<Heuristics>("heuristics"));
-    } catch {
-      /* engine offline */
+    } catch (error) {
+      setMsg(shownUnlessOffline(error));
     }
   });
   const apply = async (quiet: boolean) => {
