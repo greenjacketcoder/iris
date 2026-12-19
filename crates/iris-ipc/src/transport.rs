@@ -20,8 +20,11 @@ pub use interprocess::local_socket::tokio::{Listener, Stream};
 
 // the telemetry pipe: SYSTEM + Administrators full, read/write to interactively
 // logged-on users (the unprivileged UI), medium integrity label so sandboxed
-// low-integrity processes are excluded.
-const TELEMETRY_SDDL: &str = "D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;IU)S:(ML;;NW;;;ME)";
+// low-integrity processes are excluded. 0x12019B is FILE_GENERIC_READ |
+// FILE_GENERIC_WRITE without FILE_APPEND_DATA, which on a pipe is
+// FILE_CREATE_PIPE_INSTANCE: GRGW would let any user add a rogue server
+// instance under the engine's pipe name and answer the UI in its place.
+const TELEMETRY_SDDL: &str = "D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x12019B;;;IU)S:(ML;;NW;;;ME)";
 // the admin pipe: SYSTEM and Administrators only, no interactive-user grant. a
 // non-elevated process (even an admin user's, whose UAC-filtered token has the
 // Administrators SID as deny-only) cannot open it, so the OS enforces "elevation
@@ -29,8 +32,11 @@ const TELEMETRY_SDDL: &str = "D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;IU)S:(ML;;NW;
 // code on the service side.
 const ADMIN_SDDL: &str = "D:(A;;GA;;;SY)(A;;GA;;;BA)";
 // the plugin pipe requires both the child's normal SYSTEM SID and its restricting
-// SID, with a low integrity label so the sandbox can open it
-const PLUGIN_SDDL: &str = "D:(A;;GA;;;SY)(A;;GRGW;;;RC)S:(ML;;NW;;;LW)";
+// SID, with a low integrity label so the sandbox can open it. read/write without
+// create-instance, as for the telemetry pipe
+const PLUGIN_SDDL: &str = "D:(A;;GA;;;SY)(A;;0x12019B;;;RC)S:(ML;;NW;;;LW)";
+/// the service that serves the telemetry pipe
+const SERVICE_NAME: &str = "IrisEngine";
 
 /// bind the service listener for the unprivileged telemetry pipe.
 pub fn listen() -> io::Result<Listener> {
@@ -62,9 +68,73 @@ fn listen_with(name: &str, sddl: &str) -> io::Result<Listener> {
         .create_tokio()
 }
 
-/// connect the UI client to the telemetry pipe.
+/// connect the UI client to the telemetry pipe, refusing a server that is not
+/// the IrisEngine service: with the engine stopped, any user could create the
+/// pipe name first and pose as it
 pub async fn connect() -> io::Result<Stream> {
-    connect_to(PIPE_NAME).await
+    let stream = connect_to(PIPE_NAME).await?;
+    let server = server_pid(&stream)?;
+    let service = tokio::task::spawn_blocking(service_pid).await.map_err(io::Error::other)?;
+    if !served_by_engine(server, service, cfg!(debug_assertions)) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "the engine pipe is not served by the IrisEngine service",
+        ));
+    }
+    Ok(stream)
+}
+
+/// whether the pipe's server process is the engine service. `dev` (debug
+/// builds) also takes a server while the service is not running, for an
+/// engine started from a console
+fn served_by_engine(server: u32, service: Option<u32>, dev: bool) -> bool {
+    match service {
+        Some(service) => server == service,
+        None => dev,
+    }
+}
+
+#[cfg(windows)]
+fn server_pid(stream: &Stream) -> io::Result<u32> {
+    use std::os::windows::io::{AsHandle, AsRawHandle};
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::System::Pipes::GetNamedPipeServerProcessId;
+
+    let Stream::NamedPipe(pipe) = stream;
+    let mut pid = 0u32;
+    unsafe { GetNamedPipeServerProcessId(HANDLE(pipe.as_handle().as_raw_handle()), &mut pid) }
+        .map_err(io::Error::other)?;
+    Ok(pid)
+}
+
+/// the IrisEngine service's process id, or none when it is not running or
+/// cannot be queried
+#[cfg(windows)]
+fn service_pid() -> Option<u32> {
+    use windows::core::{w, PCWSTR};
+    use windows::Win32::System::Services::{
+        CloseServiceHandle, OpenSCManagerW, OpenServiceW, QueryServiceStatusEx, SC_MANAGER_CONNECT,
+        SC_STATUS_PROCESS_INFO, SERVICE_QUERY_STATUS, SERVICE_STATUS_PROCESS,
+    };
+
+    let name: Vec<u16> = SERVICE_NAME.encode_utf16().chain([0]).collect();
+    unsafe {
+        let scm = OpenSCManagerW(PCWSTR::null(), w!("ServicesActive"), SC_MANAGER_CONNECT).ok()?;
+        let service = OpenServiceW(scm, PCWSTR(name.as_ptr()), SERVICE_QUERY_STATUS);
+        let _ = CloseServiceHandle(scm);
+        let service = service.ok()?;
+        let mut status = SERVICE_STATUS_PROCESS::default();
+        let mut needed = 0u32;
+        // a typed buffer keeps the struct's alignment
+        let bytes = std::slice::from_raw_parts_mut(
+            (&mut status as *mut SERVICE_STATUS_PROCESS).cast::<u8>(),
+            std::mem::size_of::<SERVICE_STATUS_PROCESS>(),
+        );
+        let queried = QueryServiceStatusEx(service, SC_STATUS_PROCESS_INFO, Some(bytes), &mut needed);
+        let _ = CloseServiceHandle(service);
+        queried.ok()?;
+        (status.dwProcessId != 0).then_some(status.dwProcessId)
+    }
 }
 
 /// connect to the admin pipe (only an elevated caller can open it).
@@ -219,6 +289,57 @@ where
 #[cfg(test)]
 mod tests {
     use super::{incoming, write_frame};
+    use super::{listen_with, served_by_engine, TELEMETRY_SDDL};
+
+    /// the telemetry DACL with its user grant moved to Everyone and the
+    /// Administrators grant dropped, so the check holds whether or not the
+    /// test runs elevated
+    fn as_any_user(sddl: &str) -> String {
+        sddl.replace("(A;;GA;;;BA)", "").replace(";;;IU)", ";;;WD)")
+    }
+
+    /// try to add a second server instance under `name`, as a squatter would
+    #[cfg(windows)]
+    fn squat(name: &str) -> bool {
+        use windows::core::PCWSTR;
+        use windows::Win32::Foundation::CloseHandle;
+        use windows::Win32::Storage::FileSystem::PIPE_ACCESS_DUPLEX;
+        use windows::Win32::System::Pipes::{CreateNamedPipeW, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES};
+
+        let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+        let handle = unsafe {
+            CreateNamedPipeW(PCWSTR(wide.as_ptr()), PIPE_ACCESS_DUPLEX, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, 0, 0, 0, None)
+        };
+        let made = !handle.is_invalid();
+        if made {
+            let _ = unsafe { CloseHandle(handle) };
+        }
+        made
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_user_can_connect_but_not_add_a_rogue_server_instance() {
+        let name = format!(r"\\.\pipe\iris-dacl-test-{}", std::process::id());
+        let _listener = listen_with(&name, &as_any_user(TELEMETRY_SDDL)).unwrap();
+        assert!(!squat(&name), "a user must not be able to create another instance");
+        // a client open still works: it is not refused the create-instance bit
+        super::connect_to(&name).await.unwrap();
+
+        // the old GRGW grant is what let the squatter in
+        let old = format!(r"\\.\pipe\iris-dacl-old-{}", std::process::id());
+        let _old = listen_with(&old, &as_any_user(TELEMETRY_SDDL).replace("0x12019B", "GRGW")).unwrap();
+        assert!(squat(&old));
+    }
+
+    #[test]
+    fn the_ui_only_trusts_the_engine_service_as_the_pipe_server() {
+        assert!(served_by_engine(40, Some(40), false));
+        assert!(!served_by_engine(41, Some(40), false));
+        assert!(!served_by_engine(41, Some(40), true));
+        assert!(!served_by_engine(41, None, false));
+        assert!(served_by_engine(41, None, true));
+    }
     use crate::message::{ClientMessage, ServerMessage};
     use std::io::ErrorKind;
     use std::time::Duration;
