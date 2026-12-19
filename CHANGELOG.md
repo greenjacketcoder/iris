@@ -13,6 +13,13 @@ Windows-only, privacy-first fork of [zeo/iris](https://github.com/zeo/iris); eve
 - The automatic update check and install, which ran the original project's installer against its release feed. Out of the box Iris makes no network requests; the only one is the threat-feed refresh, off unless you turn it on. Settings, Check for updates opens this repository's Releases page.
 
 ### Added
+- A quiet first day: for 24 hours after a fresh install, new apps go to Alerts without a card, and one card says why. Settings can end it early.
+- Snooze cards for 1 hour, 8 hours or until tomorrow morning, from the tray or Settings. A snooze survives a restart, the tray and Settings say when it ends, and alerts are still recorded meanwhile.
+- Info cards wait while Windows Do Not Disturb (Focus Assist) is on. Windows is asked only when a card is about to show. Allow and Block cards in Ask mode still show, since a connection is waiting on them.
+- A card switch for each kind of alert in Settings: first-seen apps, suspicious behaviour, threat-feed hits, DNS server changes, proxy changes, other watchers, quotas, download limits and plugins. A switched-off kind is still recorded in Alerts.
+- Cards name the host an address was looked up as, from Iris's own DNS log, and fall back to the address. Nothing is looked up on the network.
+- A DNS server change alert: Iris watches each connected adapter's DNS servers and says what they changed from and to. It waits for bursts (DHCP renewals, VPN connects) to settle, ignores adapters connecting or dropping, and stays quiet at start-up.
+- A proxy change alert for the machine-wide WinHTTP proxy and the signed-in user's proxy (on or off, proxy server and setup script), with the old and new values.
 - A Windows installer (Inno Setup): installs or updates the app and engine together, and uninstall removes every Iris firewall filter.
 - Threat-feed blocklists: abuse.ch Feodo Tracker, abuse.ch SSLBL and Emerging Threats compromised IPs, blocked for every app in both directions through a few merged WFP filters. Lists are imported from a file; a daily refresh from the feeds' fixed URLs is available and off by default. Blocked contacts raise a Threat feed alert.
 - A DNS log of which app looked up which host name, written once a minute, kept 30 days and capped at 5000 rows, with its own view in Alerts.
@@ -35,6 +42,8 @@ Windows-only, privacy-first fork of [zeo/iris](https://github.com/zeo/iris); eve
 - Addresses blocked for every app, enforced with the threat-feed filters but not reported as feed hits, listed in Threats with a Remove button. Privileged.
 
 ### Fixed
+- The card window is sized to the cards it shows, measured by the page, rather than a full card's height per card. It refits when a card grows or shrinks in place, and the click-through region is reapplied after each resize (#14).
+- Cards follow the app theme (System, Dark or Light), including changes made while a card is on screen.
 - Opening Iris no longer re-raises cards for alerts already seen. Pending decisions come back only in Ask mode, and the startup summary counts only alerts newer than the last one announced.
 - The app connects to the engine from a Remote Desktop session. The engine used to accept only the PC's own screen, so over Remote Desktop the app always showed the engine as offline.
 
