@@ -106,11 +106,20 @@ work is in [GitHub issues](https://github.com/greenjacketcoder/iris/issues).
 
 ## Quick start
 
-No release of this fork has been published yet, so build from source (see
-[Development](#development)). Once there is one, download it from the
-[Releases page](https://github.com/greenjacketcoder/iris/releases) and run the
-setup: it installs the app and the background engine together. If the engine
-is not running, the app offers to install it.
+Download the latest `Iris-Setup-<version>.exe` from the
+[Releases page](https://github.com/greenjacketcoder/iris/releases), run it and
+approve the administrator prompt. It installs the app and the background engine
+together. If no release is listed yet, build from source (see
+[Development](#development)).
+
+- **Updating**: run the newer setup. It stops the engine, replaces both parts
+  and starts it again; your rules and history stay.
+- **Uninstalling**: Settings, Apps, Iris. It removes the engine and every Iris
+  firewall filter, and asks whether to keep your rules and history.
+- The setup is not code-signed, so Windows SmartScreen may warn before it runs.
+  Each release lists SHA-256 checksums in `SHA256SUMS.txt`.
+
+If the engine is not running, the app offers to install it.
 
 **It starts in Notify mode.** Every app keeps working and Iris reports each
 new one, grouping apps that show up together into one card, so installing it
@@ -308,6 +317,10 @@ cd app && pnpm test && pnpm build                    # frontend tests and types
 ```
 
 CI runs all of these on every push. Details in [CONTRIBUTING.md](CONTRIBUTING.md).
+
+`installer\build.ps1` builds everything and writes the setup, a portable zip
+and `SHA256SUMS.txt` to `dist\`; it needs Inno Setup 6
+(`winget install JRSoftware.InnoSetup`), or pass `-StageOnly` to skip the setup.
 
 ## Requirements
 
