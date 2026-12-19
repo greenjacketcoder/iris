@@ -513,7 +513,7 @@ html {
   width: 420px;
   flex: 0 0 auto;
   display: grid;
-  /* the host sizes its window by card count, so an error shrinks to fit the card instead of pushing the footer out */
+  /* the host caps each card at this height (CARD_HEIGHT in prompt.rs), so an error shrinks to fit the card instead of pushing the footer out */
   max-height: 256px;
   grid-template-rows: 48px auto auto auto minmax(0, auto) auto;
   overflow: hidden;

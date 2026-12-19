@@ -190,6 +190,7 @@ pub enum EngineCmd {
     RemoveCustomFeed(String),
     /// block (true) or unblock an address for every app
     AddressBlock(bool, String),
+    HostNames(Vec<std::net::IpAddr>),
 }
 pub struct Command {
     cmd: EngineCmd,
@@ -438,6 +439,15 @@ pub async fn get_host_summary(path: String, from_ms: u64, to_ms: u64) -> Result<
 pub async fn host_addresses(host: String) -> Result<Vec<String>, String> {
     match dispatch(EngineCmd::HostAddresses(host)).await? {
         Reply::HostAddresses(addresses) => Ok(addresses.iter().map(ToString::to_string).collect()),
+        Reply::Error(error) => Err(error),
+        _ => Err("unexpected reply".into()),
+    }
+}
+
+/// the name iris saw each address looked up as, from the engine's DNS log
+pub async fn host_names(addrs: Vec<std::net::IpAddr>) -> Result<Vec<Option<String>>, String> {
+    match dispatch(EngineCmd::HostNames(addrs)).await? {
+        Reply::HostNames(names) => Ok(names),
         Reply::Error(error) => Err(error),
         _ => Err("unexpected reply".into()),
     }
@@ -934,6 +944,7 @@ async fn session(app: &AppHandle, rx: &mut mpsc::Receiver<Command>) -> anyhow::R
                     EngineCmd::AddCustomFeed(url, kind) => ClientMessage::AddCustomFeed { req, url, kind },
                     EngineCmd::RemoveCustomFeed(id) => ClientMessage::RemoveCustomFeed { req, id },
                     EngineCmd::AddressBlock(blocked, entry) => ClientMessage::SetAddressBlock { req, entry, blocked },
+                    EngineCmd::HostNames(addrs) => ClientMessage::HostNames { req, addrs },
                 };
                 pending.insert(req, command.resp);
                 if let Err(e) = transport::write_frame(&mut send, &msg).await {

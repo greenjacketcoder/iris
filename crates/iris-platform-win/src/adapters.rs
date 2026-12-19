@@ -89,42 +89,71 @@ impl Default for AdapterMap {
     }
 }
 
-fn enumerate() -> HashMap<IpAddr, AdapterKind> {
+/// the adapter list as GetAdaptersAddresses returns it, held in u64 storage so
+/// the blob's 8-byte fields stay aligned; none when the call fails
+pub(crate) fn query(flags: windows::Win32::NetworkManagement::IpHelper::GET_ADAPTERS_ADDRESSES_FLAGS) -> Option<Vec<u64>> {
     use windows::Win32::Foundation::{ERROR_BUFFER_OVERFLOW, NO_ERROR};
-    use windows::Win32::NetworkManagement::IpHelper::{
-        GetAdaptersAddresses, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER,
-        GAA_FLAG_SKIP_MULTICAST, IP_ADAPTER_ADDRESSES_LH,
-    };
-    use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
-    use windows::Win32::Networking::WinSock::{
-        AF_INET, AF_INET6, AF_UNSPEC, SOCKADDR_IN, SOCKADDR_IN6,
-    };
+    use windows::Win32::NetworkManagement::IpHelper::{GetAdaptersAddresses, IP_ADAPTER_ADDRESSES_LH};
+    use windows::Win32::Networking::WinSock::AF_UNSPEC;
 
-    let flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
-    let mut map = HashMap::new();
-    // the adapter blob holds 8-byte fields; u64 storage keeps the cast aligned
     let mut buf: Vec<u64> = Vec::new();
     let mut size: u32 = 16 * 1024;
-    unsafe {
-        loop {
-            buf.resize((size as usize).div_ceil(8), 0);
-            let ret = GetAdaptersAddresses(
+    loop {
+        buf.resize((size as usize).div_ceil(8), 0);
+        let ret = unsafe {
+            GetAdaptersAddresses(
                 AF_UNSPEC.0 as u32,
                 flags,
                 None,
                 Some(buf.as_mut_ptr() as *mut IP_ADAPTER_ADDRESSES_LH),
                 &mut size,
-            );
-            if ret == ERROR_BUFFER_OVERFLOW.0 {
-                continue;
-            }
-            if ret != NO_ERROR.0 {
-                tracing::warn!("GetAdaptersAddresses failed: {ret}");
-                return map;
-            }
-            break;
+            )
+        };
+        if ret == ERROR_BUFFER_OVERFLOW.0 {
+            continue;
         }
+        if ret != NO_ERROR.0 {
+            tracing::warn!("GetAdaptersAddresses failed: {ret}");
+            return None;
+        }
+        return Some(buf);
+    }
+}
 
+/// the address in a socket address, when it is v4 or v6
+///
+/// # Safety
+/// `sockaddr` is null or points at a valid socket address
+pub(crate) unsafe fn sockaddr_ip(sockaddr: *const windows::Win32::Networking::WinSock::SOCKADDR) -> Option<IpAddr> {
+    use windows::Win32::Networking::WinSock::{AF_INET, AF_INET6, SOCKADDR_IN, SOCKADDR_IN6};
+    if sockaddr.is_null() {
+        return None;
+    }
+    unsafe {
+        let family = (*sockaddr).sa_family;
+        if family == AF_INET {
+            let sin = &*(sockaddr as *const SOCKADDR_IN);
+            Some(IpAddr::from(sin.sin_addr.S_un.S_addr.to_ne_bytes()))
+        } else if family == AF_INET6 {
+            let sin6 = &*(sockaddr as *const SOCKADDR_IN6);
+            Some(IpAddr::from(sin6.sin6_addr.u.Byte))
+        } else {
+            None
+        }
+    }
+}
+
+fn enumerate() -> HashMap<IpAddr, AdapterKind> {
+    use windows::Win32::NetworkManagement::IpHelper::{
+        GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER, GAA_FLAG_SKIP_MULTICAST, IP_ADAPTER_ADDRESSES_LH,
+    };
+    use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
+
+    let mut map = HashMap::new();
+    let Some(buf) = query(GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER) else {
+        return map;
+    };
+    unsafe {
         let mut adapter = buf.as_ptr() as *const IP_ADAPTER_ADDRESSES_LH;
         while !adapter.is_null() {
             let a = &*adapter;
@@ -137,20 +166,7 @@ fn enumerate() -> HashMap<IpAddr, AdapterKind> {
             while !unicast.is_null() {
                 let sockaddr = (*unicast).Address.lpSockaddr;
                 unicast = (*unicast).Next;
-                if sockaddr.is_null() {
-                    continue;
-                }
-                let family = (*sockaddr).sa_family;
-                let ip = if family == AF_INET {
-                    let sin = &*(sockaddr as *const SOCKADDR_IN);
-                    Some(IpAddr::from(sin.sin_addr.S_un.S_addr.to_ne_bytes()))
-                } else if family == AF_INET6 {
-                    let sin6 = &*(sockaddr as *const SOCKADDR_IN6);
-                    Some(IpAddr::from(sin6.sin6_addr.u.Byte))
-                } else {
-                    None
-                };
-                if let Some(ip) = ip {
+                if let Some(ip) = sockaddr_ip(sockaddr) {
                     map.insert(ip, kind);
                 }
             }
