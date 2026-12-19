@@ -98,9 +98,23 @@ pub async fn serve(
 pub struct Peer {
     scope: u32,
     account: crate::grant::Account,
+    /// the peer runs the installed desktop app, the only client trusted to
+    /// answer prompts and settle alerts
+    installed_app: bool,
 }
 
+/// what a peer that is not the installed app is told when it tries to answer
+/// a prompt or settle an alert
+const NOT_THE_APP: &str = "only the installed Iris app can answer prompts and change alerts";
+
 impl Peer {
+    /// whether this peer may answer prompts, acknowledge, triage or forget:
+    /// state changes that need no grant, but must not be open to the very
+    /// process a prompt is holding back
+    fn is_installed_app(&self) -> bool {
+        self.installed_app
+    }
+
     /// whether this peer may mutate rules without elevating, which requires both
     /// a recorded grant naming exactly this account and a still-active session
     fn may_manage_rules(&self) -> bool {
@@ -121,9 +135,36 @@ fn authorize_peer(stream: &transport::Stream) -> io::Result<Peer> {
             "client is outside an active desktop session",
         ));
     }
+    let image = crate::platform::query_image_path(pid);
+    let roots: Vec<String> = ["ProgramFiles", "ProgramW6432"]
+        .into_iter()
+        .filter_map(|name| std::env::var(name).ok())
+        .collect();
+    let installed_app = image
+        .as_deref()
+        .is_some_and(|image| is_installed_app(image, &roots, cfg!(debug_assertions)));
+    if !installed_app {
+        tracing::debug!(pid, image = image.as_deref().unwrap_or("?"), "client is not the installed app");
+    }
     Ok(Peer {
         scope: session,
         account: crate::grant::sid_of_process(pid)?,
+        installed_app,
+    })
+}
+
+/// whether `image` is the installed desktop app, `<Program Files>\Iris\iris.exe`,
+/// compared case-insensitively. Program Files is writable by administrators
+/// only, so a user process cannot put its own iris.exe there. `dev` (debug
+/// builds only) also accepts an iris.exe anywhere, for a dev build of the app
+fn is_installed_app(image: &str, program_files: &[String], dev: bool) -> bool {
+    let image = image.replace('/', "\\");
+    if dev && image.rsplit('\\').next().is_some_and(|name| name.eq_ignore_ascii_case("iris.exe")) {
+        return true;
+    }
+    program_files.iter().any(|root| {
+        let expected = format!("{}\\Iris\\iris.exe", root.trim_end_matches(['\\', '/']));
+        image.eq_ignore_ascii_case(&expected)
     })
 }
 
@@ -218,6 +259,20 @@ async fn handle(
                         .await
                         .unwrap_or_default();
                         reply(&mut send, req, Reply::Apps(list)).await?;
+                    }
+                    // answering a prompt, acknowledging, triaging, forgetting
+                    // an app and cutting a connection need no grant, so only
+                    // the installed app may send them: otherwise the process a
+                    // prompt holds back could answer its own prompt
+                    ClientMessage::DecideAlert { req, .. }
+                    | ClientMessage::AckAlert { req, .. }
+                    | ClientMessage::SetAlertTriage { req, .. }
+                    | ClientMessage::ForgetApp { req, .. }
+                    | ClientMessage::ForgetApps { req, .. }
+                    | ClientMessage::KillConnection { req, .. }
+                        if !peer.is_installed_app() =>
+                    {
+                        reply(&mut send, req, Reply::Error(NOT_THE_APP.into())).await?;
                     }
                     ClientMessage::ForgetApp { req, path } => {
                         let store = store.clone();
@@ -1746,6 +1801,22 @@ mod answer_tests {
 #[cfg(test)]
 mod tests {
     use iris_core::Heuristics;
+
+    #[test]
+    fn only_iris_exe_under_program_files_is_the_installed_app() {
+        let roots = [r"C:\Program Files".to_string(), r"C:\Program Files\".to_string()];
+        let check = |image: &str| super::is_installed_app(image, &roots, false);
+        assert!(check(r"C:\Program Files\Iris\iris.exe"));
+        assert!(check(r"c:\program files\IRIS\Iris.EXE"));
+        assert!(!check(r"C:\Users\me\AppData\Local\Iris\iris.exe"));
+        assert!(!check(r"C:\Program Files\Iris\iris-engine.exe"));
+        assert!(!check(r"C:\Program Files\Evil\Iris\iris.exe"));
+        assert!(!check(r"C:\Program Files\Iris\iris.exe.bak"));
+        assert!(!super::is_installed_app(r"C:\Program Files\Iris\iris.exe", &[], false));
+        // a debug build also takes a dev build of the app, and nothing else
+        assert!(super::is_installed_app(r"D:\src\iris\target\debug\iris.exe", &roots, true));
+        assert!(!super::is_installed_app(r"D:\src\evil.exe", &roots, true));
+    }
 
     #[cfg(has_platform)]
     #[test]
