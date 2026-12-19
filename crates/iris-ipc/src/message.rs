@@ -1,6 +1,6 @@
 use iris_core::{
-    AdapterKind, Alert, AlertTriage, Annotation, AppId, BlockedConnection, ByteCounts, DnsLookup, EnrichTarget, FeedKind, FeedState, FirewallMode, Heuristics, HostUsage, KnownApp, Profile, ProfileState, RateCap,
-    Panel, Quota, QuotaLimit, Rule, RuleAction, RuleLifetime, RuleProposal, RuleScope, StatsTick, StoredRule, UsageBucket,
+    AdapterKind, Alert, AlertTriage, Annotation, AppId, BlockedConnection, ByteCounts, DnsLookup, EnrichTarget, FeedKind, FeedState, FirewallMode, Heuristics, HistoryPage, HistoryQuery, HostUsage, KnownApp, Profile, ProfileState, RateCap,
+    Panel, Quota, QuotaLimit, Retention, Rule, RuleAction, RuleLifetime, RuleProposal, RuleScope, StatsTick, StoredRule, UsageBucket,
     UsageQuery,
 };
 use serde::{Deserialize, Serialize};
@@ -39,7 +39,8 @@ use std::net::IpAddr;
 /// v23 adds what a suspicious or threat-feed alert flagged, threat-feed
 /// alerts as watch reasons, "this is fine" and auto-isolation in the
 /// suspicious behaviour switches, and addresses blocked for every app.
-pub const PROTOCOL_VERSION: u32 = 23;
+/// v24 adds the history search, history retention and diagnostics.
+pub const PROTOCOL_VERSION: u32 = 24;
 
 /// conditions that quietly undermine the engine, for the UI to surface
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -52,6 +53,16 @@ pub struct Health {
     /// the ones among them where group policy sets the block, which iris
     /// cannot lift
     pub outbound_policy: Vec<String>,
+}
+
+/// what a bug report needs from the engine: the history database's size and
+/// row counts, and the end of the engine log with personal details removed
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Diagnostics {
+    pub db_bytes: u64,
+    /// rows per table
+    pub rows: Vec<(String, u64)>,
+    pub log_tail: String,
 }
 
 /// what the UI shows for one installed plugin: its declared identity and
@@ -356,6 +367,24 @@ pub enum ClientMessage {
         entry: String,
         blocked: bool,
     },
+    /// one page of the alert, blocked and DNS logs. read-only
+    SearchHistory {
+        req: u64,
+        query: HistoryQuery,
+    },
+    GetRetention {
+        req: u64,
+    },
+    /// how long history is kept and how large it may grow. privileged,
+    /// since a shorter time deletes history
+    SetRetention {
+        req: u64,
+        retention: Retention,
+    },
+    /// database size, row counts and the engine log's tail. read-only
+    GetDiagnostics {
+        req: u64,
+    },
 }
 
 /// a service -> UI message: either an unsolicited push (`Tick`, `Alert`,
@@ -437,4 +466,7 @@ pub enum Reply {
     /// one answer per batch lookup entry, in order: what the feeds say, or
     /// why the entry could not be checked
     FeedLookups(Vec<Result<iris_core::FeedLookup, String>>),
+    History(HistoryPage),
+    Retention(Retention),
+    Diagnostics(Diagnostics),
 }
