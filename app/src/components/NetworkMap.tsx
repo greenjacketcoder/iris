@@ -1,0 +1,84 @@
+import { createMemo, createSignal, For, Show } from "solid-js";
+import world from "./world.json";
+
+interface Destination {
+  country?: string;
+  app: string;
+  path: string;
+  host: string;
+}
+
+const shapes = Object.entries(world);
+const unknown = "Unknown location";
+
+export default function NetworkMap(props: { connections: Destination[] }) {
+  const [selected, select] = createSignal("");
+  const [hover, setHover] = createSignal("");
+  const groups = createMemo(() => {
+    const countries = new Map<string, Destination[]>();
+    for (const item of props.connections) {
+      const name = item.country && item.country !== "Undefined" ? item.country : unknown;
+      const group = countries.get(name);
+      if (group) group.push(item);
+      else countries.set(name, [item]);
+    }
+    return countries;
+  });
+  const count = (name: string) => groups().get(name)?.length ?? 0;
+  const names = createMemo(() => [...groups().keys()].sort((a, b) => count(b) - count(a) || a.localeCompare(b)));
+  const peak = createMemo(() => count(names().find((n) => n !== unknown && Object.hasOwn(world, n)) ?? ""));
+  const current = () => count(selected()) ? selected() : "";
+  const focus = () => hover() || current();
+  const toggle = (name: string) => {
+    setHover("");
+    select(current() === name ? "" : name);
+  };
+  const details = createMemo(() => {
+    const rows = new Map<string, Destination & { count: number }>();
+    for (const item of groups().get(current()) ?? []) {
+      const key = item.path + "\0" + item.host;
+      const row = rows.get(key);
+      if (row) row.count++;
+      else rows.set(key, { ...item, count: 1 });
+    }
+    return [...rows.values()].sort((a, b) => b.count - a.count);
+  });
+  return (
+    <div class="network-map">
+      <div class="map-plot">
+        <div class="map-caption">
+          {focus() || "All locations"} · {focus() ? count(focus()) : props.connections.length} active
+        </div>
+        <svg viewBox="0 0 1440 600" aria-hidden="true" onMouseLeave={() => setHover("")}>
+          <For each={shapes}>{([name, d]) => {
+            const total = createMemo(() => count(name));
+            return <path d={d} fill-rule="evenodd"
+              classList={{ busy: !!total(), chosen: current() === name }}
+              style={{ "--weight": total() ? (45 + 55 * total() / peak()) + "%" : "0%" }}
+              onMouseEnter={() => setHover(name)}
+              onMouseLeave={() => setHover("")}
+              onClick={() => total() && toggle(name)}>
+              <title>{name} · {total()} active</title>
+            </path>;
+          }}</For>
+        </svg>
+        <div class="map-key">Fewer <i /> More connections · Approximate locations</div>
+      </div>
+      <div class="map-list">
+        <Show when={current()} fallback={
+          <For each={names()} fallback="No active connections">
+            {(name) => <button onClick={() => toggle(name)}
+              onMouseEnter={() => setHover(name)} onMouseLeave={() => setHover("")}>
+              <span>{name}</span><strong>{count(name)}</strong>
+            </button>}
+          </For>
+        }>
+          <button class="map-back" onClick={() => select("")}>← All locations</button>
+          <For each={details()}>{(row) =>
+            <div title={row.path}><span>{row.app}<small>{row.host}</small></span><strong>{row.count}</strong></div>
+          }</For>
+        </Show>
+      </div>
+    </div>
+  );
+}

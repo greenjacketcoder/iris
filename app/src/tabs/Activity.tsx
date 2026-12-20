@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createResource, createSignal, For, onCleanup, Show, untrack } from "solid-js";
+import { createEffect, createMemo, createResource, createSignal, For, lazy, onCleanup, Show, Suspense, untrack } from "solid-js";
 import { invoke } from "../lib/host";
 import { Key } from "@solid-primitives/keyed";
 import { mountedList } from "../lib/mountedList";
@@ -334,24 +334,27 @@ export function Activity() {
   );
 }
 
+const NetworkMap = lazy(() => import("../components/NetworkMap"));
+
 function ConnectionRanks(props: { rows: ActivityRow[] }) {
+  const [map, setMap] = createSignal(false);
   const connections = createMemo(() => {
-    const active: Conn[] = [];
+    const active: { conn: Conn; app: ActivityRow }[] = [];
     for (const app of props.rows) for (const proc of app.processes) {
-      for (const conn of proc.conns) if (conn.state === "active") active.push(conn);
+      for (const conn of proc.conns) if (conn.state === "active") active.push({ conn, app });
     }
     return active;
   });
   let previous = new Set<string>();
   createEffect(() => {
-    const ips = new Set(connections().map((conn) => conn.remote.addr));
+    const ips = new Set(connections().map(({ conn }) => conn.remote.addr));
     const added = [...ips].filter((ip) => !previous.has(ip));
     previous = ips;
     if (added.length) void fetchEnrichment(added);
   });
   const rank = (label: (conn: Conn) => string | undefined) => createMemo<[string, number][]>((last) => {
     const counts = new Map<string, number>();
-    for (const conn of connections()) {
+    for (const { conn } of connections()) {
       const name = label(conn);
       if (name) counts.set(name, (counts.get(name) ?? 0) + 1);
     }
@@ -360,11 +363,24 @@ function ConnectionRanks(props: { rows: ActivityRow[] }) {
       last[i][0] === name && last[i][1] === count) ? last : top;
   }, []);
   const hosts = rank((conn) => conn.host || conn.remote.addr);
-  const countries = rank((conn) => {
+  const country = (conn: Conn) => {
     const value = engine.annotationsFor(conn.remote.addr).find((a) => a.key === "geo.country")?.value;
-    return value && "Text" in value ? value.Text : undefined;
-  });
+    return value && "Text" in value ? value.Text.trim() : undefined;
+  };
+  const countries = rank(country);
   return (
+    <>
+    <div class="seg" role="group" aria-label="Connection view">
+      <button classList={{ on: !map() }} aria-pressed={!map()} onClick={() => setMap(false)}>List</button>
+      <button classList={{ on: map() }} aria-pressed={map()} onClick={() => setMap(true)}>Map</button>
+    </div>
+    <Show when={!map()} fallback={
+      <Suspense fallback="Loading map…">
+        <NetworkMap connections={connections().map(({ conn, app }) => ({
+          country: country(conn), app: label(app), path: app.app, host: conn.host || conn.remote.addr,
+        }))} />
+      </Suspense>
+    }>
     <div class="tiles">
       <For each={[hosts, countries]}>
         {(group) => <div class="tile">
@@ -375,6 +391,8 @@ function ConnectionRanks(props: { rows: ActivityRow[] }) {
         </div>}
       </For>
     </div>
+    </Show>
+    </>
   );
 }
 

@@ -194,6 +194,10 @@ iris-engine.exe --clear-firewall
   Expand **Top destinations and countries** to rank the current selection by
   active connections. Unknown countries are omitted. Locations are estimates
   from the local IP database.
+  Choose **Map** to see active connections by country. Select a country
+  on the map or in the list to inspect its apps and destinations. The app
+  filter applies to both views. Connections without a known country appear
+  under **Unknown location** in the map list. All map data ships with Iris.
 - **Graph**: bandwidth over time, total and per app, with a live split by
   adapter (Ethernet, Wi-Fi, VPN). Click a point, or focus the graph and press
   Enter, to see which apps were active then, the hosts they talked to and any
