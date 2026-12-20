@@ -53,7 +53,7 @@ export default function NetworkMap(props: { connections: Destination[] }) {
         <div class="map-caption">
           {focus() || "All locations"} · {focus() ? count(focus()) : props.connections.length} active
         </div>
-        <svg viewBox="0 0 1440 600" aria-hidden="true" onMouseLeave={() => setHover("")}>
+        <svg viewBox="0 0 2200 980" preserveAspectRatio="xMidYMid meet" aria-hidden="true" onMouseLeave={() => setHover("")}>
           <For each={shapes}>{([name, d]) => {
             const total = createMemo(() => count(name));
             return <path d={d} fill-rule="evenodd"

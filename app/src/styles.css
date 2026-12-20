@@ -1283,11 +1283,11 @@ html {
   padding: var(--s3);
 }
 .map-caption { font-weight: 600; }
-.map-plot svg { display: block; width: 100%; margin: var(--s2) 0; }
+.map-plot svg { display: block; width: 100%; height: auto; margin: var(--s2) 0; }
 .map-plot path {
   fill: var(--line2);
   stroke: var(--recess);
-  stroke-width: 1;
+  stroke-width: 1.5;
 }
 .map-plot .busy {
   fill: color-mix(in srgb, var(--in) var(--weight), var(--line2));
