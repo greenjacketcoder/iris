@@ -165,6 +165,12 @@ it("keeps direction icons stable but inspects the latest connection", async () =
     expect(details.querySelector(".network-map path.busy")).toBeNull();
     filter.value = "";
     filter.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(details.querySelector(".map-back")).toBeNull();
+    expect(details.querySelector(".map-caption")?.textContent).toContain("All locations");
+    details.querySelector(".network-map path.busy")!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(details.querySelector(".map-caption")?.textContent).toContain("Canada");
+    details.querySelector<HTMLButtonElement>(".map-back")!.click();
+    expect(details.querySelector(".map-caption")?.textContent).toContain("All locations");
     details.querySelector<HTMLButtonElement>(".seg button")!.click();
     expect(details.querySelector(".network-map")).toBeNull();
     // A later process can reuse PID 42 after the old row has disappeared.

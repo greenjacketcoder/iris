@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import world from "./world.json";
 
 interface Destination {
@@ -28,7 +28,11 @@ export default function NetworkMap(props: { connections: Destination[] }) {
   const names = createMemo(() => [...groups().keys()].sort((a, b) => count(b) - count(a) || a.localeCompare(b)));
   const peak = createMemo(() => count(names().find((n) => n !== unknown && Object.hasOwn(world, n)) ?? ""));
   const current = () => count(selected()) ? selected() : "";
-  const focus = () => hover() || current();
+  createEffect(() => {
+    if (selected() && !count(selected())) select("");
+    if (hover() && !count(hover())) setHover("");
+  });
+  const focus = () => current() || hover();
   const toggle = (name: string) => {
     setHover("");
     select(current() === name ? "" : name);
@@ -53,9 +57,9 @@ export default function NetworkMap(props: { connections: Destination[] }) {
           <For each={shapes}>{([name, d]) => {
             const total = createMemo(() => count(name));
             return <path d={d} fill-rule="evenodd"
-              classList={{ busy: !!total(), chosen: current() === name }}
+              classList={{ busy: !!total(), chosen: focus() === name }}
               style={{ "--weight": total() ? (45 + 55 * total() / peak()) + "%" : "0%" }}
-              onMouseEnter={() => setHover(name)}
+              onMouseEnter={() => total() && setHover(name)}
               onMouseLeave={() => setHover("")}
               onClick={() => total() && toggle(name)}>
               <title>{name} · {total()} active</title>
@@ -66,7 +70,7 @@ export default function NetworkMap(props: { connections: Destination[] }) {
       </div>
       <div class="map-list">
         <Show when={current()} fallback={
-          <For each={names()} fallback="No active connections">
+          <For each={names()} fallback={<div>No active connections</div>}>
             {(name) => <button onClick={() => toggle(name)}
               onMouseEnter={() => setHover(name)} onMouseLeave={() => setHover("")}>
               <span>{name}</span><strong>{count(name)}</strong>

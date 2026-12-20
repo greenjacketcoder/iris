@@ -1293,7 +1293,8 @@ html {
   fill: color-mix(in srgb, var(--in) var(--weight), var(--line2));
   cursor: pointer;
 }
-.map-plot .busy:hover, .map-plot .chosen { fill: var(--live); }
+.map-plot .busy:hover { stroke: var(--live); }
+.map-plot .chosen { fill: var(--live); }
 .map-key {
   color: var(--muted);
   font-size: var(--fz-sm);
@@ -1312,6 +1313,13 @@ html {
   overflow: auto;
   border-left: 1px solid var(--line);
 }
+.map-list button {
+  background: transparent;
+  border: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
 .map-list > * {
   display: flex;
   justify-content: space-between;
@@ -1322,7 +1330,7 @@ html {
   overflow-wrap: anywhere;
   border-bottom: 1px solid var(--line);
 }
-.map-list button:hover { background: var(--key-hover); }
+.map-list button:hover, .map-list button:focus-visible { background: var(--key-hover); }
 .map-list strong { font-family: var(--mono); }
 .map-list small { display: block; color: var(--muted); }
 .activity-ranks .sub {

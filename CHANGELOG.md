@@ -7,6 +7,7 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Activity can show active connections on an offline world map. Select a country to inspect apps and destinations, or use the app filter to narrow the map.
 - Check the embedded signature of a running process's executable on demand. Iris shows the publisher when Windows verifies the signature offline and supplies a name.
 - Activity ranks the five busiest destinations and known countries by active connection count for the filtered apps.
 - Compare recorded downloads and uploads with yesterday through the same time or the previous seven days. Month compares two 15-day periods within the 45-day history limit.
