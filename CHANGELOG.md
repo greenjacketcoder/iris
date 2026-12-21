@@ -4,9 +4,12 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [Unreleased] — 0.6.1
+
+This update includes the work tested in 0.6.0. The last public release was 0.5.0.
 
 ### Added
+- Activity can show active connections on an offline world map. Select a country to inspect apps and destinations, or use the app filter to narrow the map.
 - Check the embedded signature of a running process's executable on demand. Iris shows the publisher when Windows verifies the signature offline and supplies a name.
 - Activity ranks the five busiest destinations and known countries by active connection count for the filtered apps.
 - Compare recorded downloads and uploads with yesterday through the same time or the previous seven days. Month compares two 15-day periods within the 45-day history limit.
@@ -14,6 +17,8 @@ All notable changes to this project are documented here. The format follows
 - Usage shows the top downloader and uploader and each app's share of traffic in that direction for the selected period.
 
 ### Fixed
+- The map uses the Natural Earth I projection to reduce stretching at high latitudes and keeps its proportions when resized.
+- Clearing an app filter no longer reopens a country whose connections disappeared.
 - Activity closes expanded process details when the process row disappears, so a new process that reuses its ID starts collapsed.
 - The installer explains that upgrades preserve the existing firewall mode and rules.
 - If Iris cannot load an app's host history, Usage now offers a retry instead of reporting an empty history.

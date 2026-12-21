@@ -154,6 +154,25 @@ it("keeps direction icons stable but inspects the latest connection", async () =
     setApps(appsFor({ ...moved, state: "active" }));
     await vi.waitFor(() => expect(details.textContent).toContain("Canada"));
     expect(details.textContent).toContain("192.0.2.7");
+    details.querySelectorAll<HTMLButtonElement>(".seg button")[1].click();
+    await vi.waitFor(() => expect(details.querySelector(".network-map path.busy title")?.textContent).toBe("Canada · 1 active"));
+    details.querySelector<HTMLButtonElement>(".map-list button")!.click();
+    expect(details.querySelector(".map-list")?.textContent).toContain("192.0.2.7");
+    const filter = host.querySelector<HTMLInputElement>('input[aria-label="Filter apps"]')!;
+    filter.value = "no matching app";
+    filter.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(details.querySelector(".map-list")?.textContent).toContain("No active connections");
+    expect(details.querySelector(".network-map path.busy")).toBeNull();
+    filter.value = "";
+    filter.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(details.querySelector(".map-back")).toBeNull();
+    expect(details.querySelector(".map-caption")?.textContent).toContain("All locations");
+    details.querySelector(".network-map path.busy")!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(details.querySelector(".map-caption")?.textContent).toContain("Canada");
+    details.querySelector<HTMLButtonElement>(".map-back")!.click();
+    expect(details.querySelector(".map-caption")?.textContent).toContain("All locations");
+    details.querySelector<HTMLButtonElement>(".seg button")!.click();
+    expect(details.querySelector(".network-map")).toBeNull();
     // A later process can reuse PID 42 after the old row has disappeared.
     setApps([{ ...appsFor(first)[0], processes: [] }]);
     expect(host.querySelector(".proc-row")).toBeNull();

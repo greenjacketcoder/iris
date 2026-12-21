@@ -1265,6 +1265,74 @@ html {
   margin-bottom: var(--s3);
   color: var(--muted);
 }
+.activity-ranks > .seg {
+  width: fit-content;
+  margin-bottom: var(--s2);
+}
+.network-map {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(180px, 25%);
+  background: var(--plate);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  margin-bottom: var(--s4);
+  overflow: hidden;
+}
+.map-plot {
+  background: var(--recess);
+  padding: var(--s3);
+}
+.map-caption { font-weight: 600; }
+.map-plot svg { display: block; width: 100%; height: auto; margin: var(--s2) 0; }
+.map-plot path {
+  fill: var(--line2);
+  stroke: var(--recess);
+  stroke-width: 1.5;
+}
+.map-plot .busy {
+  fill: color-mix(in srgb, var(--in) var(--weight), var(--line2));
+  cursor: pointer;
+}
+.map-plot .busy:hover { stroke: var(--live); }
+.map-plot .chosen { fill: var(--live); }
+.map-key {
+  color: var(--muted);
+  font-size: var(--fz-sm);
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+.map-key i {
+  width: 50px;
+  height: 6px;
+  background: linear-gradient(to right, color-mix(in srgb, var(--in) 45%, var(--line2)), var(--in));
+}
+.map-list {
+  height: 0;
+  min-height: 100%;
+  overflow: auto;
+  border-left: 1px solid var(--line);
+}
+.map-list button {
+  background: transparent;
+  border: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.map-list > * {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s2);
+  width: 100%;
+  padding: var(--s2) var(--s3);
+  text-align: left;
+  overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--line);
+}
+.map-list button:hover, .map-list button:focus-visible { background: var(--key-hover); }
+.map-list strong { font-family: var(--mono); }
+.map-list small { display: block; color: var(--muted); }
 .activity-ranks .sub {
   justify-content: space-between;
   overflow-wrap: anywhere;
