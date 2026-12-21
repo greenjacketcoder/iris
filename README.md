@@ -14,9 +14,12 @@ and keeps a history of how much each one uses. Nothing leaves your machine.
 ![No telemetry](https://img.shields.io/badge/telemetry-none-1f6feb)
 ![License: MIT](https://img.shields.io/badge/license-MIT-lightgrey)
 
-[Privacy](#privacy) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Issues](https://github.com/greenjacketcoder/iris/issues)
+[Privacy](#privacy) · [Changelog](CHANGELOG.md) · [Roadmap](ROADMAP.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Issues](https://github.com/greenjacketcoder/iris/issues)
 
 </div>
+
+The [public Windows installer](https://github.com/greenjacketcoder/iris/releases/latest) is **0.5.0**.
+The map, process details and usage comparisons below preview **0.6.1** with sample traffic.
 
 <p align="center">
   <img src="docs/protect.png" alt="Protect: every app with its internet switch and inbound and outbound rules" width="820"><br>
@@ -29,8 +32,13 @@ and keeps a history of how much each one uses. Nothing leaves your machine.
 </p>
 
 <p align="center">
-  <img src="docs/activity.png" alt="Activity: live per-app traffic, one app expanded to its processes" width="820"><br>
-  <sub>Activity: live traffic per app, down to each process</sub>
+  <img src="docs/network-map.png" alt="Offline map highlighting countries by active connection count with a ranked list alongside" width="820"><br>
+  <sub>Select a country to see which apps are connected there. The map works offline.</sub>
+</p>
+
+<p align="center">
+  <img src="docs/activity.png" alt="Activity showing a Node.js process, its parent, file signature and destinations" width="820"><br>
+  <sub>Expand a process to see what launched it, check its embedded signature and inspect its connections.</sub>
 </p>
 
 <p align="center">
@@ -44,8 +52,8 @@ and keeps a history of how much each one uses. Nothing leaves your machine.
 </p>
 
 <p align="center">
-  <img src="docs/usage.png" alt="Usage: data plan, totals per adapter and per app" width="820"><br>
-  <sub>Usage: the data plan and what each app used</sub>
+  <img src="docs/usage.png" alt="Usage comparing downloads and uploads across two weeks, with totals per app" width="820"><br>
+  <sub>Compare two weeks of recorded traffic and see which apps led downloads and uploads.</sub>
 </p>
 
 <p align="center">
@@ -95,7 +103,7 @@ and keeps a history of how much each one uses. Nothing leaves your machine.
 
 ## Contents
 
-- [Status](#status-2026-12-18)
+- [Status](#status)
 - [Quick start](#quick-start)
 - [What you get](#what-you-get)
 - [What works and what does not](#what-works-and-what-does-not)
@@ -106,7 +114,7 @@ and keeps a history of how much each one uses. Nothing leaves your machine.
 - [Requirements](#requirements)
 - [Credits and license](#credits-and-license)
 
-## Status (2026-12-18)
+## Status
 
 Based on upstream Iris 0.3.0. This fork adds, on top:
 
@@ -124,10 +132,8 @@ Based on upstream Iris 0.3.0. This fork adds, on top:
   slot, and opening Iris no longer repeats cards for alerts already seen.
 - **New icon**: an aperture on a dark tile.
 
-Still to do: test the threat-feed blocks, the domain-feed and DNS checks, the
-DNS log's per-app attribution and the reworked notification cards with the
-engine running in a VM. Open
-work is in [GitHub issues](https://github.com/greenjacketcoder/iris/issues).
+See the [0.6.1 validation checklist](ROADMAP.md#061-release-validation)
+and [Windows test instructions](tests/live-windows.md) for the remaining checks.
 
 ## Quick start
 
@@ -284,7 +290,8 @@ IP or CIDR per line (with `#` comments) in `%ProgramData%\Iris\watchlist.txt`.
 
 | Area | Status |
 |---|---|
-| 0.6.0 upgrade | Tested over 0.5.0 with existing rules, settings and history. The engine passed three reconnect checks. |
+| Windows upgrades | Tested 0.5.0 → 0.6.0 → 0.6.1 with existing rules, settings and history. The 0.6.1 engine passed three reconnect checks with disk-backed history. |
+| Offline map | Tested country selection, app filtering, switching views, both themes and resizing on Windows. Checked the revised projection at three window widths. Performance with the map open is pending. |
 | Firewall | Blocking and unblocking a test app worked. Verification that the block survives a Windows restart is pending. |
 | Activity and Usage | Process details, signature checks, connection rankings and period comparisons tested on Windows. |
 | Threat feeds | **Built, not yet run on a live engine.** Parsing, merging, exceptions and filter chunking are unit-tested; entries touching private, Tailscale, loopback or multicast space are refused |
