@@ -7,6 +7,8 @@
 use hashlink::LinkedHashMap;
 use iris_core::{Annotation, EnrichTarget, Enricher, TargetKind};
 use std::collections::hash_map::RandomState;
+use std::collections::HashSet;
+use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -18,6 +20,10 @@ const TTL: Duration = Duration::from_secs(3600);
 /// endpoints does not accumulate one entry per remote ever seen; annotations are
 /// cheap to recompute, so bounding memory beats unbounded retention
 const MAX_CACHE: usize = 4096;
+const MAX_SEEN: usize = 8192;
+/// a stalled plugin takes seconds per target, so a client's request stops
+/// asking the enrichers after this long and gets what is cached for the rest
+const ANSWER_BUDGET: Duration = Duration::from_secs(1);
 // A long pause can expire the whole cache. Bound cleanup under the lock;
 // lookups already ignore stale entries that have not yet been removed.
 const EXPIRY_BATCH: usize = 8;
@@ -93,6 +99,8 @@ fn store(cache: &mut Cache, target: EnrichTarget, annotations: &[Annotation], no
 pub struct EnrichmentRegistry {
     enrichers: Vec<Box<dyn Enricher>>,
     cache: Mutex<Cache>,
+    /// remote addresses this machine's connections have reached
+    seen: Mutex<HashSet<IpAddr>>,
 }
 
 impl EnrichmentRegistry {
@@ -100,6 +108,7 @@ impl EnrichmentRegistry {
         EnrichmentRegistry {
             enrichers: Vec::new(),
             cache: Mutex::new(Cache::with_hasher(RandomState::new())),
+            seen: Mutex::default(),
         }
     }
 
@@ -108,9 +117,54 @@ impl EnrichmentRegistry {
         self.enrichers.push(enricher);
     }
 
+    /// the addresses not returned here before, so each is resolved and pushed
+    /// once rather than every tick it stays connected
+    pub fn unseen(&self, ips: impl IntoIterator<Item = IpAddr>) -> Vec<EnrichTarget> {
+        let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+        let new = ips.into_iter().filter(|ip| seen.insert(*ip)).map(EnrichTarget::Endpoint).collect();
+        // bound the set over a long session; a re-resolve after a clear is
+        // usually a cache hit, so clearing is cheap
+        if seen.len() > MAX_SEEN {
+            seen.clear();
+        }
+        new
+    }
+
+    /// let [`Self::unseen`] return these again
+    pub fn forget(&self, targets: &[EnrichTarget]) {
+        let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+        for target in targets {
+            if let EnrichTarget::Endpoint(ip) = target {
+                seen.remove(ip);
+            }
+        }
+    }
+
+    fn has_seen(&self, target: &EnrichTarget) -> bool {
+        matches!(target, EnrichTarget::Endpoint(ip)
+            if self.seen.lock().unwrap_or_else(|e| e.into_inner()).contains(ip))
+    }
+
+    /// annotations for the targets a client asked about. the monitor offers each
+    /// address once, so an expired entry has to be resolved here. only addresses
+    /// the machine really reached are: a client must not pick what a plugin looks up.
+    pub fn answer(&self, targets: &[EnrichTarget]) -> Vec<(EnrichTarget, Vec<Annotation>)> {
+        let started = Instant::now();
+        targets
+            .iter()
+            .filter_map(|t| {
+                if started.elapsed() < ANSWER_BUDGET && self.has_seen(t) {
+                    Some((t.clone(), self.resolve(t)))
+                } else {
+                    self.cached_for(std::slice::from_ref(t)).pop()
+                }
+            })
+            .collect()
+    }
+
     /// return already-cached annotations for these targets, skipping any that are
-    /// missing or stale. used by the UI's GetEnrichment (never blocks on work).
-    pub fn cached_for(&self, targets: &[EnrichTarget]) -> Vec<(EnrichTarget, Vec<Annotation>)> {
+    /// missing or stale.
+    fn cached_for(&self, targets: &[EnrichTarget]) -> Vec<(EnrichTarget, Vec<Annotation>)> {
         let cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
         targets
             .iter()
@@ -261,6 +315,71 @@ mod tests {
         assert_eq!(cache.len(), 2);
         assert!(cache.contains_key(&key(100)));
         assert!(cache.contains_key(&key(101)));
+    }
+
+    struct Slow(Duration);
+
+    impl Enricher for Slow {
+        fn id(&self) -> &str {
+            "slow"
+        }
+        fn targets(&self) -> &[TargetKind] {
+            &[TargetKind::Endpoint]
+        }
+        fn enrich(&self, _: &EnrichTarget) -> Vec<Annotation> {
+            std::thread::sleep(self.0);
+            sample()
+        }
+    }
+
+    fn ip(last: u8) -> IpAddr {
+        [192, 0, 2, last].into()
+    }
+
+    #[test]
+    fn an_expired_address_is_resolved_again_when_a_client_asks() {
+        let mut registry = EnrichmentRegistry::new();
+        registry.register(Box::new(Slow(Duration::ZERO)));
+        let Some(expired) = Instant::now().checked_sub(TTL) else { return };
+        let targets = registry.unseen([ip(1), ip(2)]);
+        store(&mut registry.cache.lock().unwrap(), targets[0].clone(), &sample(), expired);
+        assert!(registry.cached_for(&targets).is_empty());
+        let rows: Vec<_> = targets.iter().map(|t| (t.clone(), sample())).collect();
+        assert_eq!(registry.answer(&targets), rows);
+    }
+
+    #[test]
+    fn a_client_cannot_have_an_address_looked_up_that_was_never_reached() {
+        let mut registry = EnrichmentRegistry::new();
+        registry.register(Box::new(Slow(Duration::ZERO)));
+        let target = EnrichTarget::Endpoint(ip(1));
+        assert!(registry.answer(&[target.clone(), key(1)]).is_empty());
+        assert!(registry.cache.lock().unwrap().is_empty());
+        registry.resolve(&target);
+        assert_eq!(registry.answer(std::slice::from_ref(&target)), vec![(target, sample())]);
+    }
+
+    #[test]
+    fn an_address_is_offered_once_until_it_is_forgotten() {
+        let registry = EnrichmentRegistry::new();
+        let first = registry.unseen([ip(1), ip(1), ip(2)]);
+        assert_eq!(first, [EnrichTarget::Endpoint(ip(1)), EnrichTarget::Endpoint(ip(2))]);
+        assert!(registry.unseen([ip(1), ip(2)]).is_empty());
+        registry.forget(&first[..1]);
+        assert_eq!(registry.unseen([ip(1), ip(2)]), first[..1]);
+    }
+
+    #[test]
+    fn a_stalled_enricher_does_not_hold_up_cached_answers() {
+        let mut registry = EnrichmentRegistry::new();
+        registry.register(Box::new(Slow(ANSWER_BUDGET)));
+        let targets = registry.unseen([ip(1), ip(2), ip(3)]);
+        store(&mut registry.cache.lock().unwrap(), targets[2].clone(), &sample(), Instant::now());
+        // the first uses up the budget: the second is skipped, the third is cached
+        assert_eq!(
+            registry.answer(&targets),
+            vec![(targets[0].clone(), sample()), (targets[2].clone(), sample())]
+        );
     }
 
     #[test]

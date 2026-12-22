@@ -34,15 +34,16 @@ fn image(pid: u32) -> Option<(String, u64)> {
     }
 }
 
-pub fn parents(mut pid: u32, path: String) -> Vec<Parent> {
+/// None when no process with this PID runs `path` any more
+pub fn parents(mut pid: u32, path: String) -> Option<Vec<Parent>> {
     let mut chain = Vec::new();
-    let Some((actual, mut start)) = image(pid) else { return chain };
+    let (actual, mut start) = image(pid)?;
     if AppId::from_path(&actual) != AppId::from_path(&path) {
-        return chain;
+        return None;
     }
     let mut ids = std::collections::HashMap::new();
     unsafe {
-        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return chain };
+        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return Some(chain) };
         let mut entry = PROCESSENTRY32W {
             dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
             ..Default::default()
@@ -56,7 +57,7 @@ pub fn parents(mut pid: u32, path: String) -> Vec<Parent> {
     }
     // Windows reuses PIDs. Reject a changed target and any newer parent.
     if image(pid) != Some((actual, start)) {
-        return chain;
+        return None;
     }
     for _ in 0..3 {
         let Some(&parent) = ids.get(&pid) else { break };
@@ -68,7 +69,7 @@ pub fn parents(mut pid: u32, path: String) -> Vec<Parent> {
         pid = parent;
         start = created;
     }
-    chain
+    Some(chain)
 }
 
 #[derive(serde::Serialize, Debug, PartialEq)]
@@ -157,8 +158,8 @@ fn signed_process_publisher() {
 fn checks_image_before_tracing_a_live_process() {
     let pid = std::process::id();
     let (path, _) = image(pid).unwrap();
-    assert!(parents(pid, "different.exe".into()).is_empty());
+    assert!(parents(pid, "different.exe".into()).is_none());
     assert_eq!(signature(pid, "different.exe".into()), SignatureStatus::Unavailable);
     assert_eq!(signature(pid, path.clone()), SignatureStatus::NoEmbeddedSignature);
-    assert!(!parents(pid, path.to_lowercase()).is_empty());
+    assert!(!parents(pid, path.to_lowercase()).unwrap().is_empty());
 }

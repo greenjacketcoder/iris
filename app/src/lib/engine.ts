@@ -273,14 +273,16 @@ export function serviceOffer(
 }
 
 // fetch any cached annotations for these ips now; live pushes keep them current
+// returns the addresses the engine answered for, with or without annotations
 export async function fetchEnrichment(ips: string[]) {
   try {
     const list = await invoke<EnrichmentEvent[]>("get_enrichment", { ips });
     batch(() => {
       for (const e of list) mergeEnrichment(e.target, e.annotations);
     });
+    return list.map((e) => endpointIp(e.target));
   } catch {
-    // engine offline; the live push path fills these in once it connects
+    return [];
   }
 }
 

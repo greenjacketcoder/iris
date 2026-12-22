@@ -271,12 +271,12 @@ impl DnsProcesses {
             // ETW system timestamps count 100 ns intervals.
             const THIRTY_SECONDS: i64 = 30 * 10_000_000;
             if self.0.len() >= 4096 {
-                self.0.retain(|_, entry| entry.start.saturating_add(THIRTY_SECONDS) >= at);
+                self.0.retain(|_, entry| entry.end.saturating_add(THIRTY_SECONDS) >= at);
                 if self.0.len() >= 4096 {
                     self.0.clear();
                 }
             }
-            self.0.insert(pid, DnsImage { start: at, end: at.saturating_add(THIRTY_SECONDS), path });
+            self.0.insert(pid, DnsImage { start: at, end: i64::MAX, path });
         }
     }
 
@@ -346,8 +346,9 @@ fn on_dns_event(
     // the event is written by the asking process, so its pid names the app
     let pid = record.process_id();
     let at = record.raw_timestamp();
-    let path = cache.lock().ok().and_then(|c| c.lookup(pid, at))
-        .or_else(|| crate::proc::image_at(pid, at));
+    // Ask Windows first: it knows the PID's current owner even if ETW dropped the events.
+    let path = crate::proc::image_at(pid, at)
+        .or_else(|| cache.lock().ok().and_then(|c| c.lookup(pid, at)));
     if let (Some(path), Ok(mut a)) = (path, agg.lock()) {
         a.record_lookup(&path, &host);
     }
@@ -370,7 +371,30 @@ mod tests {
         cache.update(42, 12, None);
         assert!(cache.lookup(42, 11).is_none());
         assert_eq!(cache.lookup(42, 21).as_deref(), Some("next.exe"));
-        assert!(cache.lookup(42, 310_000_000).is_none());
+    }
+
+    #[test]
+    fn a_long_running_app_keeps_its_last_lookup_after_it_exits() {
+        const SECOND: i64 = 10_000_000;
+        let mut cache = DnsProcesses::default();
+        cache.update(42, 0, Some("app.exe".into()));
+        cache.update(42, 3600 * SECOND + 1, None);
+        assert_eq!(cache.lookup(42, 3600 * SECOND).as_deref(), Some("app.exe"));
+        assert!(cache.lookup(42, 3601 * SECOND).is_none());
+    }
+
+    #[test]
+    fn a_full_cache_drops_exited_apps_and_keeps_running_ones() {
+        const MINUTE: i64 = 60 * 10_000_000;
+        let mut cache = DnsProcesses::default();
+        cache.update(0, 0, Some("running.exe".into()));
+        for pid in 1..4096 {
+            cache.update(pid, 0, Some("done.exe".into()));
+            cache.update(pid, 1, None);
+        }
+        cache.update(5000, MINUTE, Some("new.exe".into()));
+        assert_eq!(cache.0.len(), 2);
+        assert_eq!(cache.lookup(0, MINUTE).as_deref(), Some("running.exe"));
     }
 
     #[test]

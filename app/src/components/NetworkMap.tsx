@@ -1,4 +1,5 @@
-import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
+import { createComputed, createEffect, createMemo, createSignal, For, Show } from "solid-js";
+import { Key } from "@solid-primitives/keyed";
 import world from "./world.json";
 
 interface Destination {
@@ -47,6 +48,25 @@ export default function NetworkMap(props: { connections: Destination[] }) {
     }
     return [...rows.values()].sort((a, b) => b.count - a.count);
   });
+  // Re-ranking moves the focused button and selecting replaces it, and both drop
+  // keyboard focus. Note it before the list changes and put it back after.
+  let list: HTMLDivElement | undefined;
+  let held: Element | null = null;
+  createComputed(() => {
+    names();
+    current();
+    held = list?.contains(document.activeElement) ? document.activeElement : null;
+  });
+  createEffect<string>((last) => {
+    const order = names();
+    const country = current();
+    if (held && document.activeElement !== held) {
+      const buttons = list!.querySelectorAll("button");
+      const target = held.isConnected ? held as HTMLElement : buttons[country ? 0 : order.indexOf(last)];
+      (target ?? list!).focus({ preventScroll: true });
+    }
+    return country;
+  }, "");
   return (
     <div class="network-map">
       <div class="map-plot">
@@ -68,7 +88,7 @@ export default function NetworkMap(props: { connections: Destination[] }) {
         </svg>
         <div class="map-key">Fewer <i /> More connections · Approximate locations</div>
       </div>
-      <div class="map-list">
+      <div class="map-list" ref={list} tabIndex={-1}>
         <Show when={current()} fallback={
           <For each={names()} fallback={<div>No active connections</div>}>
             {(name) => <button onClick={() => toggle(name)}
@@ -78,9 +98,9 @@ export default function NetworkMap(props: { connections: Destination[] }) {
           </For>
         }>
           <button class="map-back" onClick={() => select("")}>← All locations</button>
-          <For each={details()}>{(row) =>
-            <div title={row.path}><span>{row.app}<small>{row.host}</small></span><strong>{row.count}</strong></div>
-          }</For>
+          <Key each={details()} by={(row) => row.path + "\0" + row.host}>{(row) =>
+            <div title={row().path}><span>{row().app}<small>{row().host}</small></span><strong>{row().count}</strong></div>
+          }</Key>
         </Show>
       </div>
     </div>

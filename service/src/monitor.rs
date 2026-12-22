@@ -639,13 +639,15 @@ pub fn spawn(
         }
     }
 
-    let enrich = match start_enrich_worker(enrich, store.clone(), engine.clone()) {
+    let registry = enrich.clone();
+    let queue = match start_enrich_worker(enrich, store.clone(), engine.clone()) {
         Ok(queue) => queue,
         Err(error) => {
             tracing::error!("cannot start the enrich worker: {error}");
             std::sync::mpsc::sync_channel(0).0
         }
     };
+    let enrich = Enrich { registry, queue };
 
     // the sample loop runs on a dedicated thread, not the async reactor: every
     // tick takes the store lock for its SQLite write, so a stalled reactor or
@@ -727,6 +729,12 @@ fn enrich_one(
     });
 }
 
+#[derive(Clone)]
+struct Enrich {
+    registry: Arc<EnrichmentRegistry>,
+    queue: SyncSender<Vec<EnrichTarget>>,
+}
+
 /// run the per-second sampler until it unwinds. [`respawn`] restarts this
 /// whole function after a panic so one bad tick never ends
 /// monitoring.
@@ -734,7 +742,7 @@ fn sample_forever(
     engine: Engine,
     rules: Arc<Mutex<RuleStore>>,
     store: Arc<Mutex<Store>>,
-    enrich: SyncSender<Vec<EnrichTarget>>,
+    enrich: Enrich,
     #[cfg(has_platform)] agg: Arc<Mutex<Aggregator>>,
     #[cfg(has_platform)] dns: crate::platform::DnsMap,
 
@@ -753,9 +761,6 @@ fn sample_forever(
     // register everything already connected silently on the first tick so a
     // fresh start does not toast every already-running app at once
     let mut baseline_done = false;
-    // remote endpoints already handed to the enrichers, so each is resolved
-    // and pushed once rather than every tick it stays connected
-    let mut enriched_seen: HashSet<IpAddr> = HashSet::new();
     // whether the UI has been told byte capture is down; only transitions
     // publish, so a long outage does not spam every client
     #[cfg(all(has_platform, target_os = "windows"))]
@@ -825,22 +830,8 @@ fn sample_forever(
         }
 
         // gather remote endpoints not enriched yet, before the tick is moved
-        let mut new_targets: Vec<EnrichTarget> = Vec::new();
-        for app in &tick.apps {
-            for proc in &app.processes {
-                for conn in &proc.conns {
-                    let ip = conn.remote.addr;
-                    if enriched_seen.insert(ip) {
-                        new_targets.push(EnrichTarget::Endpoint(ip));
-                    }
-                }
-            }
-        }
-        // bound the seen-set over a long session; a re-resolve after a clear
-        // is a cache hit in the registry, so clearing is cheap
-        if enriched_seen.len() > 8192 {
-            enriched_seen.clear();
-        }
+        let conns = tick.apps.iter().flat_map(|app| &app.processes).flat_map(|proc| &proc.conns);
+        let new_targets = enrich.registry.unseen(conns.map(|conn| conn.remote.addr));
 
         if let Some(current) = follow_caps(&engine, &rules, &store, &tick.apps, now) {
             mode = current;
@@ -851,12 +842,8 @@ fn sample_forever(
         // a full queue means the enrichers are behind; forget these so a
         // later tick offers them again instead of losing them for the session
         if !new_targets.is_empty() {
-            if let Err(TrySendError::Full(skipped)) = enrich.try_send(new_targets) {
-                for target in skipped {
-                    if let EnrichTarget::Endpoint(ip) = target {
-                        enriched_seen.remove(&ip);
-                    }
-                }
+            if let Err(TrySendError::Full(skipped)) = enrich.queue.try_send(new_targets) {
+                enrich.registry.forget(&skipped);
             }
         }
 
