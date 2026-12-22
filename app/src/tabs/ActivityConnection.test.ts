@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
-import { expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { engine, type AppSample, type Conn } from "../lib/engine";
 import * as format from "../lib/format";
 import { invoke } from "../lib/host";
@@ -187,4 +187,159 @@ it("keeps direction icons stable but inspects the latest connection", async () =
     localStorage.removeItem("settings.rateUnits");
     vi.restoreAllMocks();
   }
+});
+
+describe("live process details and map", () => {
+  const conn = (addr: string, port = 1000): Conn => ({
+    remote: { addr, port: 443, protocol: "tcp" }, local_port: port, host: addr + ".example",
+    direction: "outbound", state: "active", rate_sent: 0, rate_recv: 0,
+  });
+  const app = (conns: Conn[], online = true): AppSample[] => {
+    const stats = { online, rate_sent: 0, rate_recv: 0, total: { sent: 1, recv: 1 } };
+    return [{ ...stats, app: "/a.exe", name: null, connections: conns.length, hosts: [],
+      processes: [{ ...stats, pid: 42, service: null, conns }] }];
+  };
+  const countries: Record<string, string> = { "192.0.2.1": "Canada", "192.0.2.2": "France", "192.0.2.3": "Japan" };
+  const country = (ip: string) =>
+    [{ key: "geo.country", label: "Country", value: { Text: countries[ip] }, severity: "info" as const }];
+  const [apps, setApps] = createSignal<AppSample[]>([]);
+  let root: HTMLElement;
+  let dispose: () => void;
+
+  beforeEach(() => {
+    vi.spyOn(engine, "apps").mockImplementation(apps);
+    vi.mocked(invoke).mockImplementation(async () => null);
+    root = document.createElement("div");
+    document.body.append(root);
+    dispose = render(Activity, root);
+  });
+  afterEach(() => {
+    dispose();
+    root.remove();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  const openProcess = async (text: string) => {
+    root.querySelector<HTMLElement>(".app-row")!.click();
+    root.querySelector<HTMLElement>(".proc-row")!.click();
+    await vi.waitFor(() => expect(root.textContent).toContain(text));
+  };
+  const openMap = async () => {
+    root.querySelector("details")!.open = true;
+    await vi.waitFor(() => expect(root.querySelector(".activity-ranks .seg")).toBeTruthy());
+    root.querySelectorAll<HTMLButtonElement>(".activity-ranks .seg button")[1].click();
+    await vi.waitFor(() => expect(root.querySelector(".map-list button")).toBeTruthy());
+  };
+  const row = (name: string) =>
+    [...root.querySelectorAll<HTMLButtonElement>(".map-list button")].find((b) => b.textContent!.startsWith(name))!;
+
+  it("keeps the parents and signature result while a process is idle", async () => {
+    vi.mocked(invoke).mockImplementation(async (name) => name === "process_parents" ? [{ pid: 12, path: "/p.exe" }]
+      : name === "process_signature" ? { status: "Verified", publisher: "Example Ltd" } : null);
+    setApps(app([conn("192.0.2.1")]));
+    await openProcess("Parent · /p.exe");
+    root.querySelector<HTMLButtonElement>(".process-details button")!.click();
+    await vi.waitFor(() => expect(root.textContent).toContain("Example Ltd"));
+    for (const next of [app([], false), app([conn("192.0.2.1")])]) {
+      setApps(next);
+      expect(root.querySelector(".process-details")!.textContent).toContain("Example Ltd");
+      expect(root.querySelector(".process-details")!.textContent).toContain("Parent · /p.exe");
+    }
+  });
+
+  it("drops the old parent when the PID was reused behind a hidden window or between ticks", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    let parent = "/old.exe";
+    let calls = 0;
+    vi.mocked(invoke).mockImplementation(async (name) =>
+      name === "process_parents" ? (calls++, [{ pid: 12, path: parent }]) : null);
+    setApps(app([conn("192.0.2.1")]));
+    await openProcess("Parent · /old.exe");
+
+    parent = "/second.exe";
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    vi.advanceTimersByTime(60_000);
+    expect(calls).toBe(1);
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.waitFor(() => expect(root.textContent).toContain("Parent · /second.exe"));
+    expect(root.textContent).not.toContain("/old.exe");
+
+    parent = "/third.exe";
+    vi.advanceTimersByTime(10_000);
+    await vi.waitFor(() => expect(root.textContent).toContain("Parent · /third.exe"));
+
+    root.querySelector<HTMLElement>(".proc-row")!.click();
+    const before = calls;
+    vi.advanceTimersByTime(60_000);
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(calls).toBe(before);
+  });
+
+  it("keeps keyboard focus through re-ranking, selecting and going back", async () => {
+    vi.spyOn(engine, "annotationsFor").mockImplementation(country);
+    const [a, f, j] = ["192.0.2.1", "192.0.2.2", "192.0.2.3"];
+    const order = [
+      [conn(a, 1), conn(a, 2), conn(f, 3), conn(j, 4)],
+      [conn(a, 1), conn(f, 3), conn(j, 4), conn(j, 5), conn(j, 6)],
+      [conn(a, 1), conn(f, 3), conn(f, 7), conn(f, 8), conn(j, 4), conn(j, 5)],
+    ];
+    setApps(app(order[0]));
+    await openMap();
+    for (const name of ["Canada", "France", "Japan"]) {
+      const button = row(name);
+      button.focus();
+      for (const conns of [...order, order[0]]) {
+        setApps(app(conns));
+        expect(document.activeElement, name).toBe(button);
+      }
+    }
+    row("France").focus();
+    row("France").click();
+    expect(document.activeElement).toBe(root.querySelector(".map-back"));
+    root.querySelector<HTMLButtonElement>(".map-back")!.click();
+    expect(document.activeElement).toBe(row("France"));
+    // the focused country's connections all closed
+    setApps(app([conn(a)]));
+    expect(document.activeElement).toBe(root.querySelector(".map-list"));
+
+    root.querySelector<HTMLElement>(".proc-row button, .app-row button")!.focus();
+    const elsewhere = document.activeElement;
+    setApps(app(order[1]));
+    expect(document.activeElement).toBe(elsewhere);
+  });
+
+  it("reuses a country's rows when nothing changed and updates their counts", async () => {
+    vi.spyOn(engine, "annotationsFor").mockImplementation(country);
+    const conns = [conn("192.0.2.1", 1), { ...conn("192.0.2.1", 2), host: "other.example" }];
+    setApps(app(conns));
+    await openMap();
+    row("Canada").click();
+    const rows = () => [...root.querySelectorAll(".map-list > div")];
+    const before = rows();
+    expect(before).toHaveLength(2);
+    setApps(app(structuredClone(conns)));
+    expect(rows()).toEqual(before);
+    rows().forEach((r, i) => expect(r).toBe(before[i]));
+    setApps(app([...conns, { ...conn("192.0.2.1", 3), host: "other.example" }]));
+    expect(rows()[0]).toBe(before[1]);
+    expect(rows()[0].querySelector("strong")!.textContent).toBe("2");
+  });
+
+  it("asks for a country again after a failed lookup", async () => {
+    let calls = 0;
+    vi.mocked(invoke).mockImplementation(async (name) => {
+      if (name !== "get_enrichment") return null;
+      if (++calls === 1) throw new Error("timeout");
+      return [{ target: { Endpoint: "192.0.2.1" }, annotations: country("192.0.2.1") }];
+    });
+    setApps(app([conn("192.0.2.1")]));
+    await openMap();
+    expect(row("Unknown location")).toBeTruthy();
+    setApps(app([conn("192.0.2.1")]));
+    await vi.waitFor(() => expect(row("Canada")).toBeTruthy());
+    setApps(app([conn("192.0.2.1")]));
+    expect(calls).toBe(2);
+  });
 });

@@ -307,7 +307,7 @@ export function Activity() {
                                   <td class="num">{bytes(proc().total.sent + proc().total.recv)}</td>
                                 </tr>
                                 <Show when={procOpen()}>
-                                  <ProcessDetails pid={pid} path={appPath} online={procOnline()} total={proc().total} />
+                                  <ProcessDetails pid={pid} path={appPath} total={proc().total} />
                                   <ConnectionRows conns={proc().conns} onSelect={(conn) => setSel({ app: appPath, conn })} />
                                   <Show when={proc().conns.length === 0}>
                                     <tr class="conn-row"><td colSpan={8} class="conn-empty">no active connections</td></tr>
@@ -350,7 +350,11 @@ function ConnectionRanks(props: { rows: ActivityRow[] }) {
     const ips = new Set(connections().map(({ conn }) => conn.remote.addr));
     const added = [...ips].filter((ip) => !previous.has(ip));
     previous = ips;
-    if (added.length) void fetchEnrichment(added);
+    if (!added.length) return;
+    void fetchEnrichment(added).then((ok) => {
+      // forget these, so the next tick asks again
+      if (!ok) for (const ip of added) previous.delete(ip);
+    });
   });
   const rank = (label: (conn: Conn) => string | undefined) => createMemo<[string, number][]>((last) => {
     const counts = new Map<string, number>();
@@ -417,24 +421,32 @@ function SignatureCheck(props: { pid: number; path: string }) {
   </Show>;
 }
 
-function ProcessDetails(props: { pid: number; path: string; online: boolean; total: { sent: number; recv: number } }) {
-  const [parents] = createResource(() => props.online, async () =>
+const PARENTS_REFRESH_MS = 10_000;
+
+function ProcessDetails(props: { pid: number; path: string; total: { sent: number; recv: number } }) {
+  const [parents, { refetch }] = createResource(() =>
     invoke<{ pid: number; path: string }[]>("process_parents", { pid: props.pid, path: props.path }).catch(() => []),
   );
+  // Windows can give this PID to a new copy of the same app, and no tick says so.
+  const refresh = () => { if (!document.hidden) void refetch(); };
+  const timer = setInterval(refresh, PARENTS_REFRESH_MS);
+  document.addEventListener("visibilitychange", refresh);
+  onCleanup(() => {
+    clearInterval(timer);
+    document.removeEventListener("visibilitychange", refresh);
+  });
   return (
     <tr class="process-details">
       <td colSpan={8}>
         <div>{props.path}</div>
         <div>Downloaded {bytes(props.total.recv)} · Uploaded {bytes(props.total.sent)}</div>
-        <Show when={props.online} fallback="Offline">
-          <SignatureCheck pid={props.pid} path={props.path} />
-          <Show when={!parents.loading} fallback="Checking parent process…">
-            <For each={parents()} fallback="Parent process unavailable">
-              {(parent, index) => (
-                <div>{index() === 0 ? "Parent" : "Ancestor"} · {parent.path} (PID {parent.pid})</div>
-              )}
-            </For>
-          </Show>
+        <SignatureCheck pid={props.pid} path={props.path} />
+        <Show when={parents.latest} fallback="Checking parent process…">
+          <For each={parents.latest} fallback="Parent process unavailable">
+            {(parent, index) => (
+              <div>{index() === 0 ? "Parent" : "Ancestor"} · {parent.path} (PID {parent.pid})</div>
+            )}
+          </For>
         </Show>
       </td>
     </tr>

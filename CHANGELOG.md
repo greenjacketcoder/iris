@@ -17,7 +17,10 @@ This update includes the work tested in 0.6.0. The last public release was 0.5.0
 - Usage shows the top downloader and uploader and each app's share of traffic in that direction for the selected period.
 
 ### Fixed
-- DNS history can now identify short-lived apps that exit before Windows delivers their lookup events.
+- DNS history can now identify apps that exit before Windows delivers their lookup events, however long they had been running.
+- Countries no longer turn into Unknown location when Iris has been running for more than an hour, and a failed country lookup is tried again.
+- Process details keep the parent processes and signature result when an app goes quiet, and refresh the parents in case Windows reused the process ID.
+- The map's country list keeps keyboard focus when the ranking changes and when you open or leave a country.
 - The map uses the Natural Earth I projection to reduce stretching at high latitudes and keeps its proportions when resized.
 - Clearing an app filter no longer reopens a country whose connections disappeared.
 - Activity closes expanded process details when the process row disappears, so a new process that reuses its ID starts collapsed.
