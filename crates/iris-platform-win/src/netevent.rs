@@ -262,7 +262,7 @@ fn map_device_path(path: &str, map: &[(String, String)]) -> Option<String> {
         .map(|(device, letter)| format!("{letter}{}", &path[device.len()..]))
 }
 
-fn to_drive_path(path: &str) -> String {
+pub(crate) fn to_drive_path(path: &str) -> String {
     if !path.starts_with("\\device\\") && !path.starts_with("\\Device\\") {
         return path.to_string();
     }
