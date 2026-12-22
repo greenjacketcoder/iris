@@ -51,6 +51,25 @@ pub fn query_image_path(pid: u32) -> Option<String> {
     }
 }
 
+/// A delayed event may refer to an earlier owner of this PID.
+pub(crate) fn image_at(pid: u32, event: i64) -> Option<String> {
+    use windows::Win32::Foundation::FILETIME;
+    use windows::Win32::System::Threading::GetProcessTimes;
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let [mut start, mut exit, mut kernel, mut user] = [FILETIME::default(); 4];
+        let times = GetProcessTimes(handle, &mut start, &mut exit, &mut kernel, &mut user);
+        let ticks = |t: FILETIME| (i64::from(t.dwHighDateTime) << 32) | i64::from(t.dwLowDateTime);
+        let path = if times.is_ok() && ticks(start) <= event && (ticks(exit) == 0 || event <= ticks(exit)) {
+            image_path_of(handle)
+        } else {
+            None
+        };
+        let _ = CloseHandle(handle);
+        path
+    }
+}
+
 /// most image paths fit in 512 UTF-16 units, but long-path-enabled systems allow
 /// far longer; grow to the NTFS maximum once on failure rather than returning
 /// None (which the cache would then remember, leaving the pid unattributed)

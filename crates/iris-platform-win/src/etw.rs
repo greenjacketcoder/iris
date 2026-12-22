@@ -7,6 +7,7 @@ use ferrisetw::schema_locator::SchemaLocator;
 use ferrisetw::trace::{TraceProperties, UserTrace};
 use ferrisetw::EventRecord;
 use iris_core::{AdapterKind, Aggregator};
+use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -23,6 +24,9 @@ const KERNEL_NETWORK_GUID: &str = "7dd42a49-5329-4832-8dfd-43d979153a88";
 const DNS_CLIENT_GUID: &str = "1c95126e-7eea-49a9-a3fe-a378b03ddb4d";
 // DNS query-completed event that carries QueryName + resolved addresses
 const DNS_QUERY_COMPLETE: u16 = 3008;
+const KERNEL_PROCESS_GUID: &str = "22fb2cd6-0e7b-422b-a0c7-2fad1fd0e716";
+const PROCESS_START: u16 = 1;
+const PROCESS_STOP: u16 = 2;
 
 use iris_core::now_ms;
 
@@ -69,8 +73,6 @@ impl Monitor {
 
         // byte counts, required
         let net_agg = agg.clone();
-        let dns_agg = agg;
-        let dns_cache = cache.clone();
         let net_cache = cache.clone();
         let net_adapters = adapters.clone();
         let net_stamp = last_event_ms.clone();
@@ -97,20 +99,12 @@ impl Monitor {
         tracing::info!("ETW network trace running");
 
         // DNS names, best effort; the connection view still works on raw ip
-        let dns_cb = move |record: &EventRecord, locator: &SchemaLocator| {
-            on_dns_event(record, locator, &dns_map, &dns_agg, &dns_cache);
-        };
-        let dns_provider = Provider::by_guid(DNS_CLIENT_GUID)
-            .add_filter(EventFilter::ByEventIds(vec![DNS_QUERY_COMPLETE]))
-            .add_callback(dns_cb)
-            .build();
-        // a few lookups a second at most: small buffers, not the default pool
-        let dns_buffers = TraceProperties { buffer_size: 16, min_buffer: 2, max_buffer: 8, ..TraceProperties::default() };
-        let dns_trace = UserTrace::new()
-            .named("iris-dns".to_string())
-            .set_trace_properties(dns_buffers)
-            .enable(dns_provider)
-            .start_and_process()
+        let dns_trace = start_dns("iris-dns", agg.clone(), dns_map.clone(), true)
+            .or_else(|e| {
+                tracing::warn!("retrying DNS capture without process events: {e:?}");
+                stop_stale_session("iris-dns");
+                start_dns("iris-dns", agg, dns_map, false)
+            })
             .map_err(|e| tracing::warn!("DNS name capture unavailable: {e:?}"))
             .ok();
 
@@ -250,12 +244,91 @@ fn on_net_event(
     }
 }
 
+// ETW buffers events. A process can already be gone when its DNS event arrives.
+// Keep lifecycle events on the same trace so they share the DNS event timeline.
+struct DnsImage {
+    start: i64,
+    end: i64,
+    path: String,
+}
+
+#[derive(Default)]
+struct DnsProcesses(HashMap<u32, DnsImage>);
+
+impl DnsProcesses {
+    fn update(&mut self, pid: u32, at: i64, image: Option<String>) {
+        if let Some(current) = self.0.get_mut(&pid) {
+            if current.start > at {
+                return;
+            }
+            // A buffered DNS event can arrive after the stop callback.
+            if image.is_none() {
+                current.end = current.end.min(at);
+                return;
+            }
+        }
+        if let Some(path) = image {
+            // ETW system timestamps count 100 ns intervals.
+            const THIRTY_SECONDS: i64 = 30 * 10_000_000;
+            if self.0.len() >= 4096 {
+                self.0.retain(|_, entry| entry.start.saturating_add(THIRTY_SECONDS) >= at);
+                if self.0.len() >= 4096 {
+                    self.0.clear();
+                }
+            }
+            self.0.insert(pid, DnsImage { start: at, end: at.saturating_add(THIRTY_SECONDS), path });
+        }
+    }
+
+    fn lookup(&self, pid: u32, at: i64) -> Option<String> {
+        let entry = self.0.get(&pid)?;
+        (entry.start..entry.end).contains(&at).then(|| entry.path.clone())
+    }
+}
+
+fn start_dns(name: &str, agg: Arc<Mutex<Aggregator>>, map: DnsMap, lifecycle: bool) -> anyhow::Result<UserTrace> {
+    let processes = Arc::new(Mutex::new(DnsProcesses::default()));
+    let buffers = TraceProperties { buffer_size: 16, min_buffer: 2, max_buffer: 8, ..TraceProperties::default() };
+    let mut trace = UserTrace::new().named(name.to_string()).set_trace_properties(buffers);
+    if lifecycle {
+        let cache = processes.clone();
+        let provider = Provider::by_guid(KERNEL_PROCESS_GUID)
+            .any(0x10) // WINEVENT_KEYWORD_PROCESS
+            .add_filter(EventFilter::ByEventIds(vec![PROCESS_START, PROCESS_STOP]))
+            .add_callback(move |record, locator| {
+                if !matches!(record.event_id(), PROCESS_START | PROCESS_STOP) {
+                    return;
+                }
+                let Ok(schema) = locator.event_schema(record) else { return };
+                let parser = Parser::create(record, &schema);
+                // The header PID may be the parent creating the child.
+                let Ok(pid): Result<u32, _> = parser.try_parse("ProcessID") else { return };
+                let image = if record.event_id() == PROCESS_START {
+                    let path: Result<String, _> = parser.try_parse("ImageName");
+                    path.map(|p| crate::netevent::to_drive_path(&p)).ok().filter(|p| std::path::Path::new(p).is_absolute())
+                } else {
+                    None
+                };
+                if let Ok(mut cache) = cache.lock() {
+                    cache.update(pid, record.raw_timestamp(), image);
+                }
+            })
+            .build();
+        trace = trace.enable(provider);
+    }
+    let dns = Provider::by_guid(DNS_CLIENT_GUID)
+        .add_filter(EventFilter::ByEventIds(vec![DNS_QUERY_COMPLETE]))
+        .add_callback(move |record, locator| on_dns_event(record, locator, &map, &agg, &processes))
+        .build();
+    trace.enable(dns).start_and_process().map_err(|e| anyhow::anyhow!("{e:?}"))
+}
+
 fn on_dns_event(
     record: &EventRecord,
     locator: &SchemaLocator,
     map: &DnsMap,
     agg: &Arc<Mutex<Aggregator>>,
-    cache: &Arc<Mutex<PidCache>>,
+    cache: &Mutex<DnsProcesses>,
 ) {
     if record.event_id() != DNS_QUERY_COMPLETE {
         return;
@@ -271,7 +344,10 @@ fn on_dns_event(
     let results: String = parser.try_parse("QueryResults").unwrap_or_default();
     dns::record_results(map, &host, &results);
     // the event is written by the asking process, so its pid names the app
-    let path = cache.lock().ok().and_then(|mut c| c.resolve(record.process_id()));
+    let pid = record.process_id();
+    let at = record.raw_timestamp();
+    let path = cache.lock().ok().and_then(|c| c.lookup(pid, at))
+        .or_else(|| crate::proc::image_at(pid, at));
     if let (Some(path), Ok(mut a)) = (path, agg.lock()) {
         a.record_lookup(&path, &host);
     }
@@ -280,6 +356,58 @@ fn on_dns_event(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dns_events_follow_the_process_alive_at_the_event_time() {
+        let mut cache = DnsProcesses::default();
+        cache.update(42, 10, Some("first.exe".into()));
+        assert_eq!(cache.lookup(42, 11).as_deref(), Some("first.exe"));
+        cache.update(42, 12, None);
+        assert_eq!(cache.lookup(42, 11).as_deref(), Some("first.exe"));
+        assert!(cache.lookup(42, 12).is_none());
+        assert!(cache.lookup(42, 13).is_none());
+        cache.update(42, 20, Some("next.exe".into()));
+        cache.update(42, 12, None);
+        assert!(cache.lookup(42, 11).is_none());
+        assert_eq!(cache.lookup(42, 21).as_deref(), Some("next.exe"));
+        assert!(cache.lookup(42, 310_000_000).is_none());
+    }
+
+    #[test]
+    fn reused_pid_without_a_readable_image_ends_the_old_mapping() {
+        let mut cache = DnsProcesses::default();
+        cache.update(42, 10, Some("first.exe".into()));
+        // The original stop event was lost and the next image could not be parsed.
+        cache.update(42, 20, None);
+        assert!(cache.lookup(42, 21).is_none());
+        assert_eq!(cache.lookup(42, 19).as_deref(), Some("first.exe"));
+    }
+
+    #[test]
+    fn live_image_rejects_events_before_process_creation() {
+        let pid = std::process::id();
+        assert!(crate::proc::image_at(pid, 0).is_none());
+        let path = crate::proc::image_at(pid, i64::MAX).unwrap();
+        assert_eq!(std::fs::canonicalize(path).unwrap(), std::env::current_exe().unwrap().canonicalize().unwrap());
+    }
+
+    #[test]
+    #[ignore = "requires ETW permissions, Node and DNS access"]
+    fn live_short_lived_dns() {
+        let agg = Arc::new(Mutex::new(Aggregator::new(std::time::Instant::now())));
+        let name = format!("iris-test-dns-{}", std::process::id());
+        let trace = start_dns(&name, agg.clone(), dns::new_map(), true).unwrap();
+        let status = std::process::Command::new("node")
+            .args(["-e", "require('dns').lookup('www.example.org', e => { if (e) throw e })"])
+            .status().unwrap();
+        assert!(status.success());
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        trace.stop().unwrap();
+        let rows = agg.lock().unwrap().take_lookups();
+        assert!(rows.iter().any(|(path, host, _)|
+            path.to_lowercase().ends_with(r"\node.exe") && host == "www.example.org"
+        ), "short-lived Node lookup not attributed");
+    }
 
     #[test]
     fn the_session_filter_lets_through_exactly_the_byte_events() {
