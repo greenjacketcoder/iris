@@ -18,6 +18,9 @@ const TTL: Duration = Duration::from_secs(3600);
 /// endpoints does not accumulate one entry per remote ever seen; annotations are
 /// cheap to recompute, so bounding memory beats unbounded retention
 const MAX_CACHE: usize = 4096;
+/// a stalled plugin takes seconds per target, so a client's request stops
+/// asking the enrichers after this long and gets what is cached for the rest
+const ANSWER_BUDGET: Duration = Duration::from_secs(1);
 // A long pause can expire the whole cache. Bound cleanup under the lock;
 // lookups already ignore stale entries that have not yet been removed.
 const EXPIRY_BATCH: usize = 8;
@@ -108,9 +111,25 @@ impl EnrichmentRegistry {
         self.enrichers.push(enricher);
     }
 
+    /// annotations for the targets a client asked about. the monitor offers each
+    /// address once per run, so an expired entry has to be resolved here.
+    pub fn answer(&self, targets: &[EnrichTarget]) -> Vec<(EnrichTarget, Vec<Annotation>)> {
+        let started = Instant::now();
+        targets
+            .iter()
+            .filter_map(|t| {
+                if started.elapsed() < ANSWER_BUDGET {
+                    Some((t.clone(), self.resolve(t)))
+                } else {
+                    self.cached_for(std::slice::from_ref(t)).pop()
+                }
+            })
+            .collect()
+    }
+
     /// return already-cached annotations for these targets, skipping any that are
-    /// missing or stale. used by the UI's GetEnrichment (never blocks on work).
-    pub fn cached_for(&self, targets: &[EnrichTarget]) -> Vec<(EnrichTarget, Vec<Annotation>)> {
+    /// missing or stale.
+    fn cached_for(&self, targets: &[EnrichTarget]) -> Vec<(EnrichTarget, Vec<Annotation>)> {
         let cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
         targets
             .iter()
@@ -261,6 +280,46 @@ mod tests {
         assert_eq!(cache.len(), 2);
         assert!(cache.contains_key(&key(100)));
         assert!(cache.contains_key(&key(101)));
+    }
+
+    struct Slow(Duration);
+
+    impl Enricher for Slow {
+        fn id(&self) -> &str {
+            "slow"
+        }
+        fn targets(&self) -> &[TargetKind] {
+            &[TargetKind::App]
+        }
+        fn enrich(&self, _: &EnrichTarget) -> Vec<Annotation> {
+            std::thread::sleep(self.0);
+            sample()
+        }
+    }
+
+    #[test]
+    fn an_expired_target_is_resolved_again_when_a_client_asks() {
+        let mut registry = EnrichmentRegistry::new();
+        registry.register(Box::new(Slow(Duration::ZERO)));
+        let Some(expired) = Instant::now().checked_sub(TTL) else { return };
+        store(&mut registry.cache.lock().unwrap(), key(1), &sample(), expired);
+        assert!(registry.cached_for(&[key(1)]).is_empty());
+        assert_eq!(
+            registry.answer(&[key(1), key(2)]),
+            vec![(key(1), sample()), (key(2), sample())]
+        );
+    }
+
+    #[test]
+    fn a_stalled_enricher_does_not_hold_up_cached_answers() {
+        let mut registry = EnrichmentRegistry::new();
+        registry.register(Box::new(Slow(ANSWER_BUDGET)));
+        store(&mut registry.cache.lock().unwrap(), key(3), &sample(), Instant::now());
+        // the first target uses up the budget: the second is skipped, the third is cached
+        assert_eq!(
+            registry.answer(&[key(1), key(2), key(3)]),
+            vec![(key(1), sample()), (key(3), sample())]
+        );
     }
 
     #[test]

@@ -806,11 +806,9 @@ async fn handle(
                         reply(&mut send, req, result).await?;
                     }
                     ClientMessage::GetEnrichment { req, targets } => {
-                        // cache-only read; a miss is filled by the monitor's
-                        // resolve-and-push path, so this never blocks on an enricher.
-                        // still off the reactor, since targets is client-sized
+                        // off the reactor: targets is client-sized and a miss runs the enrichers
                         let enrich = enrich.clone();
-                        let anns = tokio::task::spawn_blocking(move || enrich.cached_for(&targets))
+                        let anns = tokio::task::spawn_blocking(move || enrich.answer(&targets))
                             .await
                             .unwrap_or_default();
                         reply(&mut send, req, Reply::Enrichment(anns)).await?;
