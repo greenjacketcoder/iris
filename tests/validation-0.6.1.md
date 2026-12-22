@@ -10,7 +10,7 @@ connections passed again after reconnecting the desktop on December 22.
 
 | Issue | Evidence | Still open |
 | --- | --- | --- |
-| #32 | Earlier manual app block and unblock passed. The provider check returned Windows error 5 under a standard account. | Run the elevated provider check and verify enforcement across restart and upgrade in an isolated Windows VM. |
+| #32 | Earlier manual app block and unblock passed. Automatic startup, Notify mode and DNS history were verified after restart. The provider check returned Windows error 5 under a standard account. | Run the elevated provider check and verify enforcement across restart and upgrade in an isolated Windows VM. |
 | #33 | The engine listed nine feeds and handled two valid inputs and one invalid input in a single lookup. Fixture tests covered exceptions and triage. | Verify controlled feed hits, blocking, exceptions, domain warnings, triage and export end to end. |
 | #34 | The isolated trace and upgraded service both attributed the short-lived Node lookup correctly. | Assess detection false positives under normal traffic. |
 | #35 | Automated tests covered notification suppression and network change handling. | Exercise DNS and proxy changes and time-sensitive prompts under Windows Do Not Disturb. |
@@ -37,7 +37,18 @@ the installed desktop and engine hashes matched the release binaries.
 PowerShell and Node completed their lookups and Node exited within 361 ms
 of starting the trial. After 75 seconds, a time-filtered search of disk-backed
 history returned both expected app and hostname pairs. All three engine
-connections passed in Notify mode. Windows was not restarted.
+connections passed in Notify mode.
+
+After the subsequent Windows restart, the automatic Iris Engine service
+started about 21 seconds after boot. All three reconnects reported Notify
+mode. Searching only the six minutes before boot returned both expected
+app and hostname pairs. This verifies history persistence. A controlled
+app block still needs its own enforcement test.
+
+The final DNS review covered delayed events, PID reuse, missing image paths
+and the live process fallback. The updated suite passed 373 standard Rust
+tests. If Windows supplies neither process events nor a live process handle,
+Iris can still miss the lookup.
 
 ## CPU and memory
 

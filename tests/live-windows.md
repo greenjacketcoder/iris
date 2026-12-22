@@ -45,6 +45,7 @@ Allow a full write interval between trials because timestamps mark the batch.
 
 ```powershell
 $env:IRIS_DNS_SINCE_MS = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+Write-Host "Trial start in Unix milliseconds: $env:IRIS_DNS_SINCE_MS"
 try {
     [void][System.Net.Dns]::GetHostAddresses('www.example.com')
     node -e "require('dns').lookup('www.example.org', err => { if (err) throw err; setTimeout(() => {}, 75000) })"
@@ -52,6 +53,24 @@ try {
     cargo test --locked -p iris-ipc --features transport --test live_engine -- --ignored --nocapture
 } finally {
     Remove-Item Env:IRIS_DNS_SINCE_MS
+}
+```
+
+## History after restart
+
+Record the value of `IRIS_DNS_SINCE_MS` from the successful pre-restart
+trial. After restarting Windows, run the following in the active desktop
+before repeating the lookups. Another lookup can move an aggregated row's
+last-seen time beyond the end of the search window.
+
+```powershell
+$env:IRIS_DNS_SINCE_MS = Read-Host 'Pre-restart trial start in Unix milliseconds'
+$boot = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime
+$env:IRIS_DNS_BEFORE_MS = ([DateTimeOffset]$boot).ToUnixTimeMilliseconds()
+try {
+    cargo test --locked -p iris-ipc --features transport --test live_engine -- --ignored --nocapture
+} finally {
+    Remove-Item Env:IRIS_DNS_SINCE_MS, Env:IRIS_DNS_BEFORE_MS
 }
 ```
 

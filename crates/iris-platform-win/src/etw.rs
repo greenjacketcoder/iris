@@ -374,10 +374,21 @@ mod tests {
     }
 
     #[test]
+    fn reused_pid_without_a_readable_image_ends_the_old_mapping() {
+        let mut cache = DnsProcesses::default();
+        cache.update(42, 10, Some("first.exe".into()));
+        // The original stop event was lost and the next image could not be parsed.
+        cache.update(42, 20, None);
+        assert!(cache.lookup(42, 21).is_none());
+        assert_eq!(cache.lookup(42, 19).as_deref(), Some("first.exe"));
+    }
+
+    #[test]
     fn live_image_rejects_events_before_process_creation() {
         let pid = std::process::id();
         assert!(crate::proc::image_at(pid, 0).is_none());
-        assert!(crate::proc::image_at(pid, i64::MAX).is_some());
+        let path = crate::proc::image_at(pid, i64::MAX).unwrap();
+        assert_eq!(std::fs::canonicalize(path).unwrap(), std::env::current_exe().unwrap().canonicalize().unwrap());
     }
 
     #[test]

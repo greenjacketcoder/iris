@@ -45,12 +45,13 @@ async fn check_data(recv: &mut iris_ipc::transport::RecvHalf, send: &mut iris_ip
             text: "www.example.".into(),
             kind: Some(HistoryKind::Dns),
             from_ms: Some(ms),
+            to_ms: std::env::var("IRIS_DNS_BEFORE_MS").ok().map(|s| s.parse().unwrap()),
             limit: 20,
             ..Default::default()
         },
         None => HistoryQuery { limit: 10, ..Default::default() },
     };
-    let limit = query.limit;
+    let (limit, before) = (query.limit, query.to_ms);
     for (index, message) in [
         ClientMessage::GetRetention { req: 4 },
         ClientMessage::GetDiagnostics { req: 5 },
@@ -83,6 +84,7 @@ async fn check_data(recv: &mut iris_ipc::transport::RecvHalf, send: &mut iris_ip
                 assert!(page.entries.len() <= limit as usize);
                 assert!(page.entries.windows(2).all(|w| w[0].at_ms() >= w[1].at_ms()));
                 if let Some(ms) = since {
+                    assert!(page.entries.iter().all(|e| before.is_none_or(|end| e.at_ms() < end)));
                     for (host, exe) in [("www.example.com", "powershell.exe"), ("www.example.org", "node.exe")] {
                         assert!(page.entries.iter().any(|entry| matches!(entry,
                             HistoryEntry::Dns(row) if row.last_ms >= ms && row.host == host
