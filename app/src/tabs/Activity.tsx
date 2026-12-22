@@ -351,9 +351,9 @@ function ConnectionRanks(props: { rows: ActivityRow[] }) {
     const added = [...ips].filter((ip) => !previous.has(ip));
     previous = ips;
     if (!added.length) return;
-    void fetchEnrichment(added).then((ok) => {
-      // forget these, so the next tick asks again
-      if (!ok) for (const ip of added) previous.delete(ip);
+    void fetchEnrichment(added).then((answered) => {
+      // forget the rest, so the next tick asks again
+      for (const ip of added) if (!answered.includes(ip)) previous.delete(ip);
     });
   });
   const rank = (label: (conn: Conn) => string | undefined) => createMemo<[string, number][]>((last) => {
@@ -424,9 +424,12 @@ function SignatureCheck(props: { pid: number; path: string }) {
 const PARENTS_REFRESH_MS = 10_000;
 
 function ProcessDetails(props: { pid: number; path: string; total: { sent: number; recv: number } }) {
-  const [parents, { refetch }] = createResource(() =>
-    invoke<{ pid: number; path: string }[]>("process_parents", { pid: props.pid, path: props.path }).catch(() => []),
-  );
+  const [parents, { refetch }] = createResource<{ pid: number; path: string }[]>(async (_, { value }) => {
+    // null: the process is gone, so what is already shown stays true
+    const chain = await invoke<{ pid: number; path: string }[] | null>("process_parents", { pid: props.pid, path: props.path })
+      .catch(() => null);
+    return chain ?? value ?? [];
+  });
   // Windows can give this PID to a new copy of the same app, and no tick says so.
   const refresh = () => { if (!document.hidden) void refetch(); };
   const timer = setInterval(refresh, PARENTS_REFRESH_MS);

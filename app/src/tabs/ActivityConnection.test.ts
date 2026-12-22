@@ -250,10 +250,10 @@ describe("live process details and map", () => {
 
   it("drops the old parent when the PID was reused behind a hidden window or between ticks", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-    let parent = "/old.exe";
+    let parent: string | null = "/old.exe";
     let calls = 0;
     vi.mocked(invoke).mockImplementation(async (name) =>
-      name === "process_parents" ? (calls++, [{ pid: 12, path: parent }]) : null);
+      name === "process_parents" ? (calls++, parent && [{ pid: 12, path: parent }]) : null);
     setApps(app([conn("192.0.2.1")]));
     await openProcess("Parent · /old.exe");
 
@@ -269,6 +269,13 @@ describe("live process details and map", () => {
     parent = "/third.exe";
     vi.advanceTimersByTime(10_000);
     await vi.waitFor(() => expect(root.textContent).toContain("Parent · /third.exe"));
+
+    // the process exited but its row lingers: what it showed is still true
+    parent = null;
+    vi.advanceTimersByTime(10_000);
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(calls).toBe(4);
+    expect(root.textContent).toContain("Parent · /third.exe");
 
     root.querySelector<HTMLElement>(".proc-row")!.click();
     const before = calls;
@@ -327,19 +334,23 @@ describe("live process details and map", () => {
     expect(rows()[0].querySelector("strong")!.textContent).toBe("2");
   });
 
-  it("asks for a country again after a failed lookup", async () => {
+  it("asks for a country again after a failed or skipped lookup", async () => {
     let calls = 0;
     vi.mocked(invoke).mockImplementation(async (name) => {
       if (name !== "get_enrichment") return null;
       if (++calls === 1) throw new Error("timeout");
+      if (calls === 2) return [];
       return [{ target: { Endpoint: "192.0.2.1" }, annotations: country("192.0.2.1") }];
     });
     setApps(app([conn("192.0.2.1")]));
     await openMap();
     expect(row("Unknown location")).toBeTruthy();
     setApps(app([conn("192.0.2.1")]));
+    await vi.waitFor(() => expect(calls).toBe(2));
+    await new Promise((resolve) => setTimeout(resolve));
+    setApps(app([conn("192.0.2.1")]));
     await vi.waitFor(() => expect(row("Canada")).toBeTruthy());
     setApps(app([conn("192.0.2.1")]));
-    expect(calls).toBe(2);
+    expect(calls).toBe(3);
   });
 });
