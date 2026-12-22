@@ -17,6 +17,7 @@ This update includes the work tested in 0.6.0. The last public release was 0.5.0
 - Usage shows the top downloader and uploader and each app's share of traffic in that direction for the selected period.
 
 ### Fixed
+- DNS history can now identify short-lived apps that exit before Windows delivers their lookup events.
 - The map uses the Natural Earth I projection to reduce stretching at high latitudes and keeps its proportions when resized.
 - Clearing an app filter no longer reopens a country whose connections disappeared.
 - Activity closes expanded process details when the process row disappears, so a new process that reuses its ID starts collapsed.

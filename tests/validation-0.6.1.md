@@ -1,18 +1,18 @@
-# Windows validation, 2026-12-21
+# Windows validation, 2026-12-21 to 2026-12-22
 
 Iris Engine 0.6.1, Notify mode, Windows build 26300, active remote desktop.
 The Rust workspace passed 370 tests with three opt-in checks skipped by
 default. The frontend suite passed. Separate live checks confirmed three
 engine connections, disk-backed history and the OpenJS Foundation publisher
 for a running Node process. A later repeat from a disconnected desktop
-returned Windows pipe error 232 while the service was running. Repeat
-from an active desktop as required by the service.
+returned Windows pipe error 232 while the service was running. All three
+connections passed again after reconnecting the desktop on December 22.
 
 | Issue | Evidence | Still open |
 | --- | --- | --- |
 | #32 | Earlier manual app block and unblock passed. The provider check returned Windows error 5 under a standard account. | Run the elevated provider check and verify enforcement across restart and upgrade in an isolated Windows VM. |
 | #33 | The engine listed nine feeds and handled two valid inputs and one invalid input in a single lookup. Fixture tests covered exceptions and triage. | Verify controlled feed hits, blocking, exceptions, domain warnings, triage and export end to end. |
-| #34 | Both persistent processes matched. A short-lived Node lookup went missing twice. See below. | Verify the candidate fix in the isolated trace and installed history, then assess detection false positives under normal traffic. |
+| #34 | Both persistent processes matched. The isolated trace passed with the fix after the installed build missed two short-lived Node lookups. | Verify the updated build in installed history and assess detection false positives under normal traffic. |
 | #35 | Automated tests covered notification suppression and network change handling. | Exercise DNS and proxy changes and time-sensitive prompts under Windows Do Not Disturb. |
 | #36 | Live history order, DNS search, retention bounds, database statistics and a log sample without the current profile path passed. Fixtures covered pruning, pending decisions, redaction and CSV escaping and pagination. | Verify pruning and saved CSV and diagnostic files through the UI on a disposable profile. |
 | #37 | Tray, Activity list and map measurements below. | Repeat all three states under the same controlled workload. |
@@ -30,8 +30,10 @@ The installed build looks up the process image when handling the event.
 The local change tracks process starts and stops on the DNS trace and
 checks process creation time when using a live handle. The updated Rust
 suite passed 372 tests, including PID reuse and creation-time checks.
-Windows denied the separate ETW test under a standard account. Live
-verification of the local change remains pending.
+On December 22, the elevated `live_short_lived_dns` test passed with the
+updated backend. The isolated trace recorded the Node and www.example.org
+pair in memory. The installed service was unchanged, so persistence still
+needs verification after upgrading to a build containing the fix.
 
 ## CPU and memory
 
