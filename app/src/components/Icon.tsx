@@ -68,6 +68,7 @@ const paths: Record<string, () => JSX.Element> = {
       <path d="m3.8 3.8 8.4 8.4" />
     </>
   ),
+  warning: () => <path d="M8 2 14.8 13.8H1.2L8 2ZM8 6.4v3.4M8 11.8v.01" />,
   check: () => <path d="m3 8.4 3.2 3.2L13 4.8" />,
   filter: () => <path d="M2 3h12l-4.6 5.4V13L6.6 11.4V8.4L2 3Z" />,
   x: () => <path d="M4 4l8 8M12 4l-8 8" />,

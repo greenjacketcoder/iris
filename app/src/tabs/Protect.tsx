@@ -3,6 +3,7 @@ import { Key } from "@solid-primitives/keyed";
 import { invoke, revealItemInDir } from "../lib/host";
 import { AppIcon } from "../components/AppIcon";
 import { Icon } from "../components/Icon";
+import { RuleRemarks } from "../components/RuleRemarks";
 import { forgetKnownApp, forgetKnownApps, knownApps, refreshKnownApps } from "../lib/apps";
 import { engine, type AppSample } from "../lib/engine";
 import { bytes, rate, sentence } from "../lib/format";
@@ -14,6 +15,7 @@ import {
   caps,
   refreshCaps,
   setCap,
+  conflictSummary,
   coversWholeApp,
   describeLifetime,
   describeScope,
@@ -25,7 +27,7 @@ import {
   type StoredRule,
 } from "../lib/rules";
 import { fileName, pathKey } from "../lib/path";
-import { openAppHosts } from "../lib/drill";
+import { openAppHosts, openAppRules } from "../lib/drill";
 
 type Direction = "inbound" | "outbound";
 type Decision = "open" | "allow" | "block" | "paused";
@@ -666,7 +668,9 @@ export function Protect() {
         <div class="protect-gauge">
           <span class="label">Rules</span>
           <div class="protect-readout"><b>{rules().length}</b> rules <i>{blockedCount()} blocked</i></div>
-          <span class="protect-caption">inbound and outbound decisions</span>
+          <span class="protect-caption">
+            {conflictSummary(rules().filter((stored) => stored.overridden?.fully)) || "inbound and outbound decisions"}
+          </span>
         </div>
         <div class="protect-tools">
           <label class="field protect-search">
@@ -867,20 +871,23 @@ export function Protect() {
       <Show when={specialRules().length > 0}>
         <div class="panel scoped-rules">
           <span class="label">Scoped and temporary rules</span>
-          <For each={specialRules()}>
+          <Key each={specialRules()} by={(stored) => stored.id}>
             {(stored) => (
-              <div class="scoped-rule" classList={{ paused: !stored.enabled || !appliesIn(stored.rule, activeProfile()) }}>
-                <AppIcon path={stored.rule.app} />
-                <span><b>{fileName(stored.rule.app)}</b><small>{describeScope(stored.rule)}</small></span>
-                <span class={`decision-mark ${stored.rule.action}`}>{stored.rule.action} {stored.rule.direction === "outbound" ? "out" : "in"}</span>
-                <small class="scoped-life">{describeLifetime(stored.rule, now())}</small>
+              <div class="scoped-rule" classList={{ paused: !stored().enabled || !appliesIn(stored().rule, activeProfile()) }}>
+                <AppIcon path={stored().rule.app} />
+                <span>
+                  <b>{fileName(stored().rule.app)}</b><small>{describeScope(stored().rule)}</small>
+                  <RuleRemarks stored={stored()} />
+                </span>
+                <span class={`decision-mark ${stored().rule.action}`}>{stored().rule.action} {stored().rule.direction === "outbound" ? "out" : "in"}</span>
+                <small class="scoped-life">{describeLifetime(stored().rule, now())}</small>
                 <button
                   class="iconbtn"
                   aria-label="remove rule"
                   onClick={async () => {
                     setToolError("");
                     try {
-                      await removeRule(stored.id);
+                      await removeRule(stored().id);
                     } catch (error) {
                       setToolError(String(error));
                     }
@@ -890,7 +897,7 @@ export function Protect() {
                 </button>
               </div>
             )}
-          </For>
+          </Key>
         </div>
       </Show>
 
@@ -1020,6 +1027,7 @@ function AppRowView(props: {
   forget: (path: string) => void;
 }) {
   const missing = () => props.row.installed === false;
+  const conflicts = () => conflictSummary(props.row.rules);
   return (
     <tr
       classList={{
@@ -1053,6 +1061,17 @@ function AppRowView(props: {
           >
             <Icon name="globe" size={11} />
           </button>
+          <Show when={props.row.rules.length > 0}>
+            <button
+              class="protect-forget"
+              classList={{ warn: !!conflicts() }}
+              aria-label={`rules for ${fileName(props.row.app)}`}
+              title={conflicts() || "Rules"}
+              onClick={() => openAppRules(props.row.app)}
+            >
+              <Icon name={conflicts() ? "warning" : "shield"} size={11} />
+            </button>
+          </Show>
           <Show when={!props.row.sample?.online}>
             <button
               class="protect-forget"
