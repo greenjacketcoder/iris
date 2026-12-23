@@ -668,8 +668,16 @@ impl RuleStore {
         Ok(expired.len())
     }
 
+    /// the rules as shown to the user, each with the rule that overrides it
+    /// under the active profile
     pub fn list(&self) -> Vec<StoredRule> {
-        self.rules.clone()
+        self.rules
+            .iter()
+            .map(|stored| StoredRule {
+                overridden: iris_core::overridden(stored, &self.rules, self.active.as_deref()),
+                ..stored.clone()
+            })
+            .collect()
     }
 
     /// apply enabled rules that have no filters yet; returns how many took, or
@@ -1502,6 +1510,30 @@ pub(crate) mod tests {
         assert_eq!(rules[0].rule.action, RuleAction::Allow);
         assert!(!rules[0].filter_ids.is_empty());
         assert_eq!(live(&store), rules[0].filter_ids);
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_listing_names_the_rule_that_overrides_another_under_the_active_profile() {
+        let dir = scratch("overridden");
+        let mut store = open(&dir);
+        let block = store.add(Rule { action: RuleAction::Block, ..rule(r"C:\apps\editor.exe") }).unwrap();
+        store.add(Rule { profile: Some("home".into()), ..rule(r"C:\apps\editor.exe") }).unwrap();
+        store.add(rule(r"C:\apps\sync.exe")).unwrap();
+        let verdicts = |store: &RuleStore| {
+            store.list().iter().map(|stored| stored.overridden.map(|found| (found.by, found.fully))).collect::<Vec<_>>()
+        };
+        assert_eq!(verdicts(&store), [None, None, None]);
+        store.set_profiles(vec![profile("home")], Some("home".into())).unwrap();
+        assert_eq!(verdicts(&store), [None, Some((block.id, true)), None]);
+        store.set_profiles(vec![profile("home")], None).unwrap();
+        assert_eq!(verdicts(&store), [None, None, None]);
+
+        // a spent data quota blocks over the user's own allow
+        store.block_for_quota(&AppId::from_path(r"C:\apps\sync.exe"), u64::MAX);
+        let quota = store.list()[3].id;
+        assert_eq!(verdicts(&store)[2], Some((quota, true)));
         drop(store);
         std::fs::remove_dir_all(&dir).unwrap();
     }
