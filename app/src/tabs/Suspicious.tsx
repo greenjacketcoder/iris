@@ -37,12 +37,12 @@ const CHECKS: { id: Switch; name: string; desc: string; auto?: AutoSwitch }[] = 
   {
     id: "upload_spike",
     name: "Unusual uploads",
-    desc: "An app sends at least 1 GB to the internet in 24 hours, and five times more than on its busiest day in the last 45 days. Iris learns each app for two weeks first.",
+    desc: "An app sends at least 1 GB to the internet in a day, and at least five times what it sent on its busiest day in the past 6 weeks. Iris learns each app for two weeks first.",
   },
   {
     id: "destination_burst",
     name: "Unusually many destinations",
-    desc: "An app exchanges data with at least 500 internet hosts in 24 hours, and five times more than on its busiest day in the last 45 days. Iris learns each app for two weeks first.",
+    desc: "An app exchanges data with at least 500 internet hosts in a day, and at least five times as many as on its busiest day in the past 6 weeks. Iris learns each app for two weeks first.",
   },
 ];
 

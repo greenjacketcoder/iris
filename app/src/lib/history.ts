@@ -64,6 +64,7 @@ const EXPORT_MAX = 100_000;
 // every page makes the engine read all the newer rows again, and this log can
 // hold hundreds of thousands
 const EXPORT_CONNECTIONS_MAX = 20_000;
+const HOUR_MS = 3_600_000;
 
 export function historyQuery(filter: HistoryFilter, offset: number, limit = PAGE_SIZE) {
   const [from, to] = dayRange(filter.from, filter.to);
@@ -97,8 +98,21 @@ export function connectionSummary(row: LoggedConnection): string {
   return `${parts.join(", ")}.${data} From ${when(row.first_ms)} to ${when(row.last_ms)}.`;
 }
 
-export const trafficSummary = (row: HostTraffic): string =>
-  `Sent ${bytes(row.bytes.sent)} to ${row.host} and received ${bytes(row.bytes.recv)} since ${when(row.first_ms)}.`;
+export function trafficSummary(row: HostTraffic): string {
+  // the last hour is counted whole, unless it is still running
+  const end = Math.min(row.last_ms + HOUR_MS, Date.now());
+  return `Sent ${bytes(row.bytes.sent)} to ${row.host} and received ${bytes(row.bytes.recv)} between ${when(row.first_ms)} and ${when(end)}.`;
+}
+
+// names a row whatever its times and counts are now. the engine's list moves
+// on between two pages, so the same row can come back on the next one
+export function entryKey(entry: HistoryEntry): string {
+  if ("alert" in entry) return `alert ${entry.alert.id}`;
+  if ("connection" in entry) return `connection ${entry.connection.id}`;
+  if ("blocked" in entry) return JSON.stringify(["blocked", entry.blocked.app, entry.blocked.remote, entry.blocked.direction]);
+  const [log, row] = "dns" in entry ? ["dns", entry.dns] : ["traffic", entry.traffic];
+  return JSON.stringify([log, row.app, row.host]);
+}
 
 // the app an alert is about, if any
 export const alertApp = (alert: Alert): string | null =>
@@ -156,10 +170,12 @@ export function connectionsCsv(rows: LoggedConnection[]): string {
   return [CONNECTION_COLUMNS, ...lines].join("\n");
 }
 
-async function matching(filter: HistoryFilter, max: number): Promise<{ entries: HistoryEntry[]; more: boolean }> {
+async function matching(filter: HistoryFilter, max: number, since = 0): Promise<{ entries: HistoryEntry[]; more: boolean }> {
   const entries: HistoryEntry[] = [];
   for (let offset = 0; offset < max; offset += 200) {
-    const page = await searchHistory(filter, offset, 200);
+    const query = historyQuery(filter, offset, 200);
+    const from_ms = since ? Math.max(since, query.from_ms ?? 0) : query.from_ms;
+    const page = await invoke<HistoryPage>("search_history", { query: { ...query, from_ms } });
     entries.push(...page.entries);
     if (!page.more) return { entries, more: false };
   }
@@ -177,9 +193,16 @@ export async function exportAlerts(filter: HistoryFilter): Promise<{ path: strin
 
 // the same for the connection log, newest first. `more` when older ones were left out
 export async function exportConnections(filter: HistoryFilter): Promise<{ path: string; count: number; more: boolean }> {
-  const { entries, more } = await matching({ ...filter, kind: "connection" }, EXPORT_CONNECTIONS_MAX);
-  // a connection logged between two pages pushes a row onto the next one too
-  const rows = new Map(entries.flatMap((entry) => ("connection" in entry ? [[entry.connection.id, entry.connection] as const] : [])));
+  const search: HistoryFilter = { ...filter, kind: "connection" };
+  const started = Date.now();
+  const { entries, more } = await matching(search, EXPORT_CONNECTIONS_MAX);
+  // a connection still open moves to the front while the older pages are read,
+  // so what changed since then is read once more; a minute covers the engine's delay
+  const moved = entries.length > 200 ? await matching(search, EXPORT_CONNECTIONS_MAX, started - 60_000) : { entries: [] };
+  const rows = new Map<number, LoggedConnection>();
+  for (const entry of [...moved.entries, ...entries]) {
+    if ("connection" in entry && !rows.has(entry.connection.id)) rows.set(entry.connection.id, entry.connection);
+  }
   const contents = connectionsCsv([...rows.values()]);
   const path = await invoke<string>("save_download", { name: "iris-connections.csv", contents });
   return { path, count: rows.size, more };

@@ -226,8 +226,11 @@ the mode is Ask or Lockdown, blocking comes back then.
   active connections. Unknown countries are omitted. Locations are estimates
   from the local IP database.
   Choose **Map** to see active connections by country. Select a country
-  on the map or in the list to inspect its apps and destinations. The app
-  filter applies to both views. Connections
+  on the map or in the list to inspect its apps and destinations. Choose
+  **Globe** for a globe you can drag, zoom and turn with the arrow keys, or
+  **Flat** for the whole world at once. Stronger color means more connections.
+  Neither shows where you are, because Iris does not look that up. The app
+  filter applies to every view. Connections
   that are not on the map sit under the countries: **This PC** is programs
   talking to each other, **Local network** is devices on your network or VPN,
   and **Unknown location** is internet addresses without a known country. All map data ships with Iris.
@@ -301,9 +304,9 @@ the mode is Ask or Lockdown, blocking comes back then.
   Iris itself are never isolated.
 - **Unusual traffic**: two of the suspicious checks learn what is usual for each
   app from the traffic Iris already saves. One alerts when an app sends at least
-  1 GB to the internet in 24 hours and five times more than on its busiest day
-  in the last 45 days; the other when it exchanges data with at least 500
-  internet hosts and five times more than on its busiest day. The alert gives
+  1 GB to the internet in a day (UTC) and at least five times what it sent on
+  its busiest day in the past 6 weeks; the other when it exchanges data with at
+  least 500 internet hosts, five times its busiest day. The alert gives
   both figures, and says when the app's file changed in the past week, since an
   update may explain it. Iris looks once an hour, so an alert can come up to an
   hour late. It judges an app only after two weeks of history with at least
@@ -333,9 +336,13 @@ the mode is Ask or Lockdown, blocking comes back then.
   It is on by default; turn it off or clear it in Settings, History. Repeated
   connections to the same place share an entry until 10 minutes pass without
   one. After 500 new entries in an hour, an app's further connections are only
-  counted. The log can fill at most a quarter of the database cap. Iris checks
-  once a second and lists up to 64 connections per process, so very short ones
-  can be missed.
+  counted. The log is kept to about a quarter of the database cap, and when the
+  database is full its oldest entries go before any other history. Iris checks
+  once a second, so very short connections can be missed. It follows up to 64
+  connections per process, so for a process with more, the log's data and counts
+  are partial. A connection is incoming when something on this PC listens on
+  its port. If the listener closed before Iris saw it, the connection shows as
+  outgoing.
 - **Diagnostics**: Settings shows the database size, row counts and the end of
   the engine log, and copies them for a bug report with user names, profile
   paths and host names taken out. Nothing is sent anywhere.
@@ -348,7 +355,7 @@ IP or CIDR per line (with `#` comments) in `%ProgramData%\Iris\watchlist.txt`.
 | Area | Status |
 |---|---|
 | Windows upgrades | Tested 0.5.0 → 0.6.0 → 0.6.1 with existing rules, settings and history. The 0.6.1 engine passed three reconnect checks with disk-backed history. |
-| Offline map | Tested country selection, app filtering, switching views, both themes and resizing on Windows. Checked the revised projection at three window widths. With the map open, the app used 125 MiB and under 1% of the CPU on the test PC. Memory grows while you switch tabs; closing Iris to the tray frees it. |
+| Offline map | Tested country selection, app filtering, switching views, both themes and resizing on Windows. Checked the revised projection at three window widths. With the map open, the app used 125 MiB and under 1% of the CPU on the test PC. Memory grows while you switch tabs; closing Iris to the tray frees it. The globe is tested in a browser with sample data, not yet in the Windows app. |
 | Firewall | Tested on Windows. Blocking and unblocking work, and a block survives a Windows restart and an upgrade while other apps stay online. |
 | DNS and DHCP in Ask mode | **Built, not yet run on a live engine.** The filters' order, app, ports and protocols are unit-tested |
 | Activity and Usage | Process details, signature checks, connection rankings and period comparisons tested on Windows. First-seen dates, product details and script names are **built, not yet checked on an installed copy** |

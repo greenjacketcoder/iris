@@ -92,8 +92,14 @@ describe("connection and traffic rows", () => {
   });
 
   it("sum an app's data with a host", () => {
-    const row = { app: "a", host: "example.com", first_ms: 0, last_ms: 0, bytes: { sent: 1024, recv: 0 } };
-    expect(trafficSummary(row)).toBe(`Sent 1.0 KiB to example.com and received 0 B since ${when(0)}.`);
+    const hour = 3_600_000;
+    const row = { app: "a", host: "example.com", first_ms: 0, last_ms: 2 * hour, bytes: { sent: 1024, recv: 0 } };
+    expect(trafficSummary(row)).toBe(`Sent 1.0 KiB to example.com and received 0 B between ${when(0)} and ${when(3 * hour)}.`);
+    // the hour still running ends now, not later
+    const now = Date.now();
+    vi.useFakeTimers({ now });
+    expect(trafficSummary({ ...row, last_ms: now - 60_000 })).toContain(`and ${when(now)}.`);
+    vi.useRealTimers();
   });
 
   it("export with formula cells defused and unknown data empty", () => {
@@ -138,11 +144,34 @@ describe("history queries", () => {
   });
 });
 
+it("a connection export keeps a row that moved to the front while it was paging", async () => {
+  // the engine's list, newest first; the oldest row is used again after the first page
+  const list = Array.from({ length: 250 }, (_, n) => connection({ id: 250 - n }));
+  let contents = "";
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "save_download") {
+      contents = (args as { contents: string }).contents;
+      return "C:\\Downloads\\iris-connections.csv";
+    }
+    if (command !== "search_history") return undefined;
+    const { offset, from_ms } = (args as { query: { offset: number; from_ms: number | null } }).query;
+    const rows = from_ms === null ? list : list.filter((row) => row.last_ms >= from_ms);
+    const entries = rows.slice(offset, offset + 200).map((row) => ({ connection: { ...row } }));
+    if (offset === 0 && from_ms === null) list.unshift({ ...list.pop()!, host: "moved.example", last_ms: Date.now() });
+    return { entries, more: rows.length > offset + 200 };
+  });
+  expect(await exportConnections(none)).toMatchObject({ count: 250, more: false });
+  const lines = contents.split("\n");
+  expect(lines).toHaveLength(251);
+  expect(lines[1]).toContain("moved.example");
+});
+
 it("a connection export drops the row two pages share and stops at its limit", async () => {
   let pages = 0;
-  vi.mocked(invoke).mockImplementation(async (command) => {
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
     if (command === "save_download") return "C:\\Downloads\\iris-connections.csv";
     if (command !== "search_history") return undefined;
+    if ((args as { query: { from_ms: number | null } }).query.from_ms !== null) return { entries: [], more: false };
     pages += 1;
     return { entries: [{ connection: connection({ id: pages }) }, { connection: connection({ id: pages + 1 }) }], more: true };
   });
