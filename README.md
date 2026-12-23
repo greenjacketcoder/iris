@@ -177,10 +177,12 @@ held, even one that starts its own copy of `svchost.exe`. So is everything else
 the service host does, such as Windows Update, Remote Desktop and encrypted DNS
 (DNS over HTTPS). A block rule you made for `svchost.exe` still wins, and
 Lockdown still blocks it all. If you allow `svchost.exe` yourself, that applies
-to every copy of it and everything it does. If Iris can't set this up, Ask mode holds both,
-raises an alert and keeps trying. Because Windows looks names up on behalf of apps, an app you blocked,
-or have not answered yet, can still have names looked up through Windows. The
-lookup can leave this PC even though the app's own connections do not.
+to every copy of it and everything it does. If Iris can't set this up, it raises
+an alert and keeps trying, and DNS and DHCP stay held until it works.
+
+Because Windows looks names up on behalf of apps, an app you blocked, or have
+not answered yet, can still have names looked up through Windows. The lookup can
+leave this PC even though the app's own connections do not.
 
 **If the network does get cut off**, switch the mode back to Notify from the
 tray menu. If the engine is not running, select **Restore internet** on the
