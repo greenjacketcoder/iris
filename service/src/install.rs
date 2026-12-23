@@ -153,15 +153,19 @@ pub fn uninstall() -> anyhow::Result<()> {
 /// installed, then remove every iris filter and upload cap. the service stays
 /// registered, so the next start or boot enforces the saved rules again
 pub fn clear_firewall() -> anyhow::Result<()> {
+    let mut stopped = true;
     unsafe {
         let scm = OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), SC_MANAGER_ALL_ACCESS)?;
         if let Ok(svc) = OpenServiceW(scm, PCWSTR(wide(SERVICE_NAME).as_ptr()), SERVICE_ALL_ACCESS) {
-            stop_and_wait(svc);
+            stopped = stop_and_wait(svc);
             let _ = CloseServiceHandle(svc);
         }
         let _ = CloseServiceHandle(scm);
     }
-    clear_firewall_state()
+    clear_firewall_state()?;
+    // the caller reports success to a user who is cut off
+    anyhow::ensure!(stopped, "the engine is still running and may block again");
+    Ok(())
 }
 
 fn clear_firewall_state() -> anyhow::Result<()> {
@@ -207,17 +211,18 @@ fn outbound_targets(blocks: &[crate::platform::OutboundBlock]) -> (Vec<&'static 
 }
 
 /// ask the engine to stop and give it a bounded time to exit, so its own
-/// shutdown cannot race the cleanup that follows
-unsafe fn stop_and_wait(svc: SC_HANDLE) {
+/// shutdown cannot race the cleanup that follows. false when it is still running after that
+unsafe fn stop_and_wait(svc: SC_HANDLE) -> bool {
     let mut status = SERVICE_STATUS::default();
     let _ = ControlService(svc, SERVICE_CONTROL_STOP, &mut status);
     for _ in 0..100 {
         if QueryServiceStatus(svc, &mut status).is_err() || status.dwCurrentState == SERVICE_STOPPED {
-            return;
+            return true;
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
     tracing::warn!("service '{SERVICE_NAME}' did not stop within 10s");
+    false
 }
 
 #[cfg(test)]
