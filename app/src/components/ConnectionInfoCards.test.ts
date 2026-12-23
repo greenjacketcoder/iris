@@ -57,16 +57,38 @@ it("keeps a focused card through a refresh and gives it its full time after", as
   expect(invoke).toHaveBeenCalledWith("dismiss_info_card", { id: 1 });
 });
 
-it("waits for both the pointer and the focus to leave", async () => {
-  card()!.dispatchEvent(new Event("pointerenter"));
-  dismiss().focus();
-  outside.focus();
-  await refresh();
-  await wait(20_000);
+// the card window ends at its cards, and ceri tells the page nothing when the
+// pointer leaves the window: a card sees enter and moves, then silence
+const passOver = () => {
+  for (const type of ["pointerenter", "pointermove", "pointermove"]) card()!.dispatchEvent(new Event(type));
+};
+
+it("closes once the pointer has left the window, with no word that it did", async () => {
+  await wait(7_000);
+  passOver();
+  await wait(14_999);
   expect(leaving()).toBe(false);
+  await wait(1);
+  expect(leaving()).toBe(true);
+  await wait(200);
+  expect(invoke).toHaveBeenCalledWith("dismiss_info_card", { id: 1 });
+});
+
+it("stays while the pointer keeps moving over it", async () => {
+  for (let i = 0; i < 5; i++) {
+    passOver();
+    await wait(10_000);
+    expect(leaving()).toBe(false);
+  }
+  await refresh();
+  await wait(5_000);
+  expect(leaving()).toBe(true);
+});
+
+it("keeps a focused card after the pointer has gone, until the focus goes too", async () => {
+  passOver();
   dismiss().focus();
-  card()!.dispatchEvent(new Event("pointerleave"));
-  await wait(20_000);
+  await wait(40_000);
   expect(leaving()).toBe(false);
   outside.focus();
   await wait(8_000);
