@@ -29,7 +29,7 @@ pub use enrich::{
 };
 pub use error::{EngineError, EngineResult};
 pub use domainfeed::{parse_domain, parse_domain_feed, DomainSet};
-pub use history::{HistoryEntry, HistoryKind, HistoryPage, HistoryQuery, Retention};
+pub use history::{HistoryEntry, HistoryKind, HistoryPage, HistoryQuery, HostTraffic, LoggedConnection, Retention};
 pub use feed::{feed_source, parse_feed, FeedInfo, FeedKind, FeedLookup, FeedSource, FeedState, ThreatRanges, FEEDS};
 pub use model::{
     AdapterKind, AdapterSample, AppId, AppSample, ByteCounts, Conn, ConnState, Direction, Endpoint,
@@ -42,5 +42,5 @@ pub use rule::{
     RuleScope, StoredRule,
     BACKUP_MAX_BYTES,
 };
-pub use util::{log_filter, now_ms, wide};
+pub use util::{is_loopback, log_filter, now_ms, wide};
 pub use usage::{Granularity, HostHistory, HostUsage, UsageBucket, UsageQuery};

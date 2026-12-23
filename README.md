@@ -308,10 +308,20 @@ the mode is Ask or Lockdown, blocking comes back then.
 - **DNS log**: which app looked up which host name, when, and how often.
 - **Search**: filter alerts, blocked connections and DNS lookups by text and
   date range.
-- **History**: one search across every stored alert, blocked connection and
-  DNS lookup, by app, path, host or address, with a date range and Load more.
-  Alerts export to CSV. History is kept 90 days by default, and the database
-  is capped at 500 MB; change both in Settings, History.
+- **History**: one search across every stored alert, blocked connection, DNS
+  lookup and connection, and the data each app exchanged with each host, by
+  app, path, host or address, with a date range and Load more. Alerts and
+  connections export to CSV. History is kept 90 days by default (traffic per
+  host, 45), and the database is capped at 500 MB; change both limits in
+  Settings, History.
+- **Connection log**: the TCP connections each app makes outside this PC, with
+  the host or address, port, direction, country, start and end time, and data.
+  It is on by default; turn it off or clear it in Settings, History. Repeated
+  connections to the same place share an entry until 10 minutes pass without
+  one. After 500 new entries in an hour, an app's further connections are only
+  counted. The log can fill at most a quarter of the database cap. Iris checks
+  once a second and lists up to 64 connections per process, so very short ones
+  can be missed.
 - **Diagnostics**: Settings shows the database size, row counts and the end of
   the engine log, and copies them for a bug report with user names, profile
   paths and host names taken out. Nothing is sent anywhere.
@@ -333,6 +343,7 @@ IP or CIDR per line (with `#` comments) in `%ProgramData%\Iris\watchlist.txt`.
 | Suspicious behaviour | Runs on live traffic. The random-looking name check can flag [ordinary host names](https://github.com/greenjacketcoder/iris/issues/47); the false-positive rate is still being observed |
 | Alert triage, feed lookup, range export | Tested on Windows, including isolating an app from its alert |
 | History search, retention, alert CSV, diagnostics | Search, alert CSV and diagnostics tested on Windows. Pruning is tested on a temporary database file |
+| Connection log, traffic search | **Built, not yet run on a live engine.** Tested on temporary database files |
 | DNS and proxy change alerts | Tested on Windows, including the proxy alert over Remote Desktop |
 | Do Not Disturb | Tested on Windows: alert cards stay hidden while it is on. Ask mode's cards are meant to show anyway, which has not been seen live yet |
 | DNS log | Tested on Windows: lookups are matched to the app that asked, including one that exited at once |
@@ -347,8 +358,10 @@ Iris never phones home.
 - **No automatic network requests.** Out of the box, neither the engine nor the
   app contacts any server: no update checks, no license checks, no online
   lookups. The one exception is a switch you turn on yourself (below).
-- **Everything stays on your machine.** Traffic history, alerts, DNS lookups
-  and rules live in a local SQLite database under `%ProgramData%\Iris`.
+- **Everything stays on your machine.** Traffic history, the connection log,
+  alerts, DNS lookups and rules live in a local SQLite database under
+  `%ProgramData%\Iris`. You can turn the connection log off, or clear it, in
+  Settings, History.
 - **Lookups are local.** Country data comes from a database bundled with the
   engine. Host names come only from the lookups Windows already made; Iris sends no
   DNS queries of its own, not even reverse lookups.
@@ -399,7 +412,7 @@ crates/iris-core          models, engine traits, aggregation, feed parsing
 crates/iris-ipc           wire protocol shared by the service and the app
 crates/iris-platform-win  ETW capture, WFP filters, connections
 crates/iris-plugin        the SDK plugin authors build against
-crates/iris-store         SQLite history, usage rollups, alerts, DNS log
+crates/iris-store         SQLite history, usage rollups, alerts, DNS and connection logs
 service                   the privileged Windows service (iris-engine)
 app                       the ceri + SolidJS desktop app
 ```

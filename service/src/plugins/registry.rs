@@ -5,7 +5,7 @@
 //! whether an enricher is built in or a plugin.
 
 use hashlink::LinkedHashMap;
-use iris_core::{Annotation, EnrichTarget, Enricher, TargetKind};
+use iris_core::{Annotation, AnnotationValue, EnrichTarget, Enricher, TargetKind};
 use std::collections::hash_map::RandomState;
 use std::collections::HashSet;
 use std::net::IpAddr;
@@ -160,6 +160,16 @@ impl EnrichmentRegistry {
                 }
             })
             .collect()
+    }
+
+    /// an address's country from the built-in local database. plugins are never
+    /// asked, so this does no more than one lookup in memory
+    pub fn country(&self, addr: IpAddr) -> Option<String> {
+        let geo = self.enrichers.iter().find(|enricher| enricher.id() == super::builtin::GEO_ID)?;
+        geo.enrich(&EnrichTarget::Endpoint(addr)).into_iter().find_map(|annotation| match annotation.value {
+            AnnotationValue::Text(name) => Some(name),
+            _ => None,
+        })
     }
 
     /// return already-cached annotations for these targets, skipping any that are

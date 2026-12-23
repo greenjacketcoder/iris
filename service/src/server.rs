@@ -674,6 +674,14 @@ async fn handle(
                         };
                         reply(&mut send, req, result).await?;
                     }
+                    ClientMessage::ClearConnectionLog { req } => {
+                        let result = if peer.may_manage_rules() {
+                            clear_connections(&store).await
+                        } else {
+                            Reply::Error(NEEDS_ELEVATION.into())
+                        };
+                        reply(&mut send, req, result).await?;
+                    }
                     ClientMessage::GetDiagnostics { req } => {
                         let store = store.clone();
                         let diagnostics = tokio::task::spawn_blocking(move || {
@@ -1155,6 +1163,10 @@ async fn handle_admin(
                 let result = set_retention(&store, retention).await;
                 reply(&mut send, req, result).await?;
             }
+            ClientMessage::ClearConnectionLog { req } => {
+                let result = clear_connections(&store).await;
+                reply(&mut send, req, result).await?;
+            }
             ClientMessage::SetCap { req, app, up_bytes_per_sec, down_bytes_per_sec } => {
                 let result = set_cap(&rules, app, up_bytes_per_sec, down_bytes_per_sec).await;
                 reply(&mut send, req, result).await?;
@@ -1364,13 +1376,24 @@ async fn set_retention(store: &Arc<Mutex<Store>>, retention: iris_core::Retentio
     let store = store.clone();
     tokio::task::spawn_blocking(move || match store.lock().unwrap_or_else(|error| error.into_inner()).set_retention(retention) {
         Ok(saved) => {
-            tracing::info!(days = saved.days, max_db_mb = saved.max_db_mb, "history retention changed");
+            tracing::info!(days = saved.days, max_db_mb = saved.max_db_mb, log_connections = saved.log_connections, "history settings changed");
             Reply::Retention(saved)
         }
         Err(error) => Reply::Error(format!("could not save the history settings: {error}")),
     })
     .await
     .unwrap_or_else(|_| store_unavailable())
+}
+
+async fn clear_connections(store: &Arc<Mutex<Store>>) -> Reply {
+    match read_store(store, Store::clear_connections).await {
+        Some(Ok(())) => {
+            tracing::info!("connection log cleared");
+            Reply::Ok
+        }
+        Some(Err(error)) => Reply::Error(format!("could not clear the connection log: {error}")),
+        None => store_unavailable(),
+    }
 }
 
 fn store_unavailable() -> Reply {
@@ -1445,6 +1468,7 @@ fn req_of(m: &ClientMessage) -> Option<u64> {
         | ClientMessage::GetRetention { req }
         | ClientMessage::SetRetention { req, .. }
         | ClientMessage::GetDiagnostics { req }
+        | ClientMessage::ClearConnectionLog { req }
         | ClientMessage::Ping { req } => Some(*req),
         ClientMessage::Hello { .. }
         | ClientMessage::Subscribe

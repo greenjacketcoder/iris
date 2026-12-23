@@ -1,7 +1,8 @@
-//! the searchable history: one query across the alert log, the blocked log and
-//! the DNS log, and how long those logs are kept.
+//! the searchable history: one query across the alert, blocked, DNS and
+//! connection logs and the saved traffic per host, and how long the logs are kept.
 
 use crate::alert::{Alert, BlockedConnection, DnsLookup};
+use crate::model::{AppId, ByteCounts, Direction, Endpoint};
 use serde::{Deserialize, Serialize};
 
 /// most entries one history page returns
@@ -18,6 +19,41 @@ pub enum HistoryKind {
     Alert,
     Blocked,
     Dns,
+    Connection,
+    Traffic,
+}
+
+/// connections one app had with one remote address and port, folded together
+/// while less than about ten minutes passed between them
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LoggedConnection {
+    pub id: i64,
+    pub app: AppId,
+    /// the far end; the port is the first connection's when several came in.
+    /// none for a row that counts connections past the app's hourly limit
+    pub remote: Option<Endpoint>,
+    /// the name the app had looked the address up as, from iris's own DNS log
+    pub host: Option<String>,
+    /// the port on this PC an inbound connection came in on
+    pub local_port: Option<u16>,
+    pub direction: Direction,
+    pub country: Option<String>,
+    pub first_ms: u64,
+    /// when one was last seen open
+    pub last_ms: u64,
+    pub count: u64,
+    pub bytes: ByteCounts,
+}
+
+/// an app's saved traffic with one host, summed over the searched days. the
+/// times are the starts of the first and last hour with traffic
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HostTraffic {
+    pub app: AppId,
+    pub host: String,
+    pub first_ms: u64,
+    pub last_ms: u64,
+    pub bytes: ByteCounts,
 }
 
 /// one page of a history search, newest first
@@ -26,7 +62,7 @@ pub struct HistoryQuery {
     /// matched, case-insensitively, against the app path or name, host, address
     /// and alert text. empty matches everything
     pub text: String,
-    /// one log, or all three
+    /// one log, or all of them
     pub kind: Option<HistoryKind>,
     /// entries at or after this time
     pub from_ms: Option<u64>,
@@ -42,6 +78,8 @@ pub enum HistoryEntry {
     Alert(Alert),
     Blocked(BlockedConnection),
     Dns(DnsLookup),
+    Connection(LoggedConnection),
+    Traffic(HostTraffic),
 }
 
 impl HistoryEntry {
@@ -51,6 +89,8 @@ impl HistoryEntry {
             HistoryEntry::Alert(alert) => alert.at_ms,
             HistoryEntry::Blocked(row) => row.last_ms,
             HistoryEntry::Dns(row) => row.last_ms,
+            HistoryEntry::Connection(row) => row.last_ms,
+            HistoryEntry::Traffic(row) => row.last_ms,
         }
     }
 }
@@ -62,12 +102,14 @@ pub struct HistoryPage {
     pub more: bool,
 }
 
-/// how long alerts, blocked connections and DNS lookups are kept, and how
-/// large the history database may grow before the oldest rows go
+/// how long the alert, blocked, DNS and connection logs are kept, how large the
+/// history database may grow before the oldest rows go, and whether
+/// connections are logged at all
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Retention {
     pub days: u32,
     pub max_db_mb: u32,
+    pub log_connections: bool,
 }
 
 impl Retention {
@@ -79,13 +121,14 @@ impl Retention {
         Retention {
             days: self.days.clamp(*Self::DAYS.start(), *Self::DAYS.end()),
             max_db_mb: self.max_db_mb.clamp(*Self::MAX_DB_MB.start(), *Self::MAX_DB_MB.end()),
+            ..self
         }
     }
 }
 
 impl Default for Retention {
     fn default() -> Self {
-        Retention { days: 90, max_db_mb: 500 }
+        Retention { days: 90, max_db_mb: 500, log_connections: true }
     }
 }
 
@@ -95,8 +138,8 @@ mod tests {
 
     #[test]
     fn retention_is_held_inside_its_ranges() {
-        assert_eq!(Retention { days: 0, max_db_mb: 1 }.clamped(), Retention { days: 7, max_db_mb: 50 });
-        assert_eq!(Retention { days: 9999, max_db_mb: u32::MAX }.clamped(), Retention { days: 365, max_db_mb: 10_240 });
+        assert_eq!(Retention { days: 0, max_db_mb: 1, log_connections: false }.clamped(), Retention { days: 7, max_db_mb: 50, log_connections: false });
+        assert_eq!(Retention { days: 9999, max_db_mb: u32::MAX, log_connections: true }.clamped(), Retention { days: 365, max_db_mb: 10_240, log_connections: true });
         assert_eq!(Retention::default().clamped(), Retention::default());
     }
 }

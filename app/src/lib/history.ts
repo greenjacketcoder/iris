@@ -2,9 +2,49 @@ import { invoke } from "./host";
 import { dayRange, isDismissed, type Alert, type BlockedConnection, type DnsLookup } from "./alerts";
 import { fileName } from "./path";
 import { csvCell } from "./csv";
+import { bytes } from "./format";
 
-export type HistoryKind = "alert" | "blocked" | "dns";
-export type HistoryEntry = { alert: Alert } | { blocked: BlockedConnection } | { dns: DnsLookup };
+export type HistoryKind = "alert" | "blocked" | "dns" | "connection" | "traffic";
+
+export interface ByteCounts {
+  sent: number;
+  recv: number;
+}
+
+// an app's connections with one address and port, folded together while less
+// than about ten minutes passed between them
+export interface LoggedConnection {
+  id: number;
+  app: string;
+  // null for the row that counts what is past the app's hourly limit
+  remote: BlockedConnection["remote"] | null;
+  host: string | null;
+  // the port on this PC, for inbound connections
+  local_port: number | null;
+  direction: "inbound" | "outbound";
+  country: string | null;
+  first_ms: number;
+  last_ms: number;
+  count: number;
+  bytes: ByteCounts;
+}
+
+// an app's saved traffic with one host over the searched days; the times are
+// the starts of the first and last hour with traffic
+export interface HostTraffic {
+  app: string;
+  host: string;
+  first_ms: number;
+  last_ms: number;
+  bytes: ByteCounts;
+}
+
+export type HistoryEntry =
+  | { alert: Alert }
+  | { blocked: BlockedConnection }
+  | { dns: DnsLookup }
+  | { connection: LoggedConnection }
+  | { traffic: HostTraffic };
 export interface HistoryPage {
   entries: HistoryEntry[];
   more: boolean;
@@ -21,6 +61,9 @@ export interface HistoryFilter {
 // the engine caps a page at 200 and a page's depth at 100,000
 export const PAGE_SIZE = 100;
 const EXPORT_MAX = 100_000;
+// every page makes the engine read all the newer rows again, and this log can
+// hold hundreds of thousands
+const EXPORT_CONNECTIONS_MAX = 20_000;
 
 export function historyQuery(filter: HistoryFilter, offset: number, limit = PAGE_SIZE) {
   const [from, to] = dayRange(filter.from, filter.to);
@@ -29,6 +72,33 @@ export function historyQuery(filter: HistoryFilter, offset: number, limit = PAGE
 
 export const searchHistory = (filter: HistoryFilter, offset: number, limit = PAGE_SIZE) =>
   invoke<HistoryPage>("search_history", { query: historyQuery(filter, offset, limit) });
+
+export const when = (ms: number) =>
+  new Date(ms).toLocaleString([], { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+
+export function connectionSummary(row: LoggedConnection): string {
+  const times = row.count > 1 ? `${row.count.toLocaleString()} times ` : "";
+  const parts: string[] = [];
+  if (row.remote) {
+    const { addr, port, protocol } = row.remote;
+    const place = row.host ? `${row.host} (${addr})` : addr;
+    parts.push(
+      row.local_port === null
+        ? `Connected ${times}to ${place}, port ${port}`
+        : `Accepted a connection ${times}from ${place} on this PC's port ${row.local_port}`,
+      protocol.toUpperCase(),
+    );
+    if (row.country) parts.push(row.country);
+  } else {
+    parts.push(`${row.count.toLocaleString()} more ${row.count === 1 ? "connection" : "connections"} not listed one by one`);
+  }
+  // no figure at all beats a wrong 0 B while the engine could not count
+  const data = row.bytes.sent || row.bytes.recv ? ` Sent ${bytes(row.bytes.sent)}, received ${bytes(row.bytes.recv)}.` : "";
+  return `${parts.join(", ")}.${data} From ${when(row.first_ms)} to ${when(row.last_ms)}.`;
+}
+
+export const trafficSummary = (row: HostTraffic): string =>
+  `Sent ${bytes(row.bytes.sent)} to ${row.host} and received ${bytes(row.bytes.recv)} since ${when(row.first_ms)}.`;
 
 // the app an alert is about, if any
 export const alertApp = (alert: Alert): string | null =>
@@ -59,26 +129,71 @@ export function alertsCsv(alerts: Alert[]): string {
   return lines.join("\n");
 }
 
+const CONNECTION_COLUMNS =
+  "start,end,app,host,address,remote_port,local_port,protocol,direction,country,connections,sent_bytes,received_bytes";
+
+export function connectionsCsv(rows: LoggedConnection[]): string {
+  const lines = rows.map((row) => {
+    const counted = row.bytes.sent > 0 || row.bytes.recv > 0;
+    return [
+      new Date(row.first_ms).toISOString(),
+      new Date(row.last_ms).toISOString(),
+      row.app,
+      row.host ?? "",
+      row.remote?.addr ?? "",
+      row.remote?.port ?? "",
+      row.local_port ?? "",
+      row.remote?.protocol ?? "",
+      row.direction,
+      row.country ?? "",
+      row.count,
+      counted ? row.bytes.sent : "",
+      counted ? row.bytes.recv : "",
+    ]
+      .map(csvCell)
+      .join(",");
+  });
+  return [CONNECTION_COLUMNS, ...lines].join("\n");
+}
+
+async function matching(filter: HistoryFilter, max: number): Promise<{ entries: HistoryEntry[]; more: boolean }> {
+  const entries: HistoryEntry[] = [];
+  for (let offset = 0; offset < max; offset += 200) {
+    const page = await searchHistory(filter, offset, 200);
+    entries.push(...page.entries);
+    if (!page.more) return { entries, more: false };
+  }
+  return { entries, more: true };
+}
+
 // every alert matching the filter's text and days, saved to Downloads as CSV.
 // returns the saved path and how many alerts went in
 export async function exportAlerts(filter: HistoryFilter): Promise<{ path: string; count: number }> {
-  const alerts: Alert[] = [];
-  for (let offset = 0; offset < EXPORT_MAX; offset += 200) {
-    const page = await searchHistory({ ...filter, kind: "alert" }, offset, 200);
-    for (const entry of page.entries) if ("alert" in entry) alerts.push(entry.alert);
-    if (!page.more) break;
-  }
+  const { entries } = await matching({ ...filter, kind: "alert" }, EXPORT_MAX);
+  const alerts = entries.flatMap((entry) => ("alert" in entry ? [entry.alert] : []));
   const path = await invoke<string>("save_download", { name: "iris-alerts.csv", contents: alertsCsv(alerts) });
   return { path, count: alerts.length };
+}
+
+// the same for the connection log, newest first. `more` when older ones were left out
+export async function exportConnections(filter: HistoryFilter): Promise<{ path: string; count: number; more: boolean }> {
+  const { entries, more } = await matching({ ...filter, kind: "connection" }, EXPORT_CONNECTIONS_MAX);
+  // a connection logged between two pages pushes a row onto the next one too
+  const rows = new Map(entries.flatMap((entry) => ("connection" in entry ? [[entry.connection.id, entry.connection] as const] : [])));
+  const contents = connectionsCsv([...rows.values()]);
+  const path = await invoke<string>("save_download", { name: "iris-connections.csv", contents });
+  return { path, count: rows.size, more };
 }
 
 export interface Retention {
   days: number;
   max_db_mb: number;
+  log_connections: boolean;
 }
 
 export const getRetention = () => invoke<Retention>("retention");
 export const setRetention = (retention: Retention) => invoke("set_retention", { retention });
+export const clearConnectionLog = () => invoke("clear_connection_log");
 
 export interface Diagnostics {
   db_bytes: number;
