@@ -6,8 +6,8 @@
 use crate::dns::DnsMap;
 use crate::proc::PidCache;
 use iris_core::{Conn, ConnState, Direction, Endpoint, Protocol};
-use std::collections::HashMap;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::collections::{HashMap, HashSet};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use windows::Win32::NetworkManagement::IpHelper::{
     GetExtendedTcpTable, SetTcpEntry, MIB_TCP6TABLE_OWNER_PID, MIB_TCPROW_LH,
     MIB_TCPTABLE_OWNER_PID, MIB_TCP_STATE_CLOSED, MIB_TCP_STATE_ESTAB, MIB_TCP_STATE_LISTEN,
@@ -73,14 +73,35 @@ const MAX_CONNS_PER_PROC: usize = 64;
 struct RawConn {
     pid: u32,
     remote: Endpoint,
-    local_port: u16,
+    local: SocketAddr,
     state: ConnState,
 }
 
-// the endpoint with the lower port is almost always the server; if that is us,
-// the connection came inbound, otherwise we dialed out
-fn direction(local_port: u16, remote_port: u16) -> Direction {
-    if local_port < remote_port {
+/// one read of the TCP tables: the connections, and where something listens
+#[derive(Default)]
+struct Snapshot {
+    conns: Vec<RawConn>,
+    listening: HashSet<SocketAddr>,
+}
+
+/// a connection's two ends, this PC's first
+type Ends = (SocketAddr, SocketAddr);
+
+/// inbound when something listens where the connection arrives. the owner is
+/// not compared, since a server can hand a connection to another process, and
+/// Windows does not pick a port that is listened on to dial out from. it lists
+/// some listeners that take IPv4 (file sharing, for one) only under `::`, so
+/// IPv4 looks there too
+fn is_inbound(listening: &HashSet<SocketAddr>, local: SocketAddr) -> bool {
+    let at = |addr| listening.contains(&SocketAddr::new(addr, local.port()));
+    at(local.ip()) || at(Ipv6Addr::UNSPECIFIED.into()) || (local.is_ipv4() && at(Ipv4Addr::UNSPECIFIED.into()))
+}
+
+/// the direction of one connection. one that came in `before` stays inbound
+/// after its server stops listening
+fn direction(listening: &HashSet<SocketAddr>, ends: Ends, before: &HashSet<Ends>, inbound: &mut HashSet<Ends>) -> Direction {
+    if before.contains(&ends) || is_inbound(listening, ends.0) {
+        inbound.insert(ends);
         Direction::Inbound
     } else {
         Direction::Outbound
@@ -95,6 +116,8 @@ pub struct ConnCounter {
     /// the TCP table buffer, kept between ticks so its size is probed only
     /// when the table outgrows it
     table: Vec<u64>,
+    /// last tick's inbound connections
+    inbound: HashSet<Ends>,
 }
 
 impl ConnCounter {
@@ -103,6 +126,7 @@ impl ConnCounter {
             cache: PidCache::new(),
             dns,
             table: Vec::new(),
+            inbound: HashSet::new(),
         }
     }
 
@@ -113,20 +137,21 @@ impl ConnCounter {
 
     /// current connections grouped by owning PID, each with the process path
     pub fn by_pid(&mut self) -> HashMap<u32, (String, Vec<Conn>)> {
-        let raw = snapshot(&mut self.table);
+        let Snapshot { conns, listening } = snapshot(&mut self.table);
+        let before = std::mem::take(&mut self.inbound);
         let mut out: HashMap<u32, (String, Vec<Conn>)> = HashMap::new();
-        for r in raw {
+        for r in conns {
             let Some(path) = self.cache.resolve(r.pid) else {
                 continue;
             };
             let entry = out.entry(r.pid).or_insert_with(|| (path.to_string(), Vec::new()));
             if entry.1.len() < MAX_CONNS_PER_PROC {
-                let dir = direction(r.local_port, r.remote.port);
+                let ends = (r.local, SocketAddr::new(r.remote.addr, r.remote.port));
                 entry.1.push(Conn {
                     remote: r.remote,
                     host: None,
-                    local_port: r.local_port,
-                    direction: dir,
+                    local_port: r.local.port(),
+                    direction: direction(&listening, ends, &before, &mut self.inbound),
                     state: r.state,
                     rate_sent: 0,
                     rate_recv: 0,
@@ -146,8 +171,8 @@ impl ConnCounter {
 // only TCP: its table carries the remote address, so each row is a real
 // connection with somewhere to show. UDP tables list local bindings with no
 // remote, so they would only add rows to nowhere. UDP still shows in byte counts.
-fn snapshot(table: &mut Vec<u64>) -> Vec<RawConn> {
-    let mut out = Vec::new();
+fn snapshot(table: &mut Vec<u64>) -> Snapshot {
+    let mut out = Snapshot::default();
     unsafe {
         tcp4(table, &mut out);
         tcp6(table, &mut out);
@@ -196,51 +221,95 @@ unsafe fn fetch_tcp(af: u32, buf: &mut Vec<u64>) -> bool {
     false
 }
 
-unsafe fn tcp4(buf: &mut Vec<u64>, out: &mut Vec<RawConn>) {
+unsafe fn tcp4(buf: &mut Vec<u64>, out: &mut Snapshot) {
     if !fetch_tcp(AF_INET.0 as u32, buf) {
         return;
     }
     let table = &*(buf.as_ptr() as *const MIB_TCPTABLE_OWNER_PID);
     let rows = std::slice::from_raw_parts(table.table.as_ptr(), table.dwNumEntries as usize);
     for r in rows {
-        if r.dwState == MIB_TCP_STATE_LISTEN.0 as u32 || r.dwState == MIB_TCP_STATE_CLOSED.0 as u32
-        {
+        let local = SocketAddr::new(v4(r.dwLocalAddr), port(r.dwLocalPort));
+        if r.dwState == MIB_TCP_STATE_LISTEN.0 as u32 {
+            out.listening.insert(local);
             continue;
         }
-        out.push(RawConn {
+        if r.dwState == MIB_TCP_STATE_CLOSED.0 as u32 {
+            continue;
+        }
+        out.conns.push(RawConn {
             pid: r.dwOwningPid,
             remote: Endpoint {
                 addr: v4(r.dwRemoteAddr),
                 port: port(r.dwRemotePort),
                 protocol: Protocol::Tcp,
             },
-            local_port: port(r.dwLocalPort),
+            local,
             state: tcp_state(r.dwState),
         });
     }
 }
 
-unsafe fn tcp6(buf: &mut Vec<u64>, out: &mut Vec<RawConn>) {
+unsafe fn tcp6(buf: &mut Vec<u64>, out: &mut Snapshot) {
     if !fetch_tcp(AF_INET6.0 as u32, buf) {
         return;
     }
     let table = &*(buf.as_ptr() as *const MIB_TCP6TABLE_OWNER_PID);
     let rows = std::slice::from_raw_parts(table.table.as_ptr(), table.dwNumEntries as usize);
     for r in rows {
-        if r.dwState == MIB_TCP_STATE_LISTEN.0 as u32 || r.dwState == MIB_TCP_STATE_CLOSED.0 as u32
-        {
+        let local = SocketAddr::new(Ipv6Addr::from(r.ucLocalAddr).into(), port(r.dwLocalPort));
+        if r.dwState == MIB_TCP_STATE_LISTEN.0 as u32 {
+            out.listening.insert(local);
             continue;
         }
-        out.push(RawConn {
+        if r.dwState == MIB_TCP_STATE_CLOSED.0 as u32 {
+            continue;
+        }
+        out.conns.push(RawConn {
             pid: r.dwOwningPid,
             remote: Endpoint {
                 addr: IpAddr::V6(Ipv6Addr::from(r.ucRemoteAddr)),
                 port: port(r.dwRemotePort),
                 protocol: Protocol::Tcp,
             },
-            local_port: port(r.dwLocalPort),
+            local,
             state: tcp_state(r.dwState),
         });
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn direction_of(listening: &[&str], local: &str, remote: &str) -> Direction {
+        let listening = listening.iter().map(|at| at.parse().unwrap()).collect();
+        direction(&listening, (local.parse().unwrap(), remote.parse().unwrap()), &HashSet::new(), &mut HashSet::new())
+    }
+
+    #[test]
+    fn a_connection_is_inbound_only_where_something_listens() {
+        // the port numbers alone say the opposite of each
+        assert_eq!(direction_of(&["0.0.0.0:51413"], "192.0.2.5:51413", "203.0.113.7:6881"), Direction::Inbound);
+        assert_eq!(direction_of(&["0.0.0.0:51413"], "192.0.2.5:50000", "203.0.113.7:51413"), Direction::Outbound);
+        assert_eq!(direction_of(&["192.0.2.5:3389"], "192.0.2.5:3389", "203.0.113.7:50000"), Direction::Inbound);
+        // a listener on another address of this PC is not reached here
+        assert_eq!(direction_of(&["127.0.0.1:50000", "[::1]:50000"], "192.0.2.5:50000", "203.0.113.7:443"), Direction::Outbound);
+    }
+
+    #[test]
+    fn a_listener_under_the_ipv6_any_address_takes_ipv4_but_not_the_reverse() {
+        assert_eq!(direction_of(&["[::]:445"], "192.0.2.5:445", "192.0.2.9:50000"), Direction::Inbound);
+        assert_eq!(direction_of(&["[::]:445"], "[2001:db8::5]:445", "[2001:db8::9]:50000"), Direction::Inbound);
+        assert_eq!(direction_of(&["0.0.0.0:445"], "[2001:db8::5]:445", "[2001:db8::9]:50000"), Direction::Outbound);
+    }
+
+    #[test]
+    fn an_inbound_connection_stays_inbound_when_its_server_stops_listening() {
+        let ends: Ends = ("192.0.2.5:8080".parse().unwrap(), "203.0.113.7:50000".parse().unwrap());
+        let mut inbound = HashSet::new();
+        direction(&HashSet::from([ends.0]), ends, &HashSet::new(), &mut inbound);
+        let before = std::mem::take(&mut inbound);
+        assert_eq!(direction(&HashSet::new(), ends, &before, &mut inbound), Direction::Inbound);
+        assert!(inbound.contains(&ends));
+    }
+}
