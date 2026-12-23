@@ -12,6 +12,9 @@ All notable changes to this project are documented here. The format follows
 ### Fixed
 - The data plan shows how far over the cap you are, such as 125% used. It used to stop at 100%.
 - If Iris cannot load usage history, Usage shows no totals instead of 0 B and offers a retry.
+- Opening a connection's details moves the keyboard focus into them, and closing them moves it back to the connection or, if it has ended, to the search box.
+- A plugin's open tab keeps the focus and its place when Iris reads the plugin list again. If the plugin goes away, Iris moves to Protect and stays there.
+- An info card no longer closes while the keyboard focus is on it. A new alert no longer restarts its countdown while the pointer is over it.
 
 ## [0.6.1] - 2026-12-23
 

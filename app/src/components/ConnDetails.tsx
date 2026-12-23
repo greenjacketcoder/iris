@@ -1,11 +1,17 @@
-import { createEffect, createMemo, createResource, createSignal, For, Show } from "solid-js";
+import { createEffect, createMemo, createResource, createSignal, For, onMount, Show } from "solid-js";
 import { invoke, openUrl } from "../lib/host";
 import { Icon } from "./Icon";
 import { closeOnEscape } from "../lib/escape";
 import { engine, fetchEnrichment, type Annotation, type Conn } from "../lib/engine";
 
 // the connection detail drawer: properties and tools for one connection
-export function ConnDetails(props: { app: string; conn: Conn; onClose: () => void }) {
+export function ConnDetails(props: {
+  app: string;
+  conn: Conn;
+  onClose: () => void;
+  /** takes the focus on close when the row that opened this has gone */
+  fallbackFocus?: () => HTMLElement | undefined;
+}) {
   // the name Iris saw this address looked up as, from the engine's DNS log;
   // Iris never sends a lookup of its own. offline or unknown shows the address
   const [loggedName] = createResource(
@@ -20,8 +26,18 @@ export function ConnDetails(props: { app: string; conn: Conn; onClose: () => voi
   createEffect(() => {
     fetchEnrichment([props.conn.remote.addr]);
   });
+  const opener = document.activeElement;
   let panel: HTMLElement | undefined;
-  closeOnEscape(() => panel, () => props.onClose());
+  let closeButton!: HTMLButtonElement;
+  onMount(() => closeButton.focus());
+  const close = () => {
+    // Kill disables itself, which drops the focus to the page
+    const active = document.activeElement;
+    const returnFocus = active === document.body || panel?.contains(active);
+    props.onClose();
+    if (returnFocus) (opener instanceof HTMLElement && opener.isConnected ? opener : props.fallbackFocus?.())?.focus();
+  };
+  closeOnEscape(() => panel, close);
 
   const annotations = createMemo(() => engine.annotationsFor(props.conn.remote.addr));
   const annText = (a: Annotation): string => {
@@ -86,14 +102,14 @@ export function ConnDetails(props: { app: string; conn: Conn; onClose: () => voi
   );
 
   return (
-    <aside class="details" ref={panel}>
+    <aside class="details" ref={panel} aria-labelledby="conn-title">
       <div class="details-head">
         <span class="dir">{props.conn.direction === "outbound" ? "↗" : "↘"}</span>
         <div class="titles">
-          <h3>{props.conn.direction === "outbound" ? "Outgoing" : "Incoming"} connection</h3>
+          <h3 id="conn-title">{props.conn.direction === "outbound" ? "Outgoing" : "Incoming"} connection</h3>
           <span class="sub">{props.app.split(/[\\/]/).pop()}</span>
         </div>
-        <button class="iconbtn" onClick={props.onClose} aria-label="close">
+        <button ref={closeButton} class="iconbtn" onClick={close} aria-label="close">
           <Icon name="x" />
         </button>
       </div>

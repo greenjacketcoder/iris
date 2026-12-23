@@ -43,6 +43,7 @@ type Filter = "all" | "online" | "offline";
 // stops connecting lingers (dimmed red) before drop.
 export function Activity() {
   const [q, setQ] = createSignal("");
+  let search: HTMLInputElement | undefined;
   // default to a stable order (by name) so rows do not jump every tick; the
   // user can sort by rate when they want the busiest at the top
   const [sort, setSort] = persisted<Sort>("activity.sort", "name");
@@ -177,7 +178,7 @@ export function Activity() {
         <div class="actions">
           <label class="field">
             <Icon name="search" />
-            <input aria-label="Filter apps" placeholder="Filter apps" value={q()} onInput={(e) => setQ(e.currentTarget.value)} />
+            <input ref={search} aria-label="Filter apps" placeholder="Filter apps" value={q()} onInput={(e) => setQ(e.currentTarget.value)} />
           </label>
           <div class="seg" role="group" aria-label="status">
             <For each={["all", "online", "offline"] as Filter[]}>
@@ -328,7 +329,7 @@ export function Activity() {
       </Show>
 
       <Show when={sel()} keyed>
-        {(s) => <ConnDetails app={s.app} conn={s.conn} onClose={() => setSel(null)} />}
+        {(s) => <ConnDetails app={s.app} conn={s.conn} onClose={() => setSel(null)} fallbackFocus={() => search} />}
       </Show>
     </section>
   );
