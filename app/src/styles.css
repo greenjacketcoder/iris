@@ -2619,9 +2619,13 @@ html {
 }
 .set-row .seg,
 .set-row .rocker,
-.set-row > .set-meta + .btn {
+.set-row > .set-meta + :is(.btn, .decision-select) {
   margin-left: auto;
   flex: none;
+}
+/* the first control takes the free space, so what follows it stays beside it */
+.set-row > .set-meta + :is(.btn, .decision-select) ~ * {
+  margin-left: 0;
 }
 .set-status {
   margin-left: auto;
