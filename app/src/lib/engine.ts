@@ -194,7 +194,8 @@ export function initEngine() {
       setHealth(null);
       setTick(null);
       quietRun = 0;
-      setRing([]);
+      // a retry reports the same outage every second or so; the charts are already empty
+      if (untrack(ring).length) setRing([]);
       setCaptureDegraded(false);
       // the reconnect's first tick must land immediately, not wait out a stale
       // cadence window measured against the pre-outage stamp

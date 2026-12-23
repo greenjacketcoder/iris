@@ -124,3 +124,28 @@ it("shows a corrected timestamp immediately and resumes the selected cadence fro
     mock.offline!();
   }
 });
+
+it("empties the ring once per outage, not on every reconnect attempt", () => {
+  initEngine();
+  mock.offline!();
+  const push = (at_ms: number) => mock.tick!({ payload: {
+    apps: [], adapters: [], at_ms, mode: "ask", total_rate_sent: 0, total_rate_recv: 15,
+  } });
+  let wakes = 0;
+  const dispose = createRoot((stop) => {
+    createComputed(() => { engine.ring(); wakes++; });
+    return stop;
+  });
+  try {
+    push(10_000);
+    const before = wakes;
+    for (let i = 0; i < 50; i++) mock.offline!();
+    expect(engine.ring()).toEqual([]);
+    expect(wakes).toBe(before + 1);
+    push(11_000);
+    expect(wakes).toBe(before + 2);
+  } finally {
+    dispose();
+    mock.offline!();
+  }
+});
