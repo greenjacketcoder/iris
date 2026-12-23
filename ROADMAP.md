@@ -7,8 +7,8 @@ for public downloads.
 
 ## Testing
 
-0.6.1 was tested on Windows before release. The
-[test record](tests/validation-0.6.1.md) lists each check, its result and what
+0.7.0 was tested on Windows before release. The
+[test record](tests/validation-0.7.0.md) lists each check, its result and what
 has not been seen live.
 
 Use the [Windows test instructions](tests/live-windows.md) for repeatable checks.
@@ -19,8 +19,7 @@ hostnames, paths and traffic logs out of public reports.
 
 | Milestone | Focus |
 | --- | --- |
-| [0.7.0](https://github.com/greenjacketcoder/iris/milestone/2) | [Local behavior alerts](https://github.com/greenjacketcoder/iris/issues/38) for unusual uploads, new countries and destination spikes. [Process context](https://github.com/greenjacketcoder/iris/issues/39) for shared runtimes, product versions and first-seen dates. A [globe view](https://github.com/greenjacketcoder/iris/issues/54) of the connection map. [Fewer false alarms](https://github.com/greenjacketcoder/iris/issues/34), watched during ordinary use. |
-| [0.7.1](https://github.com/greenjacketcoder/iris/milestone/3) | [Firewall management](https://github.com/greenjacketcoder/iris/issues/40) with rule notes, conflict detection, counters, app groups and settings migration. |
+| [0.7.1](https://github.com/greenjacketcoder/iris/milestone/3) | [Connection lines on the globe](https://github.com/greenjacketcoder/iris/issues/60). [Fewer false alarms](https://github.com/greenjacketcoder/iris/issues/34), watched during ordinary use. [Firewall management](https://github.com/greenjacketcoder/iris/issues/40) with rule notes, conflict detection, counters, app groups and settings migration. |
 | [0.7.2](https://github.com/greenjacketcoder/iris/milestone/4) | [Geographic insights](https://github.com/greenjacketcoder/iris/issues/41) including historical playback, bandwidth heatmaps and daily summaries. |
 | [0.8.0](https://github.com/greenjacketcoder/iris/milestone/5) | [Opt-in local network monitoring](https://github.com/greenjacketcoder/iris/issues/42) with consent and revocable access. |
 | [0.9.0](https://github.com/greenjacketcoder/iris/milestone/6) | [Resolve the plugin sandbox limitation](https://github.com/greenjacketcoder/iris/issues/6) before expanding plugin support. |

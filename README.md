@@ -139,7 +139,7 @@ What this version adds to the original Iris, or changes from it:
   destinations, and usage compared with an earlier period.
 - **New icon**: an aperture on a dark tile.
 
-See the [0.6.1 test record](tests/validation-0.6.1.md) and the
+See the [0.7.0 test record](tests/validation-0.7.0.md) and the
 [Windows test instructions](tests/live-windows.md).
 
 ## Quick start
@@ -372,20 +372,21 @@ IP or CIDR per line (with `#` comments) in `%ProgramData%\Iris\watchlist.txt`.
 
 | Area | Status |
 |---|---|
-| Windows upgrades | Tested 0.5.0 → 0.6.0 → 0.6.1 with existing rules, settings and history. The 0.6.1 engine passed three reconnect checks with disk-backed history. |
-| Offline map | Tested country selection, app filtering, switching views, both themes and resizing on Windows. Checked the revised projection at three window widths. With the map open, the app used 125 MiB and under 1% of the CPU on the test PC. Memory grows while you switch tabs; closing Iris to the tray frees it. The globe is tested in a browser with sample data, not yet in the Windows app. |
+| Windows upgrades | Tested 0.5.0 → 0.6.0 → 0.6.1 → 0.7.0 with existing rules, settings and history |
+| Offline map | Tested country selection, app filtering, switching views, both themes and resizing on Windows. Checked the revised projection at three window widths. With the map open, 0.6.1 used 125 MiB and under 1% of the CPU on the test PC. Memory grows while you switch tabs; closing Iris to the tray frees it. The globe is tested in the installed app. |
 | Firewall | Tested on Windows. Blocking and unblocking work, and a block survives a Windows restart and an upgrade while other apps stay online. |
-| DNS and DHCP in Ask mode | **Built, not yet run on a live engine.** The filters' order, app, service, ports and protocols are unit-tested |
-| Activity and Usage | Process details, signature checks, connection rankings and period comparisons tested on Windows. First-seen dates, product details and script names are **built, not yet checked on an installed copy** |
+| DNS and DHCP in Ask mode | Tested on Windows 11: name lookup and address renewal work in Ask mode while another program on the DNS port is held. Not yet run on Windows 10 |
+| Activity and Usage | Process details, signature checks, connection rankings and period comparisons tested on Windows. The new process details opened in the installed app; script names are only unit-tested |
 | Threat feeds | Tested on Windows with a controlled address: blocking, exceptions, logging and range export work, and a failed download keeps the existing blocks. Entries touching private, Tailscale, loopback or multicast space are refused |
 | Domain feeds | Tested on Windows with a controlled domain. Alert only, no blocking. URLhaus is import-only: abuse.ch exports need a personal Auth-Key since October 2026 |
 | Suspicious behaviour | Runs on live traffic. The random-looking name check stays quiet about most hyphenated and abbreviated host names. It can still flag an ordinary one, or miss a made-up one |
-| Unusual traffic | **Built, not yet run on a live engine.** Tuned on simulated traffic, so real false alarms may differ |
+| Unusual traffic | **Built, no alert seen in real use yet.** Each app needs about two weeks of history first. Tuned on simulated traffic, so real false alarms may differ |
 | Alert triage, feed lookup, range export | Tested on Windows, including isolating an app from its alert |
 | History search, retention, alert CSV, diagnostics | Search, alert CSV and diagnostics tested on Windows. Pruning is tested on a temporary database file |
-| Connection log, traffic search | **Built, not yet run on a live engine.** Tested on temporary database files |
+| Connection log, traffic search | Tested in the installed app. Search limits and pruning are tested on temporary database files |
 | DNS and proxy change alerts | Tested on Windows, including the proxy alert over Remote Desktop |
-| Do Not Disturb | Tested on Windows: alert cards stay hidden while it is on. Ask mode's cards are meant to show anyway, which has not been seen live yet |
+| Do Not Disturb | Tested on Windows: alert cards stay hidden while it is on. Ask mode's Allow and Block cards still show |
+| Restore internet | Tested on Windows, including right after an engine crash |
 | DNS log | Tested on Windows: lookups are matched to the app that asked, including one that exited at once |
 | Updates | Manual only: Check for updates opens the Releases page |
 
@@ -506,8 +507,8 @@ and `SHA256SUMS.txt` to `dist\`; it needs Inno Setup 6
 
 In development:
 
-- **Iris 0.7.0 for Windows**: the next version. See the
-  [0.7.0 milestone](https://github.com/greenjacketcoder/iris/milestone/2) for what is planned.
+- **Iris 0.7.1 for Windows**: the next version. See the
+  [0.7.1 milestone](https://github.com/greenjacketcoder/iris/milestone/3) for what is planned.
 - **macOS version**: a separate app, with no release date yet.
 
 Later plans are in [ROADMAP.md](ROADMAP.md).

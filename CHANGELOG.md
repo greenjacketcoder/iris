@@ -4,7 +4,9 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased] — 0.7.0
+## [Unreleased]
+
+## [0.7.0] - 2026-12-23
 
 ### Added
 - Restore internet, in Settings and on the banner shown when the engine is not running, stops the engine and lifts every Iris block and speed limit after you confirm and approve the Windows prompt. Your rules and mode are kept and apply again when the engine next starts.
@@ -431,7 +433,8 @@ First public release.
 
 Initial tagged build.
 
-[Unreleased]: https://github.com/greenjacketcoder/iris/compare/v0.6.1...main
+[Unreleased]: https://github.com/greenjacketcoder/iris/compare/v0.7.0...main
+[0.7.0]: https://github.com/greenjacketcoder/iris/releases/tag/v0.7.0
 [0.6.1]: https://github.com/greenjacketcoder/iris/releases/tag/v0.6.1
 [0.5.0]: https://github.com/greenjacketcoder/iris/releases/tag/v0.5.0
 [0.3.0]: https://github.com/zeo/iris/compare/v0.2.5...v0.3.0
