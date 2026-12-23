@@ -30,7 +30,7 @@ All notable changes to this project are documented here. The format follows
 - The random-looking name check no longer flags most ordinary host names made of abbreviations and hyphens, such as backend-sync-prd. It judges each part of the name, so adding a word or a hyphen to a made-up name does not hide it.
 - Restarting the engine no longer repeats a suspicious DNS name alert that is still in your history.
 - The suspicious port and beaconing checks skip a device on your own network when Windows reports its IPv4 address in IPv6 form.
-- Switching to Ask no longer cuts off name lookup and address renewal. While Ask is on, Windows' own service host (svchost.exe in System32) can use DNS and DHCP without an Allow. Encrypted DNS and any other app using those ports are still held, your own block rules still win, and Lockdown still blocks everything. An app you blocked can still have names looked up through Windows.
+- Switching to Ask no longer cuts off name lookup and address renewal. While Ask is on, Windows' DNS Client and DHCP Client services can do both without an Allow. Everything else is still held, including encrypted DNS, other programs using those ports, and programs that start their own svchost.exe. Your own block rules still win, and Lockdown still blocks everything. If Iris cannot set this up, it raises an alert and keeps trying. An app you blocked can still have names looked up through Windows.
 - The tray icon and its tooltip go back to normal when the engine disconnects, instead of showing the last speeds.
 - The data plan shows how far over the cap you are, such as 125% used. It used to stop at 100%.
 - If Iris cannot load usage history, Usage shows no totals instead of 0 B and offers a retry.

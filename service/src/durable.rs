@@ -17,16 +17,16 @@ pub(crate) enum Loaded<T> {
     Corrupt,
 }
 
-/// recoveries since the last [`take_notes`], for the engine to raise as alerts.
+/// problems since the last [`take_notes`], for the engine to raise as alerts.
 /// each reads as a sentence after "Iris"
 static NOTES: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
-/// the recoveries noted since the last call
+/// the problems noted since the last call
 pub(crate) fn take_notes() -> Vec<String> {
     std::mem::take(&mut *NOTES.lock().unwrap_or_else(|error| error.into_inner()))
 }
 
-fn note(message: String) {
+pub(crate) fn note(message: String) {
     tracing::error!("Iris {message}");
     NOTES.lock().unwrap_or_else(|error| error.into_inner()).push(message);
 }
