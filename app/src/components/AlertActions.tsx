@@ -1,4 +1,4 @@
-import { createSignal, onMount, Show } from "solid-js";
+import { createSignal, onMount, Show, type JSX } from "solid-js";
 import { setTriage, triageOf, type Alert } from "../lib/alerts";
 import { fileName } from "../lib/path";
 import { isBlocked, refreshRules } from "../lib/rules";
@@ -29,8 +29,9 @@ const readRules = () => {
 };
 
 // the response actions on an alert, for its Alerts row and, when suspicious or
-// from a threat feed, its pop-up card. each result shows inline and dismisses it
-export function AlertActions(props: { alert: Alert }) {
+// from a threat feed, its pop-up card. each result shows inline and dismisses
+// it. children are further buttons for the end of the row
+export function AlertActions(props: { alert: Alert; children?: JSX.Element }) {
   const target = () => respondable(props.alert);
   const [busy, setBusy] = createSignal(false);
   const [note, setNote] = createSignal("");
@@ -167,6 +168,7 @@ export function AlertActions(props: { alert: Alert }) {
                   </button>
                 )}
               </Show>
+              {props.children}
             </div>
             <Show when={note()}>
               <div class="tool-note">{note()}</div>

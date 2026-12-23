@@ -229,7 +229,7 @@ it("leaves notices alone in Blocks and shows the latest list when switching back
     await refreshAlerts();
     expect(reads).toBe(0);
     choose(4);
-    expect(host.querySelector(".alert-body")?.textContent).toBe("current");
+    expect(host.querySelector(".alert-text")?.textContent).toBe("current");
     expect(vi.mocked(invoke).mock.calls.every(([name]) => ["list_blocked", "list_alerts", "list_apps"].includes(name))).toBe(true);
   } finally {
     dispose();

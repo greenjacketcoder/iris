@@ -19,6 +19,7 @@ This update includes the work tested in 0.6.0. The last public release was 0.5.0
 
 ### Changed
 - Dismiss replaces Resolve and Ignore, which did the same thing. It only clears the alert. The state filter is now New or Dismissed, alerts you already resolved or ignored show as Dismissed, and the CSV export uses the same words.
+- Alerts and History rows line up: the app and the kind of alert lead each row, the detail and its buttons sit underneath, and the time and Dismiss keep to the right edge. History no longer names an app twice.
 - Alerts no longer offer to isolate or block Windows itself or its service host (svchost.exe), because that can cut off the internet.
 
 ### Fixed

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   alertText,
+  alertRow,
   blockedSummary,
   dayRange,
   inRange,
@@ -74,12 +75,12 @@ describe("needsDecision", () => {
       last_ms: 2,
       count: 40,
     };
-    expect(blockedSummary(row)).toBe("was blocked from reaching 203.0.113.7:443, 40 times.");
+    expect(blockedSummary(row)).toBe("Was blocked from reaching 203.0.113.7:443, 40 times.");
     expect(blockedSummary({ ...row, count: 1, direction: "inbound" })).toBe(
-      "was blocked from accepting 203.0.113.7:443.",
+      "Was blocked from accepting 203.0.113.7:443.",
     );
     expect(blockedSummary({ ...row, count: 1, remote: { ...row.remote, addr: "2001:db8::1" } })).toBe(
-      "was blocked from reaching [2001:db8::1]:443.",
+      "Was blocked from reaching [2001:db8::1]:443.",
     );
   });
 });
@@ -118,5 +119,29 @@ describe("search and date range", () => {
     expect(dayRange("", "")).toEqual([null, null]);
     expect(dayRange("garbage", "2026-13-40")).toEqual([null, null]);
     expect(inRange(5, null, null)).toBe(true);
+  });
+});
+
+describe("what a log row says", () => {
+  const watch = (message: string, app: string | null, reason: "new_host" | "threat_feed" | "dns_changed" = "new_host") =>
+    alertRow({ id: 1, at_ms: 0, acknowledged: false, triage: "new", kind: { kind: "watch", reason, app, message, detail: null } });
+
+  it("does not repeat the app the heading names", () => {
+    expect(watch("sync.exe reached example.com for the first time", "C:\\Apps\\Sync.exe")).toMatchObject({
+      app: "C:\\Apps\\Sync.exe",
+      label: "New destination",
+      text: "Reached example.com for the first time.",
+    });
+  });
+
+  it("leaves other messages as written, with one full stop", () => {
+    expect(watch("Blocked sync.exe from reaching 203.0.113.7, an address on a threat feed", "C:\\sync.exe", "threat_feed").text).toBe(
+      "Blocked sync.exe from reaching 203.0.113.7, an address on a threat feed.",
+    );
+    expect(watch("DNS changed from 192.0.2.1 to 192.0.2.53.", null, "dns_changed")).toMatchObject({ app: null, text: "DNS changed from 192.0.2.1 to 192.0.2.53." });
+  });
+
+  it("adds no text to a first connection, whose heading says it all", () => {
+    expect(alertRow(pending)).toEqual({ app: pending.kind.app, label: "First connection", icon: "bell" });
   });
 });
