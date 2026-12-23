@@ -963,6 +963,23 @@ html {
   background: var(--recess);
   overflow: hidden;
 }
+.scope-wrap {
+  position: relative;
+}
+.scope-note {
+  position: absolute;
+  inset: 1px;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: var(--s3);
+  padding: var(--s4);
+  border-radius: var(--r-lg);
+  background: var(--recess);
+  color: var(--muted);
+  font-size: var(--fz-ui);
+  text-align: center;
+}
 .scope canvas {
   display: block;
   width: 100%;

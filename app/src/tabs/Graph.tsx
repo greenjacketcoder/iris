@@ -31,6 +31,7 @@ interface History {
   samples: Sample[];
   /// each sample's bucket start
   starts: number[];
+  failed?: boolean;
 }
 
 
@@ -50,7 +51,7 @@ export function Graph() {
   };
   const granularity = (): Granularity => (day() ? DAY.granularity : HISTORY[range()]?.granularity ?? "minute");
 
-  const [history] = createResource(
+  const [history, { refetch }] = createResource(
     () => ({ view: view(), day: day(), range: range(), online: engine.online() }),
     async ({ view: v, day: d, range: r }): Promise<History> => {
       const now = Date.now();
@@ -69,7 +70,7 @@ export function Graph() {
         }));
         return { view: v, samples, starts: buckets.map(([start]) => start) };
       } catch {
-        return { view: v, samples: [], starts: [] };
+        return { view: v, samples: [], starts: [], failed: true };
       }
     },
   );
@@ -94,6 +95,15 @@ export function Graph() {
     const sample = series()[index];
     if (at === undefined || !sample) return "";
     return `${momentLabel(at, granularity())}: ${rate(sample.recv)} received, ${rate(sample.sent)} sent`;
+  };
+  const failed = () => !history.loading && current()?.failed;
+  // stands in for a plot, which takes two points
+  const note = () => {
+    const result = current();
+    if (view() === "5m" || (result && result.samples.length > 1)) return "";
+    if (history.loading || !result) return "Loading…";
+    if (result.failed) return "Couldn't load this history. The engine may be offline.";
+    return result.samples.length ? `Only one ${granularity()} recorded. ${describe(0)}` : "No traffic recorded in this window";
   };
   const today = () => isoDay(Date.now());
   const yesterday = () => {
@@ -186,7 +196,15 @@ export function Graph() {
         </div>
       </div>
 
-      <BandwidthGraph height={300} data={series} onPick={pick} describe={describe} />
+      <div class="scope-wrap">
+        <BandwidthGraph height={300} data={series} onPick={pick} describe={describe} />
+        <div classList={{ "scope-note": !!note() }} role="status">
+          {note()}
+          <Show when={failed()}>
+            <button class="btn" onClick={() => void refetch()}>Retry</button>
+          </Show>
+        </div>
+      </div>
 
       <div class="scope-foot">
         <span class="label">Window</span>

@@ -17,6 +17,7 @@ All notable changes to this project are documented here. The format follows
 - Opening a connection's details moves the keyboard focus into them, and closing them moves it back to the connection or, if it has ended, to the search box.
 - A plugin's open tab keeps the focus and its place when Iris reads the plugin list again. If the plugin goes away, Iris moves to Protect and stays there.
 - An info card no longer closes while the keyboard focus is on it. A new alert no longer restarts its countdown while the pointer is over it.
+- Graph says when history is loading, missing or could not be loaded, with a retry, and reads out a window that has only one recorded point. All of these used to say Waiting for traffic.
 
 ## [0.6.1] - 2026-12-23
 
