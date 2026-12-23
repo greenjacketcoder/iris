@@ -46,7 +46,16 @@ export function ConnDetails(props: { app: string; conn: Conn; onClose: () => voi
   const [killed, setKilled] = createSignal(false);
   const [killErr, setKillErr] = createSignal("");
   const remote = () => `${props.conn.remote.addr}:${props.conn.remote.port}`;
-  const copy = () => navigator.clipboard?.writeText(remote()).catch(() => {});
+  const [copyMsg, setCopyMsg] = createSignal("");
+  const copy = async () => {
+    setCopyMsg("");
+    try {
+      await navigator.clipboard.writeText(remote());
+      setCopyMsg("Address copied.");
+    } catch {
+      setCopyMsg("Could not copy the address. Select it above to copy it yourself.");
+    }
+  };
   const whois = () =>
     openUrl(`https://who.is/whois-ip/ip-address/${encodeURIComponent(props.conn.remote.addr)}`);
   const virustotal = () =>
@@ -122,6 +131,7 @@ export function ConnDetails(props: { app: string; conn: Conn; onClose: () => voi
             <Icon name="power" /> {killed() ? "Killed" : "Kill connection"}
           </button>
         </div>
+        <div classList={{ "tool-note": !!copyMsg() }} role="status">{copyMsg()}</div>
         <Show when={killErr()}>
           <div class="tool-err">{killErr()}</div>
         </Show>

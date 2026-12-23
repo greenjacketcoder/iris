@@ -1447,6 +1447,9 @@ html {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.details .pv {
+  user-select: text;
+}
 /* engine annotation rows: severity tints the value, links stay understated */
 .prow.warn .pv {
   color: var(--steel);

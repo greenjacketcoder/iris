@@ -6,6 +6,9 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased] — 0.7.0
 
+### Changed
+- Copy address in a connection's details says whether the copy worked. You can also select the details to copy them yourself.
+
 ### Fixed
 - The data plan shows how far over the cap you are, such as 125% used. It used to stop at 100%.
 
