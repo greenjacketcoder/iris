@@ -32,6 +32,11 @@ const FACTOR: u64 = 5;
 /// one alert per app and check in this long. the day that raised it is then the
 /// busiest day, so the next one has to be far above that again
 const REPEAT_AFTER_MS: u64 = 7 * DAY_MS;
+/// a day the PC slept through is judged up to this many days late. an alert it
+/// raised at the time is then still within [`REPEAT_AFTER_MS`], so none repeats
+const LATE_DAYS: u64 = 6;
+/// local names that look public: Tailscale's, and those of a common router
+const LOCAL_DOMAINS: [&str; 2] = ["ts.net", "fritz.box"];
 /// a file changed this recently is mentioned as a possible cause
 const RECENT_CHANGE_MS: u64 = 7 * DAY_MS;
 
@@ -69,13 +74,15 @@ pub struct Baselines {
 }
 
 /// whether `host` is on the internet, as an address or a name. a name without a
-/// dot or under a local suffix is a device on this network
+/// dot or under a local suffix is a device on this network.
+/// shortcut: only the name is saved, so a public-looking one that leads to a
+/// device here counts as internet; save the address too if that raises alerts
 fn is_internet(host: &str) -> bool {
     if let Ok(ip) = host.parse::<IpAddr>() {
         return is_public(&ip);
     }
     let host = host.trim_end_matches('.').to_ascii_lowercase();
-    host.contains('.') && !LOCAL_SUFFIXES.iter().any(|suffix| host.strip_suffix(suffix).is_some_and(|rest| rest.ends_with('.')))
+    host.contains('.') && !LOCAL_SUFFIXES.iter().chain(&LOCAL_DOMAINS).any(|suffix| host.strip_suffix(suffix).is_some_and(|rest| rest.ends_with('.')))
 }
 
 fn lock(store: &Mutex<Store>) -> MutexGuard<'_, Store> {
@@ -112,6 +119,10 @@ impl Baselines {
         }
         // at midnight the day that just ended is judged as a whole
         let today = (hour - 1) / DAY_MS;
+        if today < self.unread {
+            // the clock was ahead and has been put right, so read the days again
+            *self = Self::default();
+        }
         let oldest = today.saturating_sub(PAST_DAYS);
         self.unread = self.unread.max(oldest);
         let day = self.unread.min(today);
@@ -120,8 +131,8 @@ impl Baselines {
             self.judged = hour;
             return Vec::new();
         };
-        // yesterday too: the PC may have gone to sleep before its last hours were judged
-        let alerts = if day + 1 >= today { self.judge(&apps, day, now, store, on) } else { Vec::new() };
+        // earlier days too: the PC may have gone to sleep before its last hours were judged
+        let alerts = if day + LATE_DAYS >= today { self.judge(&apps, day, now, store, on) } else { Vec::new() };
         if day < today {
             for app in apps {
                 self.past.entry(app.app).or_default().push(PastDay { number: day, sent: app.sent, hosts: app.hosts });
@@ -143,11 +154,11 @@ impl Baselines {
         if unusual.is_empty() {
             return Vec::new();
         }
-        let raised = lock(store).watch_alerts(&["upload_spike", "destination_burst", "traffic_spike"], now.saturating_sub(REPEAT_AFTER_MS));
+        let raised = lock(store).watch_alerts(&["upload_spike", "destination_burst"], now.saturating_sub(REPEAT_AFTER_MS));
         unusual
             .iter()
             .flat_map(|(day, usual, checks)| {
-                let fresh = checks.iter().filter(|check| !already_told(&raised, &day.app, **check, now));
+                let fresh = checks.iter().filter(|check| !already_told(&raised, &day.app, **check));
                 fresh.map(|check| alert(day, usual, *check, changed_lately(&day.app)))
             })
             .collect()
@@ -177,14 +188,9 @@ impl Baselines {
     }
 }
 
-/// whether `raised` already has this alert, or a traffic spike since yesterday
-/// began, which told the user about the same upload
-fn already_told(raised: &[Alert], app: &AppId, check: WatchReason, now: u64) -> bool {
-    raised.iter().any(|alert| {
-        let AlertKind::Watch { reason, app: Some(about), .. } = &alert.kind else { return false };
-        let spike = check == WatchReason::UploadSpike && *reason == WatchReason::TrafficSpike && now.saturating_sub(alert.at_ms) < 2 * DAY_MS;
-        about == app && (*reason == check || spike)
-    })
+/// whether `raised` already has this alert
+fn already_told(raised: &[Alert], app: &AppId, check: WatchReason) -> bool {
+    raised.iter().any(|alert| matches!(&alert.kind, AlertKind::Watch { reason, app: Some(about), .. } if about == app && *reason == check))
 }
 
 fn changed_lately(app: &AppId) -> bool {
@@ -364,7 +370,7 @@ mod tests {
         for _ in 0..20 {
             pc.day(system, MB, 1);
         }
-        let local = ["192.168.1.20", "100.64.0.9", "::ffff:10.0.0.5", "fd00::7", "nas", "nas.lan", "Backup.Home.Arpa."];
+        let local = ["192.168.1.20", "100.64.0.9", "::ffff:10.0.0.5", "fd00::7", "nas", "nas.lan", "Backup.Home.Arpa.", "nas.fritz.box", "nas.example.ts.net"];
         let mut rows: Vec<_> = local.iter().map(|host| (APP, host.to_string(), 50_000 * MB)).collect();
         rows.push((system, "peer.example.com".into(), 50_000 * MB));
         pc.hour(&rows);
@@ -384,10 +390,11 @@ mod tests {
 
     #[test]
     fn an_upload_just_before_the_pc_sleeps_past_midnight_is_still_judged_once() {
-        for restarted in [false, true] {
+        // overnight, and over a weekend
+        for (restarted, asleep) in [(false, 30), (true, 30), (false, 78), (true, 78)] {
             let mut pc = settled();
             pc.save(&[(APP, "files.example.net".into(), 2_000 * MB)]);
-            pc.hour += 30;
+            pc.hour += asleep;
             if restarted {
                 pc.baselines = Baselines::default();
             }
@@ -400,7 +407,7 @@ mod tests {
     }
 
     #[test]
-    fn a_switch_a_fine_answer_or_a_traffic_spike_keeps_an_upload_quiet() {
+    fn a_switch_or_a_fine_answer_keeps_an_upload_quiet_but_a_traffic_spike_does_not() {
         let upload = [(APP, "files.example.net".to_string(), 2_000 * MB)];
         let mut pc = settled();
         pc.on.upload_spike = false;
@@ -414,7 +421,18 @@ mod tests {
         let spike = AlertKind::Watch { reason: WatchReason::TrafficSpike, app: Some(AppId(APP.into())), message: "m".into(), detail: None };
         pc.store.lock().unwrap().insert_alert(&spike, 20_000 * DAY_MS + pc.hour * HOUR_MS);
         pc.hour(&upload);
-        assert!(pc.raised.is_empty(), "one alert about the same traffic is enough");
+        assert_eq!(pc.raised.len(), 1, "the spike may have been a download");
+    }
+
+    #[test]
+    fn a_clock_set_far_ahead_and_put_right_does_not_stop_the_checks() {
+        let mut pc = settled();
+        let ahead = 20_000 * DAY_MS + (pc.hour + 60 * 24) * HOUR_MS;
+        while pc.baselines.judged != ahead {
+            assert!(pc.baselines.check(ahead, &pc.store, &pc.on).is_empty());
+        }
+        pc.hour(&[(APP, "files.example.net".into(), 2_000 * MB)]);
+        assert_eq!(pc.reasons(), [WatchReason::UploadSpike]);
     }
 
     #[test]
