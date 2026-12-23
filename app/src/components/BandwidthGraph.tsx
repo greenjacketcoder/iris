@@ -1,4 +1,4 @@
-import { createEffect, createSignal, onMount } from "solid-js";
+import { createEffect, createSignal, on, onMount } from "solid-js";
 import { canvasFrames, skipQuietFrame, watchCanvasTheme } from "../lib/canvas";
 
 // a sample the graph plots: sent/received bytes-per-second at a moment. the ring
@@ -12,6 +12,8 @@ export interface Sample {
 export function BandwidthGraph(props: {
   /** ring of recent samples, newest last; empty => idle */
   data?: () => Sample[];
+  /** when a point was taken, to space points by time; without it they are spaced evenly */
+  timeAt?: (index: number) => number | undefined;
   /** height in px */
   height?: number;
   /** open one point; given, the plot takes clicks and keyboard focus */
@@ -27,11 +29,18 @@ export function BandwidthGraph(props: {
   const at = (index: number | undefined) =>
     index === undefined ? undefined : Math.max(0, Math.min(count() - 1, index));
 
+  // how far along the plot a point sits, 0 to 1
+  const fraction = (index: number) => {
+    const time = (i: number) => props.timeAt?.(i) ?? i;
+    const from = time(0);
+    return (time(index) - from) / (time(count() - 1) - from);
+  };
+
   onMount(() => {
     const ctx = canvas.getContext("2d")!;
     const unchanged = skipQuietFrame(canvas);
     let paintedTheme: string | undefined;
-    const request = canvasFrames(canvas, (force) => {
+    const paint = (force: boolean) => {
       const dpr = window.devicePixelRatio || 1;
       const w = canvas.clientWidth;
       const h = canvas.clientHeight;
@@ -91,7 +100,7 @@ export function BandwidthGraph(props: {
       for (let i = 0; i < n; i++) {
         peak = Math.max(peak, samples[i].sent, samples[i].recv);
       }
-      const x = (i: number) => (i / (n - 1)) * w;
+      const x = (i: number) => fraction(i) * w;
       const y = (v: number) => h - (v / peak) * (h - 4) - 1;
 
       ctx.beginPath();
@@ -126,21 +135,30 @@ export function BandwidthGraph(props: {
         ctx.lineTo(Math.round(x(point)) + 0.5, h);
         ctx.stroke();
       }
-    });
+    };
 
+    const request = canvasFrames(canvas, paint);
     watchCanvasTheme(() => paintedTheme, request);
     createEffect(() => {
-      props.data?.();
       cursor();
       request();
     });
+    // draw new samples in the frame that shows their numbers; waiting for the
+    // next one would lay out and paint the page twice
+    createEffect(on(() => props.data?.(), () => {
+      if (!document.hidden) paint(false);
+    }, { defer: true }));
   });
 
   const pickAt = (event: MouseEvent) => {
     const n = count();
     if (n < 2) return;
-    const w = canvas.clientWidth || 1;
-    props.onPick?.(Math.round((event.offsetX / w) * (n - 1)));
+    const target = event.offsetX / (canvas.clientWidth || 1);
+    let nearest = 0;
+    for (let i = 1; i < n; i++) {
+      if (Math.abs(fraction(i) - target) < Math.abs(fraction(nearest) - target)) nearest = i;
+    }
+    props.onPick?.(nearest);
   };
   const onKey = (event: KeyboardEvent) => {
     const n = count();

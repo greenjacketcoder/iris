@@ -4,6 +4,7 @@ import { render } from "solid-js/web";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { engine } from "../lib/engine";
 import { invoke } from "../lib/host";
+import { GB, refreshQuotas } from "../lib/quota";
 import { Usage } from "./Usage";
 
 vi.mock("../lib/host", () => ({
@@ -27,6 +28,37 @@ afterEach(() => {
   localStorage.removeItem("usage.span");
   vi.restoreAllMocks();
   vi.resetAllMocks();
+});
+
+describe("Usage data plan", () => {
+  it("shows how far over the cap the plan is without overflowing the bar", async () => {
+    let used = 1.5 * GB;
+    vi.spyOn(engine, "online").mockReturnValue(true);
+    vi.mocked(invoke).mockImplementation(async (command) =>
+      command === "list_quotas"
+        ? [{ app: null, limit: { period: "month", bytes: 2 * GB, reset_day: 1 }, used, period_start_ms: 0, period_end_ms: 1 }]
+        : [],
+    );
+    mount();
+    const card = () => root.querySelector(".quota")!;
+    const width = () => card().querySelector<HTMLElement>(".quota-bar span")!.style.width;
+    try {
+      await refreshQuotas();
+      expect(card().textContent).toContain("75% used");
+      expect(card().classList.contains("over")).toBe(false);
+      expect(width()).toBe("75%");
+
+      used = 2.5 * GB;
+      await refreshQuotas();
+      expect(card().textContent).toContain("125% used");
+      expect(card().textContent).toContain("0.0 GB left");
+      expect(card().classList.contains("over")).toBe(true);
+      expect(width()).toBe("100%");
+    } finally {
+      vi.mocked(invoke).mockResolvedValue([]);
+      await refreshQuotas();
+    }
+  });
 });
 
 describe("Usage selection", () => {
@@ -136,6 +168,46 @@ describe("Usage selection", () => {
     mount();
     await vi.waitFor(() => expect(root.textContent).toContain("Couldn't load history"));
     expect(root.querySelector<HTMLButtonElement>(".actions .btn")!.disabled).toBe(true);
+  });
+
+  it("shows no totals while loading or after a failure, and real zeros once loaded", async () => {
+    const pending = Promise.withResolvers<unknown[]>();
+    let requests = 0;
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command !== "get_usage_totals") return [];
+      return requests++ ? [{ app: "/idle", sent: 0, recv: 0 }] : pending.promise;
+    });
+    mount();
+    const amounts = () => Array.from(root.querySelectorAll(".tile .v"), (cell) => cell.textContent).slice(0, 2);
+    expect(amounts()).toEqual(["–", "–"]);
+    pending.reject(new Error("unavailable"));
+    await vi.waitFor(() => expect(root.textContent).toContain("Couldn't load history"));
+    expect(amounts()).toEqual(["–", "–"]);
+    root.querySelector<HTMLButtonElement>(".empty button")!.click();
+    await vi.waitFor(() => expect(amounts()).toEqual(["0 B", "0 B"]));
+  });
+
+  it("retries a failed period up to now, adapters included", async () => {
+    localStorage.setItem("usage.span", JSON.stringify("week"));
+    const clock = vi.spyOn(Date, "now").mockReturnValue(1_800_000_000_000);
+    const ranges: { fromMs: number; toMs: number }[] = [];
+    let up = false;
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command === "get_usage_totals") ranges.push(args as { fromMs: number; toMs: number });
+      if (!up) throw new Error("unavailable");
+      return command === "get_usage_totals" ? [total("/recovered")] : [{ kind: "wifi", bytes }];
+    });
+    mount();
+    const retry = () => root.querySelector<HTMLButtonElement>(".empty button");
+    await vi.waitFor(() => expect(retry()?.textContent).toBe("Retry"));
+    up = true;
+    clock.mockReturnValue(1_800_000_060_000);
+    retry()!.click();
+    expect(retry()).toBeNull();
+    await vi.waitFor(() => expect(root.querySelector(".row.usage .name")?.textContent).toBe("recovered"));
+    expect(root.textContent).toContain("Wi-Fi");
+    expect(ranges).toHaveLength(2);
+    expect(ranges[1]).toEqual({ fromMs: 1_800_000_060_000 - 7 * 86_400_000, toMs: 1_800_000_060_000 });
   });
 
   it("ignores an error that arrives after switching to an empty period", async () => {

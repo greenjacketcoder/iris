@@ -97,6 +97,7 @@ export function Diagnostics() {
   const copy = async () => {
     const current = diag();
     if (!current) return;
+    setMsg("");
     try {
       await navigator.clipboard.writeText(bugReport(current, __APP_VERSION__, engine.version() ?? undefined));
       setMsg("Copied. User names, profile paths and host names were taken out.");
@@ -143,9 +144,7 @@ export function Diagnostics() {
         <button class="btn" disabled={!diag()} onClick={() => void copy()}>
           <Icon name="check" /> Copy for bug report
         </button>
-        <Show when={msg()}>
-          <span class="set-msg">{msg()}</span>
-        </Show>
+        <span class="set-msg" role="status">{msg()}</span>
       </div>
     </div>
   );

@@ -110,9 +110,10 @@ pub fn disconnected(app: &ceri::AppHandle) {
     }
 }
 
-pub fn set_tray_graph(app: ceri::AppHandle, enabled: bool) {
+pub fn set_tray_graph(app: ceri::AppHandle, enabled: bool) -> Result<(), String> {
+    crate::prefs::save(|prefs| prefs.tray_graph = enabled)?;
     apply_enabled(&app, enabled);
-    crate::prefs::update(|prefs| prefs.tray_graph = enabled);
+    Ok(())
 }
 
 pub fn apply_enabled(app: &ceri::AppHandle, enabled: bool) {

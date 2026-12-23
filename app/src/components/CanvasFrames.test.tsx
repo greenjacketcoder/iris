@@ -16,9 +16,10 @@ function fixture(size: number) {
   let resize: () => void = () => {};
   const frames = new Map<number, FrameRequestCallback>();
   const draw = vi.fn();
+  const lineTo = vi.fn();
   const disconnect = vi.fn();
   const gradient = { addColorStop() {} };
-  const context = new Proxy({ clearRect: draw, createLinearGradient: () => gradient }, {
+  const context = new Proxy({ clearRect: draw, lineTo, createLinearGradient: () => gradient }, {
     get: (target, key) => Reflect.get(target, key) ?? (() => {}),
   });
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(context as unknown as CanvasRenderingContext2D);
@@ -44,7 +45,7 @@ function fixture(size: number) {
     hidden = !visible;
     document.dispatchEvent(new Event("visibilitychange"));
   };
-  return { frames, draw, flush, show, disconnect, layout: (n: number) => { size = n; resize(); } };
+  return { frames, draw, lineTo, flush, show, disconnect, layout: (n: number) => { size = n; resize(); } };
 }
 
 it("cancels a pending graph frame and paints the latest state on return", () => {
@@ -68,7 +69,8 @@ it("cancels a pending graph frame and paints the latest state on return", () => 
     expect(ui.draw).toHaveBeenCalledTimes(3);
     expect(ui.draw).toHaveBeenLastCalledWith(0, 0, 200, 200);
     setData([]);
-    expect(ui.draw).toHaveBeenCalledTimes(4);
+    expect(ui.draw).toHaveBeenCalledTimes(5); // both charts paint with the data
+    expect(ui.frames.size).toBe(0);
   } finally {
     dispose();
   }
@@ -354,6 +356,34 @@ it("picks points by keyboard and click, and repaints a quiet graph when the curs
     Object.defineProperty(click, "offsetX", { value: 80 });
     scope.dispatchEvent(click);
     expect(pick).toHaveBeenLastCalledWith(2);
+  } finally {
+    dispose();
+    host.remove();
+  }
+});
+
+it("places live points by when they were taken, for drawing and for picking", () => {
+  const ui = fixture(100);
+  const pick = vi.fn();
+  const data = () => [{ sent: 0, recv: 0 }, { sent: 0, recv: 0 }, { sent: 0, recv: 0 }];
+  const times = [1_000, 9_000, 11_000];
+  const host = document.createElement("div");
+  document.body.append(host);
+  const dispose = render(() => <BandwidthGraph data={data} timeAt={(i) => times[i]} onPick={pick} />, host);
+  try {
+    ui.flush();
+    expect(ui.lineTo).toHaveBeenCalledWith(80, 99);
+    const click = (offsetX: number) => {
+      const event = new MouseEvent("click", { bubbles: true });
+      Object.defineProperty(event, "offsetX", { value: offsetX });
+      host.querySelector(".scope")!.dispatchEvent(event);
+    };
+    click(55);
+    expect(pick).toHaveBeenLastCalledWith(1);
+    click(95);
+    expect(pick).toHaveBeenLastCalledWith(2);
+    click(30);
+    expect(pick).toHaveBeenLastCalledWith(0);
   } finally {
     dispose();
     host.remove();
