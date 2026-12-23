@@ -3,7 +3,6 @@ use crate::server;
 use std::ffi::OsString;
 use std::sync::mpsc;
 use std::time::Duration;
-use windows::Win32::System::RemoteDesktop::WTSGetActiveConsoleSessionId;
 use windows_service::service::{
     ServiceControl, ServiceControlAccept, ServiceExitCode, ServiceState, ServiceStatus, ServiceType,
     SessionChangeReason,
@@ -62,11 +61,10 @@ fn run_service() -> anyhow::Result<()> {
                 let _ = stop_tx.send(());
                 ServiceControlHandlerResult::NoError
             }
-            // the console user's hive cannot unload while the proxy watch
-            // holds a key in it
+            // a user's hive cannot unload while the proxy watch holds a key in
+            // it. if someone else signed out, their hive unloading resumes it
             ServiceControl::SessionChange(change)
-                if change.reason == SessionChangeReason::SessionLogoff
-                    && change.notification.session_id == unsafe { WTSGetActiveConsoleSessionId() } =>
+                if change.reason == SessionChangeReason::SessionLogoff =>
             {
                 crate::platform::release_user_hive();
                 ServiceControlHandlerResult::NoError

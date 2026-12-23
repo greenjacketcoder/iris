@@ -78,8 +78,7 @@ pub fn spawn(engine: Engine, store: Arc<Mutex<Store>>) {
     #[cfg(has_platform)]
     {
         start("dns", crate::platform::DnsWatch::new(), WatchReason::DnsChanged, engine.clone(), store.clone());
-        let user = || crate::grant::calling_account().ok();
-        start("proxy", crate::platform::ProxyWatch::new(user), WatchReason::ProxyChanged, engine, store);
+        start("proxy", crate::platform::ProxyWatch::new(crate::grant::desktop_account), WatchReason::ProxyChanged, engine, store);
     }
 }
 
