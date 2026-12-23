@@ -219,7 +219,7 @@ fn version_nodes(mut words: &[u16]) -> impl Iterator<Item = (&[u16], &[u16])> {
 /// breaks the line or reorders it, and not too long. None when nothing is left.
 fn shown(text: &str) -> Option<String> {
     const MAX_CHARS: usize = 100;
-    let hidden = |c: char| c.is_control() || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}');
+    let hidden = |c: char| c.is_control() || matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{e0000}'..='\u{e007f}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}');
     let text: String = text.trim().chars().filter(|&c| !hidden(c)).take(MAX_CHARS).collect();
     (!text.is_empty()).then_some(text)
 }
@@ -408,7 +408,7 @@ mod tests {
         assert_eq!(version_string(&block, "ProductName").as_deref(), Some("Example Editor"));
         assert_eq!(version_string(&block, "ProductVersion").as_deref(), Some("4.2.1"));
         assert_eq!(version_string(&block, "Comments"), None);
-        let hostile = resource(&[text("ProductName", "safe\u{202e}exe\r\n.txt"), text("ProductVersion", &"9".repeat(5000))]);
+        let hostile = resource(&[text("ProductName", "safe\u{202e}\u{61c}\u{ad}\u{e0041}exe\r\n.txt"), text("ProductVersion", &"9".repeat(5000))]);
         assert_eq!(version_string(&hostile, "ProductName").as_deref(), Some("safeexe.txt"));
         assert_eq!(version_string(&hostile, "ProductVersion").unwrap().len(), 100);
         assert_eq!(version_string(&resource(&[text("ProductName", "")]), "ProductName"), None);
