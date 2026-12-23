@@ -1,4 +1,4 @@
-# Windows validation, 2026-12-21 to 2026-12-22
+# Windows validation, 2026-12-21 to 2026-12-23
 
 Iris Engine 0.6.1, Notify mode, Windows build 26300, active remote desktop.
 The Rust workspace passed 370 tests with three opt-in checks skipped by
@@ -10,12 +10,12 @@ connections passed again after reconnecting the desktop on December 22.
 
 | Issue | Evidence | Still open |
 | --- | --- | --- |
-| #32 | Earlier manual app block and unblock passed. Automatic startup, Notify mode and DNS history were verified after restart. The provider check returned Windows error 5 under a standard account. | Run the elevated provider check and verify enforcement across restart and upgrade in an isolated Windows VM. |
-| #33 | The engine listed nine feeds and handled two valid inputs and one invalid input in a single lookup. Fixture tests covered exceptions and triage. | Verify controlled feed hits, blocking, exceptions, domain warnings, triage and export end to end. |
+| #32 | Closed. A block and a one-hour isolation survived a restart and an upgrade while other apps stayed online. The provider check passed as administrator. | None. |
+| #33 | Closed. A controlled address and domain covered blocking, the block log, exceptions, a failed download, range export, the domain alert and isolating an app from its alert. | None. |
 | #34 | The isolated trace and upgraded service both attributed the short-lived Node lookup correctly. | Assess detection false positives under normal traffic. |
-| #35 | Automated tests covered notification suppression and network change handling. | Exercise DNS and proxy changes and time-sensitive prompts under Windows Do Not Disturb. |
-| #36 | Live history order, DNS search, retention bounds, database statistics and a log sample without the current profile path passed. Fixtures covered pruning, pending decisions, redaction and CSV escaping and pagination. | Verify pruning and saved CSV and diagnostic files through the UI on a disposable profile. |
-| #37 | Tray, Activity list and map measurements below. | Repeat all three states under the same controlled workload. |
+| #35 | DNS and proxy changes raised alerts. With the main window open, a proxy change showed a card after 5.2 seconds with Do Not Disturb off and none in 11 seconds with it on. | Ask mode cards under Do Not Disturb, at the PC's own screen. |
+| #36 | Live history order, DNS search, retention bounds and database statistics passed. An alert export held 235 rows with no formula cells. The diagnostics text held no user name, PC name, path or address. Shortening retention pruned a temporary database file and held after reopening it. | Copy for bug report on the installed build. |
+| #37 | Tray, Activity list and map measurements below, and memory growth while switching tabs. | Repeat all three states under the same controlled workload. |
 
 ## DNS observation
 
@@ -71,3 +71,16 @@ during the map run. Traffic was not measured in the tray run.
 The desktop process averaged 28.341 MiB more private memory and 0.041
 percentage points more CPU with the map visible. Traffic differed between
 runs, so the difference cannot be attributed solely to the map.
+
+### Memory growth while switching tabs
+
+On December 23 the desktop process held 491 MiB of private memory after 73
+minutes of use. A fresh start settled at 60 MiB. Each visit to Alerts, which
+draws up to 200 rows, then added about 29 MiB. Growth slowed near 700 MiB
+after about 20 visits and reached 780 MiB after 30. Closing the window to the
+tray brought it back to 25 MiB. The engine stayed at 8 MiB.
+
+The same page in Chrome, with 200 sample alerts, stayed at 3 MiB of script
+memory and 615 nodes through 20 visits, so the page does not hold on to old
+rows. The interface framework reclaims discarded page objects only after about
+three million allocations. Version 0.5.0 uses the same framework revision.

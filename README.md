@@ -305,16 +305,16 @@ IP or CIDR per line (with `#` comments) in `%ProgramData%\Iris\watchlist.txt`.
 |---|---|
 | Windows upgrades | Tested 0.5.0 → 0.6.0 → 0.6.1 with existing rules, settings and history. The 0.6.1 engine passed three reconnect checks with disk-backed history. |
 | Offline map | Tested country selection, app filtering, switching views, both themes and resizing on Windows. Checked the revised projection at three window widths. Performance with the map open is pending. |
-| Firewall | Blocking and unblocking a test app worked. Verification that the block survives a Windows restart is pending. |
+| Firewall | Tested on Windows. Blocking and unblocking work, and a block survives a Windows restart and an upgrade while other apps stay online. |
 | Activity and Usage | Process details, signature checks, connection rankings and period comparisons tested on Windows. |
-| Threat feeds | **Built, not yet run on a live engine.** Parsing, merging, exceptions and filter chunking are unit-tested; entries touching private, Tailscale, loopback or multicast space are refused |
-| Domain feeds | **Built, not yet run on a live engine.** Alert only, no blocking. URLhaus is import-only: abuse.ch exports need a personal Auth-Key since October 2026 |
-| Suspicious behaviour | **Built, not yet run on a live engine.** Heuristics unit-tested with sample traffic; false-positive rate on real traffic unknown |
-| Alert triage, feed lookup, range export | **Built, not yet run on a live engine** |
-| History search, retention, alert CSV, diagnostics | **Built, not yet run on a live engine.** Search, pruning, CSV escaping and log redaction are unit-tested |
-| DNS and proxy change alerts | **Built, not yet run on a live engine.** Change detection and debouncing are unit-tested; the settings are read on this machine, but no live change event has been seen yet |
-| Do Not Disturb | **Built, not yet tried with Focus turned on.** Reads the Focus Assist state Windows shares with the shell |
-| DNS log | **Built, not yet run on a live engine.** Unverified that Windows reports the asking app rather than its DNS service |
+| Threat feeds | Tested on Windows with a controlled address: blocking, exceptions, logging and range export work, and a failed download keeps the existing blocks. Entries touching private, Tailscale, loopback or multicast space are refused |
+| Domain feeds | Tested on Windows with a controlled domain. Alert only, no blocking. URLhaus is import-only: abuse.ch exports need a personal Auth-Key since October 2026 |
+| Suspicious behaviour | Runs on live traffic. The random-looking name check can flag [ordinary host names](https://github.com/greenjacketcoder/iris/issues/47); the false-positive rate is still being observed |
+| Alert triage, feed lookup, range export | Tested on Windows, including isolating an app from its alert |
+| History search, retention, alert CSV, diagnostics | Search, alert CSV and diagnostics tested on Windows. Pruning is tested on a temporary database file |
+| DNS and proxy change alerts | Tested on Windows, including the proxy alert over Remote Desktop |
+| Do Not Disturb | Tested on Windows: alert cards stay hidden while it is on. Ask mode's cards while it is on are not yet checked |
+| DNS log | Tested on Windows: lookups are matched to the app that asked, including one that exited at once |
 | Updates | Manual only: Check for updates opens the Releases page |
 
 ## Privacy

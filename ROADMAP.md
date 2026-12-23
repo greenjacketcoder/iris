@@ -9,13 +9,11 @@ for public downloads.
 
 The Windows test build includes the process and usage improvements from
 0.6.0 and the offline connection map. Upgrade, map interaction, app blocking,
-unblocking and engine reconnect checks passed. The following checks remain
+restart, threat feed and engine reconnect checks passed. The following checks remain
 open in the [0.6.1 milestone](https://github.com/greenjacketcoder/iris/milestone/1).
 
 | Check | What to verify |
 | --- | --- |
-| [Firewall recovery](https://github.com/greenjacketcoder/iris/issues/32) | A block survives a restart, other apps stay online and removing the rule restores access. |
-| [Threat feeds](https://github.com/greenjacketcoder/iris/issues/33) | IP blocks, exceptions, domain warnings, triage, lookup and export work with controlled entries. |
 | [DNS and detection](https://github.com/greenjacketcoder/iris/issues/34) | Lookups identify the correct app. Check suspicious traffic alerts for false positives. |
 | [Notifications](https://github.com/greenjacketcoder/iris/issues/35) | DNS and proxy changes trigger the expected alerts. Do Not Disturb preserves time-sensitive decisions. |
 | [History](https://github.com/greenjacketcoder/iris/issues/36) | Search, pruning, CSV export and diagnostics work on disposable data. |
@@ -29,7 +27,7 @@ hostnames, paths and traffic logs out of public reports.
 
 | Milestone | Focus |
 | --- | --- |
-| [0.7.0](https://github.com/greenjacketcoder/iris/milestone/2) | [Local behavior alerts](https://github.com/greenjacketcoder/iris/issues/38) for unusual uploads, new countries and destination spikes. [Process context](https://github.com/greenjacketcoder/iris/issues/39) for shared runtimes, product versions and first-seen dates. |
+| [0.7.0](https://github.com/greenjacketcoder/iris/milestone/2) | [Local behavior alerts](https://github.com/greenjacketcoder/iris/issues/38) for unusual uploads, new countries and destination spikes. [Process context](https://github.com/greenjacketcoder/iris/issues/39) for shared runtimes, product versions and first-seen dates. A [globe view](https://github.com/greenjacketcoder/iris/issues/54) of the connection map. |
 | [0.7.1](https://github.com/greenjacketcoder/iris/milestone/3) | [Firewall management](https://github.com/greenjacketcoder/iris/issues/40) with rule notes, conflict detection, counters, app groups and settings migration. |
 | [0.7.2](https://github.com/greenjacketcoder/iris/milestone/4) | [Geographic insights](https://github.com/greenjacketcoder/iris/issues/41) including historical playback, bandwidth heatmaps and daily summaries. |
 | [0.8.0](https://github.com/greenjacketcoder/iris/milestone/5) | [Opt-in local network monitoring](https://github.com/greenjacketcoder/iris/issues/42) with consent and revocable access. |
