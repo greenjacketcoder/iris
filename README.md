@@ -34,7 +34,12 @@ and keeps a history of how much each one uses. Nothing leaves your machine.
 </p>
 
 <p align="center">
-  <img src="docs/activity.png" alt="Activity showing a Node.js process, its parent, file signature and destinations" width="820"><br>
+  <img src="docs/globe-map.png" alt="Map as a globe with the United States selected and the apps and hosts connected there alongside" width="820"><br>
+  <sub>Switch the map to a globe: drag to turn it, zoom in, and select a country to see its apps and hosts.</sub>
+</p>
+
+<p align="center">
+  <img src="docs/activity.png" alt="Activity showing a Node.js process: when it was first seen, its product, script, file signature, parent and destinations" width="820"><br>
   <sub>Expand a process to see what launched it, check its embedded signature and inspect its connections.</sub>
 </p>
 
@@ -64,8 +69,13 @@ and keeps a history of how much each one uses. Nothing leaves your machine.
 </p>
 
 <p align="center">
-  <img src="docs/history.png" alt="History: a search for firefox across alerts, blocked connections and DNS lookups" width="820"><br>
+  <img src="docs/history.png" alt="History: a search for firefox across alerts, blocked connections, DNS lookups, connections and traffic" width="820"><br>
   <sub>History: search every stored alert, block and DNS lookup, and export alerts</sub>
+</p>
+
+<p align="center">
+  <img src="docs/history-connections.png" alt="History: logged connections with app, host, address, port, country, data and times" width="820"><br>
+  <sub>History, Connections: which addresses each app connected to, when, and how much data it moved</sub>
 </p>
 
 <p align="center">
@@ -79,7 +89,7 @@ and keeps a history of how much each one uses. Nothing leaves your machine.
 </p>
 
 <p align="center">
-  <img src="docs/settings-history.png" alt="Settings: history retention, database size and diagnostics with a redacted engine log" width="820"><br>
+  <img src="docs/settings-history.png" alt="Settings: history retention, database size, the connection log and diagnostics with a redacted engine log" width="820"><br>
   <sub>Settings: how long history is kept, and diagnostics for a bug report</sub>
 </p>
 
