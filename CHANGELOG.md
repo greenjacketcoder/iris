@@ -4,6 +4,18 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+These changes are for 0.7.0.
+
+### Changed
+- The engine saves each minute of usage and last-seen times together, so it writes to the disk less often. If the engine crashes, up to the last minute of app traffic can be missing, along with sites first contacted in that minute.
+- If saving usage fails, the engine keeps the numbers and tries again for up to a minute instead of dropping them at once.
+- The engine does less work for each network event it counts. The totals it records are the same.
+
+### Fixed
+- The tray icon and its tooltip go back to normal when the engine disconnects, instead of showing the last speeds.
+
 ## [0.6.1] - 2026-12-23
 
 This update includes the work tested in 0.6.0. The last public release was 0.5.0.
