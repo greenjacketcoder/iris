@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 - Copy address in a connection's details says whether the copy worked. You can also select the details to copy them yourself.
+- The info card, tray graph and launch at login switches move only once Iris has saved the change. If it cannot, the reason shows beside the switch.
 
 ### Fixed
 - The data plan shows how far over the cap you are, such as 125% used. It used to stop at 100%.

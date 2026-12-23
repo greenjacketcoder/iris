@@ -40,13 +40,14 @@ impl Default for NotifyState {
 
 static STATE: LazyLock<NotifyState> = LazyLock::new(NotifyState::default);
 
-pub fn set_notifications_enabled(enabled: bool) {
+pub fn set_notifications_enabled(enabled: bool) -> Result<(), String> {
+    crate::prefs::save(|prefs| prefs.notifications = enabled)?;
     apply_enabled(enabled);
-    crate::prefs::update(|prefs| prefs.notifications = enabled);
+    Ok(())
 }
 
-pub fn set_info_cards(cards: crate::prefs::InfoCards) {
-    crate::prefs::update(|prefs| prefs.info_cards = cards);
+pub fn set_info_cards(cards: crate::prefs::InfoCards) -> Result<(), String> {
+    crate::prefs::save(|prefs| prefs.info_cards = cards)
 }
 
 pub fn apply_enabled(enabled: bool) {

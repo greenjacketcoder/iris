@@ -19,6 +19,7 @@ import {
   setInfoCard,
   setTrayGraph,
   trayGraph,
+  saving,
   type InfoKind,
   type RateUnits,
 } from "../lib/settings";
@@ -168,15 +169,25 @@ export function Settings() {
     setBusy("");
   };
 
-  const toggleLogin = async () => {
-    const next = !atLogin();
-    setAtLogin(next); // optimistic
+  // the last switch that could not be saved, and why
+  const [unsaved, setUnsaved] = createSignal<{ name: string; why: string }>();
+  const flip = async (name: string, save: () => Promise<void>) => {
+    setUnsaved(undefined);
     try {
-      await invoke("set_launch_at_login", { enabled: next });
-    } catch (e) {
-      setAtLogin(!next); // revert on failure
-      setSvcMsg(String(e));
+      await save();
+    } catch (error) {
+      setUnsaved({ name, why: String(error) });
     }
+  };
+  const unsavedNote = (name: string) => (
+    <Show when={unsaved()?.name === name}>
+      <span class="set-desc" role="alert">Could not save this: {unsaved()?.why}</span>
+    </Show>
+  );
+  const saveLogin = async () => {
+    const enabled = !atLogin();
+    await invoke("set_launch_at_login", { enabled });
+    setAtLogin(enabled);
   };
 
   const runService = async (cmd: "install_service" | "uninstall_service", label: string) => {
@@ -229,13 +240,15 @@ export function Settings() {
           <div class="set-meta">
             <span class="set-name">Info cards</span>
             <span class="set-desc">Raise a passing card for alerts that need no answer. Allow and Block prompts appear only in Ask mode, and always show there.</span>
+            {unsavedNote("Info cards")}
           </div>
           <button
             class="rocker"
             role="switch"
             aria-checked={showNotifications()}
             aria-label="Info cards"
-            onClick={() => setShowNotifications(!showNotifications())}
+            aria-disabled={saving()}
+            onClick={() => void flip("Info cards", () => setShowNotifications(!showNotifications()))}
           >
             <span class="knob" />
           </button>
@@ -247,13 +260,15 @@ export function Settings() {
                 <div class="set-meta">
                   <span class="set-name">{kind.name}</span>
                   <span class="set-desc">{kind.desc}</span>
+                  {unsavedNote(kind.name)}
                 </div>
                 <button
                   class="rocker"
                   role="switch"
                   aria-checked={infoCards()[kind.id]}
                   aria-label={kind.name}
-                  onClick={() => setInfoCard(kind.id, !infoCards()[kind.id])}
+                  aria-disabled={saving()}
+                  onClick={() => void flip(kind.name, () => setInfoCard(kind.id, !infoCards()[kind.id]))}
                 >
                   <span class="knob" />
                 </button>
@@ -267,13 +282,15 @@ export function Settings() {
           <div class="set-meta">
             <span class="set-name">Live graph in the tray</span>
             <span class="set-desc">Draw download and upload into the tray icon; hover it for the current rates.</span>
+            {unsavedNote("Live graph in the tray")}
           </div>
           <button
             class="rocker"
             role="switch"
             aria-checked={trayGraph()}
             aria-label="Live graph in the tray"
-            onClick={() => setTrayGraph(!trayGraph())}
+            aria-disabled={saving()}
+            onClick={() => void flip("Live graph in the tray", () => setTrayGraph(!trayGraph()))}
           >
             <span class="knob" />
           </button>
@@ -467,13 +484,14 @@ export function Settings() {
           <div class="set-meta">
             <span class="set-name">Launch at login</span>
             <span class="set-desc">Start Iris in the tray when you sign in.</span>
+            {unsavedNote("Launch at login")}
           </div>
           <button
             class="rocker"
             role="switch"
             aria-checked={atLogin()}
             aria-label="Launch at login"
-            onClick={toggleLogin}
+            onClick={() => void flip("Launch at login", saveLogin)}
           >
             <span class="knob" />
           </button>
