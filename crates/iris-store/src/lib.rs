@@ -976,6 +976,30 @@ impl Store {
             .unwrap_or_default()
     }
 
+    /// go over each app and host that exchanged data in the hours from `from_ms`
+    /// up to `to_ms`, with the bytes sent. an app's hosts come one after another.
+    /// none when the read fails. the counts still held are not written early:
+    /// an hour is complete once the tick after it is recorded
+    pub fn fold_host_traffic<T: Default>(&self, from_ms: u64, to_ms: u64, mut add: impl FnMut(&mut T, &str, &str, u64)) -> Option<T> {
+        self.conn
+            .prepare_cached(
+                // the index is named because SQLite could otherwise walk the
+                // whole table in key order to save itself this small sort
+                "SELECT path, host, SUM(sent) FROM host_usage INDEXED BY host_usage_bucket
+                 WHERE bucket >= ?1 AND bucket < ?2 GROUP BY path, host",
+            )
+            .and_then(|mut statement| {
+                let mut rows = statement.query(params![from_ms as i64, to_ms as i64])?;
+                let mut result = T::default();
+                while let Some(row) = rows.next()? {
+                    add(&mut result, row.get_ref(0)?.as_str()?, row.get_ref(1)?.as_str()?, row.get::<_, i64>(2)?.max(0) as u64);
+                }
+                Ok(result)
+            })
+            .inspect_err(|error| tracing::warn!("could not read traffic by host: {error}"))
+            .ok()
+    }
+
     /// an app's remembered file fingerprint
     pub fn fingerprint(&self, path: &str) -> Option<Fingerprint> {
         self.conn
@@ -1317,8 +1341,15 @@ impl Store {
     /// the newest 500 alerts about suspicious DNS names, so a restart does not
     /// raise them again
     pub fn name_alerts(&self) -> Vec<Alert> {
-        let reason = |name| format!("kind LIKE '{{\"kind\":\"watch\",\"reason\":\"{name}\",%'");
-        self.list_alerts_where(&["dns_long_name", "dns_random_name", "dns_flood"].map(reason).join(" OR "), [], false)
+        self.watch_alerts(&["dns_long_name", "dns_random_name", "dns_flood"], 0)
+    }
+
+    /// the newest 500 watcher alerts raised for one of `reasons`, given by
+    /// their stored names, at or after `from_ms`
+    pub fn watch_alerts(&self, reasons: &[&'static str], from_ms: u64) -> Vec<Alert> {
+        let reason = |name: &&str| format!("kind LIKE '{{\"kind\":\"watch\",\"reason\":\"{name}\",%'");
+        let reasons = reasons.iter().map(reason).collect::<Vec<_>>().join(" OR ");
+        self.list_alerts_where(&format!("at_ms >= ?1 AND ({reasons})"), [from_ms as i64], false)
     }
 
     /// pending connection decisions that may be shown in the prompt surface.
@@ -2780,5 +2811,20 @@ mod tests {
         assert_eq!(prompts.len(), 1);
         assert_eq!(prompts[0].id, prompt.id);
     }
-}
 
+    #[test]
+    fn host_traffic_is_folded_app_by_app_over_whole_hours() {
+        use iris_core::{ByteCounts, HostUsage};
+        let mut store = Store::open_in_memory().unwrap();
+        let hour = Granularity::Hour.width_ms();
+        let row = |app: &str, host: &str, sent| HostUsage { app: AppId(app.into()), host: host.into(), bytes: ByteCounts { sent, recv: 1 } };
+        store.record_host_usage(0, &[row("b", "one.example", 5), row("a", "two.example", 7)]);
+        store.record_host_usage(hour, &[row("b", "one.example", 6), row("b", "192.0.2.1", 1), row("a", "two.example", 8)]);
+        store.record_host_usage(2 * hour, &[row("a", "late.example", 9)]);
+        let read = |from, to| {
+            store.fold_host_traffic(from, to, |rows: &mut Vec<_>, app, host, sent| rows.push(format!("{app} {host} {sent}"))).unwrap()
+        };
+        assert_eq!(read(0, 2 * hour), ["a two.example 15", "b 192.0.2.1 1", "b one.example 11"]);
+        assert_eq!(read(hour, 2 * hour), ["a two.example 8", "b 192.0.2.1 1", "b one.example 6"]);
+    }
+}

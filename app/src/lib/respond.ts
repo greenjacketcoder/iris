@@ -10,6 +10,8 @@ const SUSPICIOUS: ReadonlySet<WatchReason> = new Set<WatchReason>([
   "dns_long_name",
   "dns_random_name",
   "dns_flood",
+  "upload_spike",
+  "destination_burst",
   "threat_feed",
   "threat_feed_domain",
 ]);
@@ -118,6 +120,8 @@ export interface Heuristics {
   dns_long_label: boolean;
   dns_random: boolean;
   dns_flood: boolean;
+  upload_spike: boolean;
+  destination_burst: boolean;
   quiet_localhost: boolean;
   fine: { app: string; check: WatchReason }[];
   isolate_bad_port: boolean;
@@ -159,4 +163,6 @@ export const CHECK_NAMES: Record<WatchReason, string> = {
   threat_feed_domain: "Threat feed domains",
   dns_changed: "DNS server changes",
   proxy_changed: "Proxy changes",
+  upload_spike: "Unusual uploads",
+  destination_burst: "Unusually many destinations",
 };

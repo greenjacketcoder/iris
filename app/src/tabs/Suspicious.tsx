@@ -4,7 +4,7 @@ import { fileName } from "../lib/path";
 import { shownUnlessOffline } from "../lib/errors";
 import { CHECK_NAMES, getHeuristics, removeFine, setHeuristics, type Heuristics } from "../lib/respond";
 
-type Switch = "bad_port" | "beaconing" | "dns_long_label" | "dns_random" | "dns_flood";
+type Switch = "bad_port" | "beaconing" | "dns_long_label" | "dns_random" | "dns_flood" | "upload_spike" | "destination_burst";
 type AutoSwitch = "isolate_bad_port" | "isolate_threat_feed";
 
 const CHECKS: { id: Switch; name: string; desc: string; auto?: AutoSwitch }[] = [
@@ -33,6 +33,16 @@ const CHECKS: { id: Switch; name: string; desc: string; auto?: AutoSwitch }[] = 
     id: "dns_flood",
     name: "DNS floods",
     desc: "An app looks up 60 different names under one domain within a minute, a sign of DNS tunneling.",
+  },
+  {
+    id: "upload_spike",
+    name: "Unusual uploads",
+    desc: "An app sends at least 1 GB to the internet in a day, and at least five times what it sent on its busiest day in the past 6 weeks. Iris learns each app for two weeks first.",
+  },
+  {
+    id: "destination_burst",
+    name: "Unusually many destinations",
+    desc: "An app exchanges data with at least 500 internet hosts in a day, and at least five times as many as on its busiest day in the past 6 weeks. Iris learns each app for two weeks first.",
   },
 ];
 

@@ -97,7 +97,7 @@ const CDN_DOMAINS: &[&str] = &[
 
 /// local search suffixes. a single label under one of these is a browser's
 /// random intranet probe (Chrome sends three at start), not a made-up name
-const LOCAL_SUFFIXES: &[&str] = &["lan", "local", "home", "internal", "localdomain", "home.arpa"];
+pub(crate) const LOCAL_SUFFIXES: &[&str] = &["lan", "local", "home", "internal", "localdomain", "home.arpa"];
 
 #[derive(Default)]
 struct Beacon {
@@ -117,7 +117,7 @@ pub struct Suspects {
 
 /// whether `ip` is on the internet rather than this machine or the LAN. the
 /// checks skip the LAN, where printers and NAS boxes poll on fixed timers
-fn is_public(ip: &IpAddr) -> bool {
+pub(crate) fn is_public(ip: &IpAddr) -> bool {
     ip_scope(ip) == "Public internet"
 }
 
@@ -399,6 +399,8 @@ mod tests {
             dns_long_label: true,
             dns_random: true,
             dns_flood: true,
+            upload_spike: true,
+            destination_burst: true,
             quiet_localhost: false,
             fine: Vec::new(),
             isolate_bad_port: false,

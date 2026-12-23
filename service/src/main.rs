@@ -3,6 +3,7 @@
 //! (ETW monitor, WFP rules) and serves the UI over the named-pipe IPC.
 
 mod adminclient;
+mod baseline;
 mod caps;
 mod diagnostics;
 mod durable;
