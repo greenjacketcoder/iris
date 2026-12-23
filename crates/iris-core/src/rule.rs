@@ -247,7 +247,8 @@ pub struct Rule {
     pub app: AppId,
     pub direction: Direction,
     pub action: RuleAction,
-    /// friendly label shown in the UI, defaults to the app file name
+    /// why the rule exists: the user's note, or the reason iris gives a rule
+    /// it adds itself
     pub label: Option<String>,
     #[serde(default)]
     pub scope: RuleScope,
@@ -458,6 +459,29 @@ pub struct StoredRule {
     pub filter_ids: Vec<u64>,
     /// whether the rule is currently enforced in the OS
     pub enabled: bool,
+    /// what this block rule has stopped so far. only listings fill it in
+    #[serde(default)]
+    pub blocked: Option<BlockCount>,
+    /// the rule that decides this rule's traffic instead. only listings fill it in
+    #[serde(default)]
+    pub overridden: Option<Overridden>,
+}
+
+/// how often a block rule has stopped a connection
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlockCount {
+    pub count: u64,
+    /// milliseconds since unix epoch
+    pub last_ms: u64,
+}
+
+/// another rule for the same app that wins over this one
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Overridden {
+    /// the winning rule's id
+    pub by: i64,
+    /// it takes all of this rule's traffic, so this rule has no effect
+    pub fully: bool,
 }
 
 /// one entry in a rules backup file, the shape the Protect tab's export writes.

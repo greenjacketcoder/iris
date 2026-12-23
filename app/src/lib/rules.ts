@@ -37,6 +37,10 @@ export interface StoredRule {
   rule: Rule;
   filter_ids: number[];
   enabled: boolean;
+  /// what this block rule has stopped so far
+  blocked?: { count: number; last_ms: number } | null;
+  /// the rule that wins over this one, for all of its traffic or part of it
+  overridden?: { by: number; fully: boolean } | null;
 }
 
 const [rules, setRules] = createSignal<StoredRule[]>([]);

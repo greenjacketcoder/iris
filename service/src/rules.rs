@@ -221,6 +221,8 @@ impl RuleStore {
                 rule: p.rule,
                 filter_ids,
                 enabled: p.enabled,
+                blocked: None,
+                overridden: None,
             });
         }
 
@@ -824,6 +826,8 @@ impl RuleStore {
             rule,
             filter_ids,
             enabled: true,
+            blocked: None,
+            overridden: None,
         };
         self.rules.push(stored.clone());
         self.save()?;
