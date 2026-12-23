@@ -9,6 +9,7 @@
 
 pub mod aggregate;
 pub mod alert;
+pub mod conflict;
 pub mod domainfeed;
 pub mod engine;
 pub mod enrich;
@@ -23,6 +24,7 @@ pub mod util;
 
 pub use aggregate::{Aggregator, Flushed, PidSample, RemoteBytes};
 pub use alert::{Alert, AlertKind, AlertTriage, BlockedConnection, DnsLookup, Fine, Flagged, Heuristics, WatchReason, FINE_MAX};
+pub use conflict::overridden;
 pub use engine::{FirewallController, MonitorSink, NetworkMonitor};
 pub use enrich::{
     Annotation, AnnotationValue, EnrichTarget, Enricher, IpSet, Observer, Severity, TargetKind,
