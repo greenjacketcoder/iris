@@ -24,6 +24,7 @@ This update includes the work tested in 0.6.0. The last public release was 0.5.0
 
 ### Fixed
 - DNS history can now identify apps that exit before Windows delivers their lookup events, however long they had been running.
+- The map lists connections inside your PC and on your local network or VPN as This PC and Local network, below the countries, instead of as Unknown location.
 - Countries no longer turn into Unknown location when Iris has been running for more than an hour, and a failed country lookup is tried again.
 - Process details keep the parent processes and signature result when an app goes quiet, and refresh the parents in case Windows reused the process ID.
 - The map's country list keeps keyboard focus when the ranking changes and when you open or leave a country.
