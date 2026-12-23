@@ -19,6 +19,7 @@ All notable changes to this project are documented here. The format follows
 - An info card no longer closes while the keyboard focus is on it. A new alert no longer restarts its countdown while the pointer is over it.
 - Graph says when history is loading, missing or could not be loaded, with a retry, and reads out a window that has only one recorded point. All of these used to say Waiting for traffic.
 - Activity says when the filters hide every app and offers to clear them, instead of saying No traffic yet. Screen readers hear which app an expand button belongs to and whether it is open.
+- The 5m graph covers five minutes even after you spend time on other tabs, when Iris samples less often. It could stretch to 20 minutes, and clicking a point could open the wrong minute.
 
 ## [0.6.1] - 2026-12-23
 

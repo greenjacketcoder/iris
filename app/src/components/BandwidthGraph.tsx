@@ -12,6 +12,8 @@ export interface Sample {
 export function BandwidthGraph(props: {
   /** ring of recent samples, newest last; empty => idle */
   data?: () => Sample[];
+  /** when a point was taken, to space points by time; without it they are spaced evenly */
+  timeAt?: (index: number) => number | undefined;
   /** height in px */
   height?: number;
   /** open one point; given, the plot takes clicks and keyboard focus */
@@ -26,6 +28,13 @@ export function BandwidthGraph(props: {
   const count = () => props.data?.().length ?? 0;
   const at = (index: number | undefined) =>
     index === undefined ? undefined : Math.max(0, Math.min(count() - 1, index));
+
+  // how far along the plot a point sits, 0 to 1
+  const fraction = (index: number) => {
+    const time = (i: number) => props.timeAt?.(i) ?? i;
+    const from = time(0);
+    return (time(index) - from) / (time(count() - 1) - from);
+  };
 
   onMount(() => {
     const ctx = canvas.getContext("2d")!;
@@ -91,7 +100,7 @@ export function BandwidthGraph(props: {
       for (let i = 0; i < n; i++) {
         peak = Math.max(peak, samples[i].sent, samples[i].recv);
       }
-      const x = (i: number) => (i / (n - 1)) * w;
+      const x = (i: number) => fraction(i) * w;
       const y = (v: number) => h - (v / peak) * (h - 4) - 1;
 
       ctx.beginPath();
@@ -144,8 +153,12 @@ export function BandwidthGraph(props: {
   const pickAt = (event: MouseEvent) => {
     const n = count();
     if (n < 2) return;
-    const w = canvas.clientWidth || 1;
-    props.onPick?.(Math.round((event.offsetX / w) * (n - 1)));
+    const target = event.offsetX / (canvas.clientWidth || 1);
+    let nearest = 0;
+    for (let i = 1; i < n; i++) {
+      if (Math.abs(fraction(i) - target) < Math.abs(fraction(nearest) - target)) nearest = i;
+    }
+    props.onPick?.(nearest);
   };
   const onKey = (event: KeyboardEvent) => {
     const n = count();

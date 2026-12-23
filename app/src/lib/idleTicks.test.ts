@@ -149,3 +149,29 @@ it("empties the ring once per outage, not on every reconnect attempt", () => {
     mock.offline!();
   }
 });
+
+it("keeps five minutes of samples and when each was taken, however slow the feed is", () => {
+  initEngine();
+  mock.offline!();
+  const push = (at_ms: number, recv = 0) => mock.tick!({ payload: {
+    apps: [], adapters: [], at_ms, mode: "ask", total_rate_sent: 0, total_rate_recv: recv,
+  } });
+  try {
+    for (let second = 4; second <= 1_200; second += 4) push(second * 1000, second === 8 ? 99 : 0);
+    expect(engine.ring()).toHaveLength(75);
+    expect(engine.ring().every((sample) => sample.recv === 0)).toBe(true);
+    push(1_201_000, 42);
+    expect(engine.ring()).toHaveLength(76);
+    expect(engine.ringAt(0)).toBe(904_000);
+    expect(engine.ringAt(75)).toBe(1_201_000);
+    push(1_201_000, 55); // the same moment again, with details
+    expect(engine.ring()[75].recv).toBe(42);
+    push(1_501_000, 9); // nothing for five minutes
+    expect(engine.ring()).toEqual([{ sent: 0, recv: 9 }]);
+    push(20_000, 7); // the clock was set back
+    expect(engine.ring()).toEqual([{ sent: 0, recv: 7 }]);
+    expect(engine.ringAt(0)).toBe(20_000);
+  } finally {
+    mock.offline!();
+  }
+});

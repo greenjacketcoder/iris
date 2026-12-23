@@ -82,10 +82,9 @@ export function Graph() {
     return result?.view === view() ? result : undefined;
   };
   const series = (): Sample[] => (view() === "5m" ? engine.ring() : current()?.samples ?? []);
-  // the start of a point's bucket. live samples are about a second apart,
-  // newest last, so they open the minute they fall in
+  // the start of a point's bucket. a live sample opens the minute it falls in
   const startOf = (index: number): number | undefined =>
-    view() === "5m" ? Date.now() - (engine.ring().length - 1 - index) * 1000 : current()?.starts[index];
+    view() === "5m" ? engine.ringAt(index) : current()?.starts[index];
   const pick = (index: number) => {
     const at = startOf(index);
     if (at !== undefined) openMoment(at, granularity());
@@ -197,7 +196,7 @@ export function Graph() {
       </div>
 
       <div class="scope-wrap">
-        <BandwidthGraph height={300} data={series} onPick={pick} describe={describe} />
+        <BandwidthGraph height={300} data={series} timeAt={view() === "5m" ? engine.ringAt : undefined} onPick={pick} describe={describe} />
         <div classList={{ "scope-note": !!note() }} role="status">
           {note()}
           <Show when={failed()}>

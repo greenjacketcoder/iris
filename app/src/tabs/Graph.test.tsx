@@ -332,9 +332,9 @@ it("opens the clicked bucket at the graph's own size, and plots a picked day by 
 
     host.querySelectorAll<HTMLButtonElement>(".seg button")[0].click();
     expect(yesterday.getAttribute("aria-pressed")).toBe("false");
+    vi.spyOn(engine, "ringAt").mockReturnValue(now - 9 * 60_000 + 5_000);
     pick(0);
-    const live = drill();
-    expect(live?.kind === "moment" && live.granularity).toBe("minute");
+    expect(drill()).toEqual({ kind: "moment", from: now - 9 * 60_000, to: now - 8 * 60_000, granularity: "minute" });
   } finally {
     closeDrill();
     dispose();
