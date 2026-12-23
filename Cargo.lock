@@ -834,6 +834,7 @@ name = "iris-service"
 version = "0.6.1"
 dependencies = [
  "anyhow",
+ "ceri-build",
  "hashlink",
  "iris-core",
  "iris-ipc",

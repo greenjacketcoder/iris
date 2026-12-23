@@ -12,6 +12,9 @@ description = "the privileged iris engine host (Windows service)"
 name = "iris-engine"
 path = "src/main.rs"
 
+[build-dependencies]
+ceri-build = { git = "https://github.com/zeo/ceri", rev = "a6c3ae2f66b29b2d633bf91751f13ddcbfc6e6a6" }
+
 [dependencies]
 iris-core = { workspace = true }
 iris-ipc = { workspace = true, features = ["transport"] }

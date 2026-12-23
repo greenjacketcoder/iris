@@ -47,6 +47,7 @@ pub async fn serve(
     // opening connections in a loop; a real deployment has one UI plus headroom
     const MAX_CONNECTIONS: usize = 32;
     let slots = Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS));
+    let mut last_refusal = None;
     loop {
         // a transient accept error (a client aborting the pipe handshake, a
         // momentary resource shortage) must never take the listener down, or one
@@ -63,7 +64,9 @@ pub async fn serve(
         let peer = match authorize_peer(&conn) {
             Ok(peer) => peer,
             Err(e) => {
-                tracing::warn!("refusing client, authorization check failed: {e}");
+                if is_new_refusal(&mut last_refusal, e.to_string()) {
+                    tracing::warn!("refusing client, authorization check failed: {e}");
+                }
                 continue;
             }
         };
@@ -75,6 +78,7 @@ pub async fn serve(
                 continue;
             }
         };
+        last_refusal = None;
         let engine = engine.clone();
         let rules = rules.clone();
         let store = store.clone();
@@ -87,6 +91,15 @@ pub async fn serve(
             }
         });
     }
+}
+
+/// whether a refusal is worth a log line: the first one since a client was
+/// accepted, or one for another reason. the app retries every second while its
+/// desktop session is disconnected, which would push everything else out of the log
+fn is_new_refusal(last: &mut Option<String>, reason: String) -> bool {
+    let is_new = last.as_ref() != Some(&reason);
+    *last = Some(reason);
+    is_new
 }
 
 /// who is on the other end of a telemetry connection: the desktop scope the
@@ -1801,6 +1814,20 @@ mod tests {
         // a debug build also takes a dev build of the app, and nothing else
         assert!(super::is_installed_app(r"D:\src\iris\target\debug\iris.exe", &roots, true));
         assert!(!super::is_installed_app(r"D:\src\evil.exe", &roots, true));
+    }
+
+    #[test]
+    fn a_repeated_refusal_is_logged_once_until_the_reason_changes_or_a_client_gets_in() {
+        let mut last = None;
+        let mut is_new = |reason: &str| super::is_new_refusal(&mut last, reason.to_string());
+        assert!(is_new("disconnected"));
+        assert!(!is_new("disconnected"));
+        assert!(is_new("no such process"));
+        assert!(!is_new("no such process"));
+        assert!(is_new("disconnected"));
+        // serve() clears the reason when it accepts a client
+        last = None;
+        assert!(super::is_new_refusal(&mut last, "disconnected".to_string()));
     }
 
     #[cfg(has_platform)]

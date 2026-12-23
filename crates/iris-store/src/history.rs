@@ -493,6 +493,38 @@ mod tests {
     }
 
     #[test]
+    fn a_shorter_retention_prunes_the_database_file_and_survives_reopening() {
+        let path = std::env::temp_dir().join(format!("iris-prune-{}.db", std::process::id()));
+        let now = 200 * DAY_MS;
+        {
+            let mut store = Store::open(&path).unwrap();
+            for days in [1, 6, 8, 40, 89] {
+                let at = now - days * DAY_MS;
+                store.insert_alert(&new_app(&format!("c:\\{days}.exe")), at);
+                store.record_blocked(&[blocked(&format!("c:\\{days}.exe"), "203.0.113.7", at)]);
+                store.record_dns(&[("c:\\a.exe".into(), format!("{days}.example"), 1)], at);
+            }
+            while store.prune_history_step(now) {}
+            assert_eq!(store.list_alerts(false).len(), 5, "nothing is past the 90-day default");
+            store.set_retention(Retention { days: 7, max_db_mb: 500 }).unwrap();
+            store.close();
+        }
+        let left = {
+            let store = Store::open(&path).unwrap();
+            assert_eq!(store.retention().days, 7);
+            while store.prune_history_step(now) {}
+            store.close();
+            drop(store);
+            let store = Store::open(&path).unwrap();
+            [store.list_alerts(false).len(), store.list_blocked(10).len(), store.list_dns(10).len()]
+        };
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+        }
+        assert_eq!(left, [2, 2, 2], "only the rows from the last week stay");
+    }
+
+    #[test]
     fn pruning_works_in_batches_and_trims_to_the_size_cap() {
         let store = Store::open_in_memory().unwrap();
         let now = 200 * DAY_MS;

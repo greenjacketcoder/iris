@@ -18,8 +18,10 @@ and keeps a history of how much each one uses. Nothing leaves your machine.
 
 </div>
 
-The [public Windows installer](https://github.com/greenjacketcoder/iris/releases/latest) is **0.5.0**.
-The map, process details and usage comparisons below preview **0.6.1** with sample traffic.
+The [public Windows installer](https://github.com/greenjacketcoder/iris/releases/latest) is **0.6.1**.
+The screenshots below use sample traffic.
+
+A separate **macOS version** is in development. It has no release date yet.
 
 <p align="center">
   <img src="docs/protect.png" alt="Protect: every app with its internet switch and inbound and outbound rules" width="820"><br>
@@ -130,10 +132,12 @@ Based on upstream Iris 0.3.0. This fork adds, on top:
 - **Quieter notifications.** First-time apps are grouped into one card, Allow
   and Block cards appear only in Ask mode, suspicious and threat cards keep a
   slot, and opening Iris no longer repeats cards for alerts already seen.
+- **Offline connection map**, process details with a signature check, busiest
+  destinations, and usage compared with an earlier period.
 - **New icon**: an aperture on a dark tile.
 
-See the [0.6.1 validation checklist](ROADMAP.md#061-release-validation)
-and [Windows test instructions](tests/live-windows.md) for the remaining checks.
+See the [0.6.1 test record](tests/validation-0.6.1.md) and the
+[Windows test instructions](tests/live-windows.md).
 
 ## Quick start
 
@@ -157,6 +161,10 @@ together.
   protected your PC". Only proceed if you trust the source. Compare the
   download's SHA-256 with `SHA256SUMS.txt` on the release page using
   `Get-FileHash .\Iris-Setup-<version>.exe`.
+- Antivirus programs can wrongly flag a new unsigned installer. If yours does,
+  check the file's SHA-256 against the release page as above. If it matches,
+  report the warning in the
+  [GitHub issues](https://github.com/greenjacketcoder/iris/issues).
 
 If the engine is not running, the app offers to install it.
 
@@ -237,7 +245,7 @@ when you run `Start-Service IrisEngine` from an administrator PowerShell.
   after installing, new apps go to Alerts without a card while Iris learns
   what you run (Settings can end this early). Cards can be snoozed for an hour,
   8 hours or until tomorrow morning from the tray or Settings, and the snooze
-  survives a restart. Cards also wait while Windows Do Not Disturb is on. They
+  survives a restart. Info cards also wait while Windows Do Not Disturb is on. Cards
   name the host an address was looked up as, from Iris's own DNS log, and
   follow the app's light or dark theme.
 - **DNS server changes**: an alert when the DNS servers on a network adapter
@@ -302,17 +310,17 @@ IP or CIDR per line (with `#` comments) in `%ProgramData%\Iris\watchlist.txt`.
 | Area | Status |
 |---|---|
 | Windows upgrades | Tested 0.5.0 → 0.6.0 → 0.6.1 with existing rules, settings and history. The 0.6.1 engine passed three reconnect checks with disk-backed history. |
-| Offline map | Tested country selection, app filtering, switching views, both themes and resizing on Windows. Checked the revised projection at three window widths. Performance with the map open is pending. |
-| Firewall | Blocking and unblocking a test app worked. Verification that the block survives a Windows restart is pending. |
+| Offline map | Tested country selection, app filtering, switching views, both themes and resizing on Windows. Checked the revised projection at three window widths. With the map open, the app used 125 MiB and under 1% of the CPU on the test PC. Memory grows while you switch tabs; closing Iris to the tray frees it. |
+| Firewall | Tested on Windows. Blocking and unblocking work, and a block survives a Windows restart and an upgrade while other apps stay online. |
 | Activity and Usage | Process details, signature checks, connection rankings and period comparisons tested on Windows. |
-| Threat feeds | **Built, not yet run on a live engine.** Parsing, merging, exceptions and filter chunking are unit-tested; entries touching private, Tailscale, loopback or multicast space are refused |
-| Domain feeds | **Built, not yet run on a live engine.** Alert only, no blocking. URLhaus is import-only: abuse.ch exports need a personal Auth-Key since October 2026 |
-| Suspicious behaviour | **Built, not yet run on a live engine.** Heuristics unit-tested with sample traffic; false-positive rate on real traffic unknown |
-| Alert triage, feed lookup, range export | **Built, not yet run on a live engine** |
-| History search, retention, alert CSV, diagnostics | **Built, not yet run on a live engine.** Search, pruning, CSV escaping and log redaction are unit-tested |
-| DNS and proxy change alerts | **Built, not yet run on a live engine.** Change detection and debouncing are unit-tested; the settings are read on this machine, but no live change event has been seen yet |
-| Do Not Disturb | **Built, not yet tried with Focus turned on.** Reads the Focus Assist state Windows shares with the shell |
-| DNS log | **Built, not yet run on a live engine.** Unverified that Windows reports the asking app rather than its DNS service |
+| Threat feeds | Tested on Windows with a controlled address: blocking, exceptions, logging and range export work, and a failed download keeps the existing blocks. Entries touching private, Tailscale, loopback or multicast space are refused |
+| Domain feeds | Tested on Windows with a controlled domain. Alert only, no blocking. URLhaus is import-only: abuse.ch exports need a personal Auth-Key since October 2026 |
+| Suspicious behaviour | Runs on live traffic. The random-looking name check can flag [ordinary host names](https://github.com/greenjacketcoder/iris/issues/47); the false-positive rate is still being observed |
+| Alert triage, feed lookup, range export | Tested on Windows, including isolating an app from its alert |
+| History search, retention, alert CSV, diagnostics | Search, alert CSV and diagnostics tested on Windows. Pruning is tested on a temporary database file |
+| DNS and proxy change alerts | Tested on Windows, including the proxy alert over Remote Desktop |
+| Do Not Disturb | Tested on Windows: alert cards stay hidden while it is on. Ask mode's cards are meant to show anyway, which has not been seen live yet |
+| DNS log | Tested on Windows: lookups are matched to the app that asked, including one that exited at once |
 | Updates | Manual only: Check for updates opens the Releases page |
 
 ## Privacy
@@ -428,8 +436,12 @@ and `SHA256SUMS.txt` to `dist\`; it needs Inno Setup 6
 
 ## Credits and license
 
-Iris was created by rot ([zeo/iris](https://github.com/zeo/iris)). This fork is
-maintained by [greenjacketcoder](https://github.com/greenjacketcoder).
+**This app is built on the original [Iris by rot (zeo/iris)](https://github.com/zeo/iris).**
+The engine, the firewall and the desktop app all started from its 0.3.0 code.
+This Windows-only version is developed separately by
+[greenjacketcoder](https://github.com/greenjacketcoder) and is not an official
+zeo/iris release, so please report problems with it
+[here](https://github.com/greenjacketcoder/iris/issues), not to the original project.
 
 Licensed under [MIT](LICENSE). The original project was dual-licensed MIT or
 Apache-2.0; this fork uses the MIT option. IP-to-country data is DB-IP's

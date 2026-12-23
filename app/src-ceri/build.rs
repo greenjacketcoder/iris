@@ -5,7 +5,9 @@ fn main() {
     ceri_build::resources(ceri_build::Resources {
         icon: Some(Path::new("icons/icon.ico")),
         product_name: Some("Iris"),
-        copyright: Some("© rot"),
-        ..Default::default()
+        description: Some("Iris"),
+        company: Some("greenjacketcoder"),
+        // both holders, as LICENSE names them
+        copyright: Some("Copyright (c) 2026 rot (original project), Copyright (c) 2026 greenjacketcoder (Windows-only fork)"),
     });
 }
