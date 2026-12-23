@@ -217,6 +217,12 @@ the mode is Ask or Lockdown, blocking comes back then.
   and can last an hour, a day, or until restart. New apps are let through and
   reported (**notify**, the default), held until you answer (**ask**), or
   everything off the machine is blocked (**lockdown**).
+  The shield button on an app's row lists its rules. There you can add a note to
+  say why a rule exists, and see how many times each block rule has stopped
+  something and when it last did. When a block and an allow rule cover the same
+  traffic, the block wins, but a rule for an address, port or protocol goes
+  before one for the whole app. Iris marks a rule that loses to another and
+  names the one that decides.
 - **Profiles**: rule sets and a firewall mode that switch with the network,
   recognized by the gateway's hardware address.
 - **Limits**: per-app upload caps through Windows QoS, and download caps through
@@ -367,7 +373,8 @@ the mode is Ask or Lockdown, blocking comes back then.
   the engine log, and copies them for a bug report with user names, profile
   paths and host names taken out. Nothing is sent anywhere.
 
-Rules back up to a JSON file and restore from one. To watch addresses, put one
+Rules back up to a JSON file and restore from one, with their notes and network
+profiles but not their block counts. To watch addresses, put one
 IP or CIDR per line (with `#` comments) in `%ProgramData%\Iris\watchlist.txt`.
 
 ## What works and what does not
@@ -377,6 +384,7 @@ IP or CIDR per line (with `#` comments) in `%ProgramData%\Iris\watchlist.txt`.
 | Windows upgrades | Tested 0.5.0 → 0.6.0 → 0.6.1 → 0.7.0 with existing rules, settings and history |
 | Offline map | Tested country selection, app filtering, switching views, both themes and resizing on Windows. Checked the revised projection at three window widths. With the map open, 0.6.1 used 125 MiB and under 1% of the CPU on the test PC. Memory grows while you switch tabs; closing Iris to the tray frees it. The globe is tested in the installed app. |
 | Firewall | Tested on Windows. Blocking and unblocking work, and a block survives a Windows restart and an upgrade while other apps stay online. |
+| Rule notes, conflict warnings and block counts | **Built, not yet tested in the installed app** |
 | DNS and DHCP in Ask mode | Tested on Windows 11: name lookup and address renewal work in Ask mode while another program on the DNS port is held. Not yet run on Windows 10 |
 | Activity and Usage | Process details, signature checks, connection rankings and period comparisons tested on Windows. The new process details opened in the installed app; script names are only unit-tested |
 | Threat feeds | Tested on Windows with a controlled address: blocking, exceptions, logging and range export work, and a failed download keeps the existing blocks. Entries touching private, Tailscale, loopback or multicast space are refused |
@@ -403,7 +411,8 @@ Iris never phones home.
   lookups. The one exception is a switch you turn on yourself (below).
 - **Everything stays on your machine.** Traffic history, the connection log,
   alerts, DNS lookups and rules live in a local SQLite database under
-  `%ProgramData%\Iris`. You can turn the connection log off, or clear it, in
+  `%ProgramData%\Iris`. Rule notes and each block rule's count are kept there
+  too, only on this PC. You can turn the connection log off, or clear it, in
   Settings, History.
 - **Lookups are local.** Country data comes from a database bundled with the
   engine. Host names come only from the lookups Windows already made; Iris sends no

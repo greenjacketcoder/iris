@@ -83,6 +83,46 @@ app still reaches the same endpoint. Restart Windows, repeat both checks,
 then remove the rule and verify the first app can reconnect. Repeat after
 an upgrade with saved rules and history.
 
+## Rule notes, conflicts and block counts
+
+Use Notify mode and a throwaway copy of Node, so no real app gets a rule.
+The addresses are reserved for documentation and never answer. A blocked
+attempt prints `EACCES` at once. One that is let through prints `TIMEOUT`
+after three seconds.
+
+```powershell
+$test = Join-Path $env:TEMP 'iris-rule-test.exe'
+Copy-Item (Get-Command node -ErrorAction Stop).Source $test
+function Test-Rule($address) {
+    & $test -e "const s = require('net').connect(443, '$address'); s.on('error', e => { console.log(e.code); process.exit() }); setTimeout(() => { console.log('TIMEOUT'); process.exit() }, 3000)"
+}
+# one packet to nowhere, so Protect lists the program
+& $test -e "const s = require('dgram').createSocket('udp4'); s.send('x', 9, '203.0.113.7', () => setTimeout(() => s.close(), 3000))"
+```
+
+1. Count. In Protect, add a rule: Block, Out, `203.0.113.0/24`, for
+   `iris-rule-test.exe`. Run `Test-Rule 203.0.113.7` three times and expect
+   `EACCES` each time. Open the app's rules from the shield button on its row.
+   Within 10 seconds the rule reads "Blocked 3 times" with the current time.
+   `Test-Rule 198.51.100.7` prints `TIMEOUT` and leaves the count alone.
+   Restart Windows and check the count is the same.
+2. No effect. Add Allow, Out, `203.0.113.0/24`, port `443`, TCP. The rule says
+   it has no effect and names the block rule, the app's row shows a warning
+   without hovering, and the Rules box at the top says "1 rule has no effect".
+   `Test-Rule 203.0.113.7` still prints `EACCES`.
+3. Partly overridden. Remove that allow rule and add Allow, Out, any host, port
+   `443`. It says it is partly overridden. `Test-Rule 203.0.113.7` prints
+   `EACCES` and `Test-Rule 198.51.100.7` prints `TIMEOUT`.
+4. Notes. Add the note `<b>test</b>` to the block rule. It shows as typed, not
+   in bold, in the panel and under Scoped and temporary rules. Start editing it
+   and press Escape: the note is unchanged and the panel stays open. Without
+   Change rules without asking, decline the Windows prompt: the reason shows
+   and the text is still in the field.
+5. Backup. Export the rules, remove the test rules, then import the file. The
+   note is back and the count starts again at "Nothing blocked yet".
+
+Remove the test rules and the app from Protect, then run `Remove-Item $test`.
+
 ## CPU and memory
 
 Run once with the dashboard closed to the tray, then with Activity open
