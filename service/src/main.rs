@@ -175,10 +175,7 @@ pub(crate) fn open_rules(store: &Arc<Mutex<Store>>) -> anyhow::Result<Arc<Mutex<
     #[allow(unused_mut)]
     let mut rules = RuleStore::new(&trusted)?;
     // a state file restored from its backup, or set aside, is worth a look
-    for message in durable::take_notes() {
-        let kind = iris_core::AlertKind::Plugin { source: "Iris".into(), message };
-        store.lock().unwrap_or_else(|error| error.into_inner()).insert_alert(&kind, iris_core::now_ms());
-    }
+    raise_notes(store);
 
     // the saved firewall mode, notify (allow, then report) unless the user chose
     // otherwise. a failure here must not take the engine down, or a WFP problem
@@ -189,6 +186,17 @@ pub(crate) fn open_rules(store: &Arc<Mutex<Store>>) -> anyhow::Result<Arc<Mutex<
     }
 
     Ok(Arc::new(Mutex::new(rules)))
+}
+
+/// record what the engine noted since the last call as alerts from Iris
+fn raise_notes(store: &Mutex<Store>) -> Vec<iris_core::Alert> {
+    durable::take_notes()
+        .into_iter()
+        .map(|message| {
+            let kind = iris_core::AlertKind::Plugin { source: "Iris".into(), message };
+            store.lock().unwrap_or_else(|error| error.into_inner()).insert_alert(&kind, iris_core::now_ms())
+        })
+        .collect()
 }
 
 /// the engine's async main: monitor, plugin host, and both IPC servers, run to
@@ -206,10 +214,10 @@ pub(crate) async fn run_engine(stop: impl std::future::Future<Output = ()>) -> a
     netwatch::spawn(engine.clone(), store.clone());
     let history = store.clone();
     let ended = tokio::select! {
-        r = server::serve(engine, rules.clone(), store.clone(), enrich, panels) => r,
-        r = server::serve_admin(rules.clone(), store) => r,
+        r = server::serve(engine.clone(), rules.clone(), store.clone(), enrich, panels) => r,
+        r = server::serve_admin(rules.clone(), store.clone()) => r,
         r = supervisor.serve() => r,
-        r = watch_rules(rules) => r,
+        r = watch_rules(rules, store, engine) => r,
         () = stop => Ok(()),
     };
     history.lock().unwrap_or_else(|error| error.into_inner()).close();
@@ -217,7 +225,11 @@ pub(crate) async fn run_engine(stop: impl std::future::Future<Output = ()>) -> a
 }
 
 #[cfg(windows)]
-pub(crate) async fn watch_rules(rules: Arc<Mutex<RuleStore>>) -> anyhow::Result<()> {
+pub(crate) async fn watch_rules(
+    rules: Arc<Mutex<RuleStore>>,
+    store: Arc<Mutex<Store>>,
+    engine: Engine,
+) -> anyhow::Result<()> {
     let refreshing = Arc::new(std::sync::atomic::AtomicBool::new(false));
     loop {
         tokio::time::sleep(std::time::Duration::from_secs(10)).await;
@@ -230,6 +242,8 @@ pub(crate) async fn watch_rules(rules: Arc<Mutex<RuleStore>>) -> anyhow::Result<
         // the rule lock can be held across a powershell round-trip by a cap
         // change, so wait for it on a blocking thread too
         let rules = rules.clone();
+        let store = store.clone();
+        let engine = engine.clone();
         let refreshing = refreshing.clone();
         let _ = tokio::task::spawn_blocking(move || {
             let due = {
@@ -237,6 +251,9 @@ pub(crate) async fn watch_rules(rules: Arc<Mutex<RuleStore>>) -> anyhow::Result<
                 locked.tend(network, now);
                 locked.feeds_due(now)
             };
+            for alert in raise_notes(&store) {
+                engine.publish(iris_ipc::ServerMessage::Alert(alert));
+            }
             if !due.is_empty() && !refreshing.swap(true, std::sync::atomic::Ordering::AcqRel) {
                 refresh_feeds(rules, due, now, refreshing);
             }

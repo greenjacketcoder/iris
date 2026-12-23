@@ -123,7 +123,7 @@ fn run_service() -> anyhow::Result<()> {
                 tracing::error!("plugin host ended: {r:?}");
                 true
             }
-            r = server::serve(engine, rules.clone(), store.clone(), enrich, panels) => {
+            r = server::serve(engine.clone(), rules.clone(), store.clone(), enrich, panels) => {
                 match r {
                     Err(e) => {
                         tracing::error!("serve loop failed: {e}");
@@ -137,11 +137,11 @@ fn run_service() -> anyhow::Result<()> {
                     }
                 }
             }
-            r = server::serve_admin(rules.clone(), store) => {
+            r = server::serve_admin(rules.clone(), store.clone()) => {
                 tracing::error!("admin serve loop ended: {r:?}");
                 true
             }
-            r = crate::watch_rules(rules.clone()) => {
+            r = crate::watch_rules(rules.clone(), store, engine) => {
                 tracing::error!("firewall watcher ended: {r:?}");
                 true
             }

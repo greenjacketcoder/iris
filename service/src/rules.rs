@@ -42,6 +42,8 @@ pub struct RuleStore {
     /// the last profile switch or mode change did not fully take, so the next
     /// network check runs it again even if nothing moved
     unsettled: bool,
+    /// the user has been told that ask mode is holding Windows' DNS and DHCP
+    network_held: bool,
     caps: crate::caps::CapStore,
     quotas: crate::quota::QuotaBook,
     feeds: crate::feeds::FeedBook,
@@ -244,6 +246,7 @@ impl RuleStore {
             network,
             active,
             unsettled,
+            network_held: false,
             caps: open_caps(),
             quotas: open_quotas(),
             feeds,
@@ -699,12 +702,42 @@ impl RuleStore {
         }
     }
 
+    /// try again to permit Windows' DNS and DHCP when ask mode went on without
+    /// them. nothing else would: a held DHCP means no network change to react
+    /// to. the first failure returns a message for the user, later ones are quiet
+    #[cfg(has_platform)]
+    fn retry_network_permits(&mut self) -> Option<String> {
+        let Some(wfp) = self.wfp.as_mut().filter(|wfp| wfp.network_permits_missing()) else {
+            self.network_held = false;
+            return None;
+        };
+        match wfp.permit_network() {
+            Ok(()) => {
+                tracing::info!("ask mode now permits Windows DNS and DHCP");
+                self.network_held = false;
+                None
+            }
+            Err(_) if self.network_held => None,
+            Err(error) => {
+                self.network_held = true;
+                Some(format!(
+                    "could not let Windows look up names (DNS) and renew this PC's address (DHCP) in Ask mode, so both \
+                     are held. It keeps trying. If the internet stops working, switch the firewall mode to Allow and \
+                     notify. ({error})"
+                ))
+            }
+        }
+    }
+
     /// the periodic upkeep: follow the network and the default route, drop
     /// timed rules whose time is up and retry the deferred ones
     #[cfg(has_platform)]
     pub fn tend(&mut self, network: Option<NetworkIdentity>, now_ms: u64) {
         if let Err(error) = self.observe_network(network) {
             tracing::warn!("could not switch network profile: {error}");
+        }
+        if let Some(message) = self.retry_network_permits() {
+            crate::durable::note(message);
         }
         self.follow_route();
         match self.expire(now_ms) {
@@ -943,6 +976,9 @@ mod fake {
         pub fail_mode: bool,
         #[cfg(windows)]
         ask: bool,
+        /// make the DNS and DHCP permits fail, while ask mode still goes on
+        pub fail_permits: bool,
+        permits: bool,
         /// how many merged ranges the threat-feed filters carry
         #[cfg(windows)]
         pub feed_ranges: usize,
@@ -1008,6 +1044,19 @@ mod fake {
                 return Err(EngineError::Os("mode refused".into()));
             }
             self.ask = enabled;
+            self.permits = enabled && !self.fail_permits;
+            Ok(())
+        }
+
+        pub fn network_permits_missing(&self) -> bool {
+            self.ask && !self.permits
+        }
+
+        pub fn permit_network(&mut self) -> EngineResult<()> {
+            if self.fail_permits {
+                return Err(EngineError::Os("permits refused".into()));
+            }
+            self.permits = true;
             Ok(())
         }
 
@@ -1515,6 +1564,28 @@ pub(crate) mod tests {
     fn a_fresh_install_starts_in_notify_so_nothing_is_held() {
         let dir = scratch("fresh-mode");
         assert_eq!(open(&dir).mode(), FirewallMode::Notify);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn missing_dns_and_dhcp_permits_are_retried_and_reported_once() {
+        let dir = scratch("permit-retry");
+        let mut store = open(&dir);
+        assert_eq!(store.retry_network_permits(), None, "nothing is missing outside ask mode");
+        firewall(&mut store).fail_permits = true;
+        store.set_mode(FirewallMode::Ask).unwrap();
+        assert!(store.ask_mode(), "the block stays in place without the permits");
+        assert!(store.retry_network_permits().is_some());
+        assert_eq!(store.retry_network_permits(), None, "said once, not at every retry");
+        firewall(&mut store).fail_permits = false;
+        assert_eq!(store.retry_network_permits(), None);
+        assert!(!firewall(&mut store).network_permits_missing());
+        // a new failure is news again
+        firewall(&mut store).fail_permits = true;
+        store.set_mode(FirewallMode::Notify).unwrap();
+        store.set_mode(FirewallMode::Ask).unwrap();
+        assert!(store.retry_network_permits().is_some());
+        drop(store);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
