@@ -1334,7 +1334,7 @@ async fn set_profiles(
 /// apps switched quiet, an app newly called fine), or any change to
 /// auto-isolation, which adds rules
 fn needs_authority(current: &iris_core::Heuristics, next: &iris_core::Heuristics) -> bool {
-    let on = |h: &iris_core::Heuristics| [h.bad_port, h.beaconing, h.dns_long_label, h.dns_random, h.dns_flood];
+    let on = |h: &iris_core::Heuristics| [h.bad_port, h.beaconing, h.dns_long_label, h.dns_random, h.dns_flood, h.upload_spike, h.destination_burst];
     on(current).into_iter().zip(on(next)).any(|(was, now)| was && !now)
         || (!current.quiet_localhost && next.quiet_localhost)
         || next.fine.iter().any(|fine| !current.fine.contains(fine))
@@ -1883,6 +1883,8 @@ mod tests {
         let all = Heuristics::default();
         let no_beacons = Heuristics { beaconing: false, ..Heuristics::default() };
         assert!(super::needs_authority(&all, &no_beacons));
+        assert!(super::needs_authority(&all, &Heuristics { upload_spike: false, ..Heuristics::default() }));
+        assert!(super::needs_authority(&all, &Heuristics { destination_burst: false, ..Heuristics::default() }));
         assert!(!super::needs_authority(&no_beacons, &all));
         assert!(!super::needs_authority(&all, &all));
     }

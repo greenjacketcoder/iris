@@ -12,6 +12,7 @@ All notable changes to this project are documented here. The format follows
 - For Node, Python and Java, the details name the script and its folder, such as server.js in shop-api. The arguments are never shown, and nothing from the command line is stored, logged or exported.
 - A connection log saves the TCP connections each app makes outside this PC: host or address, port, direction, country, start and end time, and data. It is on by default, stays on this PC, and follows the same retention and database size limits as the rest of History. Turn it off or clear it in Settings, History.
 - History also searches the connection log and the data saved for each app and host, by app, path, host or address and by date. Connections export to CSV.
+- Two more suspicious-behaviour checks compare each app with its own past: an app that sends far more to the internet in 24 hours than on its busiest day in the last 45 days, and one that exchanges data with far more hosts. Each alert gives the amount seen and that busiest day, and says when the app's file changed in the past week, since an update may explain it. Iris learns an app for two weeks first, looks once an hour, and skips Windows itself and your own network. They use the traffic Iris already saves, alert at most once a week per app and check, and have their own switches in Threats.
 
 ### Changed
 - A connection's speed in Activity no longer includes UDP traffic the app sends to the same address through the same port, as Remote Desktop does. The app's own totals are the same.

@@ -27,7 +27,7 @@ import {
 
 const CARD_KINDS: { id: InfoKind; name: string; desc: string }[] = [
   { id: "new_app", name: "First-seen apps", desc: "An app reaches the network for the first time." },
-  { id: "suspicious", name: "Suspicious behaviour", desc: "A known-bad port, regular check-ins to one server, or odd DNS lookups." },
+  { id: "suspicious", name: "Suspicious behaviour", desc: "A known-bad port, regular check-ins to one server, odd DNS lookups, or traffic far above an app's usual." },
   { id: "threat", name: "Threat-feed hits", desc: "An app reached an address or looked up a name a threat feed lists." },
   { id: "dns", name: "DNS server changes", desc: "The DNS servers set on a network adapter changed." },
   { id: "proxy", name: "Proxy changes", desc: "The system or your user proxy settings changed." },

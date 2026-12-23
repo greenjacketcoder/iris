@@ -97,7 +97,7 @@ fn informs_in(mode: Option<FirewallMode>, alert: &Alert) -> bool {
 
 fn is_suspicious(reason: iris_core::WatchReason) -> bool {
     use iris_core::WatchReason::*;
-    matches!(reason, SuspiciousPort | Beaconing | DnsLongName | DnsRandomName | DnsFlood)
+    matches!(reason, SuspiciousPort | Beaconing | DnsLongName | DnsRandomName | DnsFlood | UploadSpike | DestinationBurst)
 }
 
 fn is_threat_reason(reason: iris_core::WatchReason) -> bool {
@@ -305,6 +305,8 @@ fn present(app: &ceri::AppHandle, alert: &Alert, host: Option<String>) {
                 iris_core::WatchReason::ThreatFeedDomain => "Threat feed (domain)",
                 iris_core::WatchReason::DnsChanged => "DNS servers changed",
                 iris_core::WatchReason::ProxyChanged => "Proxy settings changed",
+                iris_core::WatchReason::UploadSpike => "Suspicious: unusual upload",
+                iris_core::WatchReason::DestinationBurst => "Suspicious: unusually many destinations",
             }
             .to_string(),
             message.clone(),
@@ -649,12 +651,14 @@ mod tests {
         };
         let plugin = Alert { kind: AlertKind::Plugin { source: "Some plugin".into(), message: "m".into() }, ..feed.clone() };
         type SwitchOff = fn(&mut InfoCards);
-        let cases: [(&Alert, SwitchOff); 9] = [
+        let cases: [(&Alert, SwitchOff); 11] = [
             (&watch(1, WatchReason::ThreatFeed), |cards| cards.threat = false),
             (&watch(1, WatchReason::ThreatFeedDomain), |cards| cards.threat = false),
             (&new_app(1, true), |cards| cards.new_app = false),
             (&watch(1, WatchReason::Beaconing), |cards| cards.suspicious = false),
             (&watch(1, WatchReason::DnsFlood), |cards| cards.suspicious = false),
+            (&watch(1, WatchReason::UploadSpike), |cards| cards.suspicious = false),
+            (&watch(1, WatchReason::DestinationBurst), |cards| cards.suspicious = false),
             (&feed, |cards| cards.threat = false),
             (&watch(1, WatchReason::DnsChanged), |cards| cards.dns = false),
             (&watch(1, WatchReason::ProxyChanged), |cards| cards.proxy = false),

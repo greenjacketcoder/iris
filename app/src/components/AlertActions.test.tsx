@@ -61,6 +61,14 @@ describe("which actions an alert offers", () => {
     view.done();
   });
 
+  it("an unusual upload or destination burst is about the app, so it offers no address", () => {
+    for (const reason of ["upload_spike", "destination_burst"] as const) {
+      const view = mount(alert(reason, {}));
+      expect(view.labels()).toEqual(["Isolate app (1 hour)", "Block app", "This is fine"]);
+      view.done();
+    }
+  });
+
   it("an alert with no app path disables the app actions with a reason", () => {
     const view = mount(alert("threat_feed_domain", { host: "evil.example.com" }, null));
     for (const label of ["Isolate app (1 hour)", "Block app", "This is fine"]) {
@@ -195,7 +203,7 @@ describe("what each action calls", () => {
   });
 
   it("marks the app fine for that one check through set_heuristics", async () => {
-    const current = { bad_port: true, beaconing: true, dns_long_label: true, dns_random: true, dns_flood: true, quiet_localhost: false, fine: [], isolate_bad_port: false, isolate_threat_feed: false };
+    const current = { bad_port: true, beaconing: true, dns_long_label: true, dns_random: true, dns_flood: true, upload_spike: true, destination_burst: true, quiet_localhost: false, fine: [], isolate_bad_port: false, isolate_threat_feed: false };
     vi.mocked(invoke).mockImplementation(async (name) => (name === "heuristics" ? current : name === "list_rules" ? [] : null));
     await press(port, "This is fine");
     expect(calls()).toContainEqual(["set_heuristics", { heuristics: { ...current, fine: [{ app: BOT, check: "suspicious_port" }] } }]);
@@ -209,6 +217,8 @@ describe("Threats > Suspicious behaviour", () => {
     dns_long_label: true,
     dns_random: true,
     dns_flood: true,
+    upload_spike: true,
+    destination_burst: false,
     quiet_localhost: false,
     fine: [{ app: BOT, check: "beaconing" }],
     isolate_bad_port: false,
@@ -221,6 +231,8 @@ describe("Threats > Suspicious behaviour", () => {
     const dispose = render(Suspicious, host);
     try {
       await vi.waitFor(() => expect(host.textContent).toContain("bot.exe"));
+      expect(host.querySelector('[aria-label="Unusual uploads"]')?.getAttribute("aria-checked")).toBe("true");
+      expect(host.querySelector('[aria-label="Unusually many destinations"]')?.getAttribute("aria-checked")).toBe("false");
       const selects = Array.from(host.querySelectorAll("select"));
       expect(selects.map((s) => s.getAttribute("aria-label"))).toEqual(["When Known-bad ports flags an app", "When a threat feed flags an app"]);
       expect(selects.map((s) => s.value)).toEqual(["alert", "alert"]);

@@ -289,7 +289,8 @@ the mode is Ask or Lockdown, blocking comes back then.
   checks in with one server like clockwork (six or more contacts 10 seconds to
   an hour apart, within 10%), or looks up DNS names with a part over 50
   characters, names that look randomly made up, or 60 different names under
-  one domain in a minute. They are guesses and say so; each check has its own
+  one domain in a minute. Two more compare an app with its own past, below.
+  They are guesses and say so; each check has its own
   switch in the Threats tab, on by default. A DNS name alert is raised once
   per app and domain while it is in your history, also after a restart. Each
   suspicious or threat-feed alert, and its card, can isolate the app for an hour, block it, block the
@@ -298,13 +299,25 @@ the mode is Ask or Lockdown, blocking comes back then.
   app fine for that check. Known-bad ports and threat-feed hits can also
   isolate the app on their own, off by default; Windows, its service host and
   Iris itself are never isolated.
+- **Unusual traffic**: two of the suspicious checks learn what is usual for each
+  app from the traffic Iris already saves. One alerts when an app sends at least
+  1 GB to the internet in 24 hours and five times more than on its busiest day
+  in the last 45 days; the other when it exchanges data with at least 300
+  internet hosts and five times more than on its busiest day. The alert gives
+  both figures, and says when the app's file changed in the past week, since an
+  update may explain it. Iris looks once an hour, so an alert can come up to an
+  hour late. It judges an app only after two weeks of history with at least
+  seven active days, and raises each check at most once a week per app, also
+  after a restart. Traffic on your own network, Windows itself and its service
+  host are left out. An upload too small, too close to the app's own record, or
+  made by a new app is not flagged, nor are connection attempts nobody answers.
 - **Act on an alert**: first-connection, app-changed, traffic-spike and
   new-destination alerts can isolate the app for an hour or block it, straight
   from the Alerts tab. No alert offers to cut off Windows itself or its service
   host (`svchost.exe`), since that can take the whole network down.
 - **Dismiss**: clears an alert and nothing else. It blocks nothing, and Iris
   can alert you about the same thing again, except for a suspicious DNS name
-  that is still in your history. Reading or acting on an alert also
+  that is still in your history, or unusual traffic in the past week. Reading or acting on an alert also
   dismisses it. Filter by New or Dismissed, and Reopen one to make it new again.
 - **DNS log**: which app looked up which host name, when, and how often.
 - **Search**: filter alerts, blocked connections and DNS lookups by text and
@@ -342,6 +355,7 @@ IP or CIDR per line (with `#` comments) in `%ProgramData%\Iris\watchlist.txt`.
 | Threat feeds | Tested on Windows with a controlled address: blocking, exceptions, logging and range export work, and a failed download keeps the existing blocks. Entries touching private, Tailscale, loopback or multicast space are refused |
 | Domain feeds | Tested on Windows with a controlled domain. Alert only, no blocking. URLhaus is import-only: abuse.ch exports need a personal Auth-Key since October 2026 |
 | Suspicious behaviour | Runs on live traffic. The random-looking name check stays quiet about most hyphenated and abbreviated host names. It can still flag an ordinary one, or miss a made-up one |
+| Unusual traffic | **Built, not yet run on a live engine.** Tuned on simulated traffic, so real false alarms may differ |
 | Alert triage, feed lookup, range export | Tested on Windows, including isolating an app from its alert |
 | History search, retention, alert CSV, diagnostics | Search, alert CSV and diagnostics tested on Windows. Pruning is tested on a temporary database file |
 | Connection log, traffic search | **Built, not yet run on a live engine.** Tested on temporary database files |

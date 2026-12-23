@@ -752,6 +752,7 @@ fn sample_forever(
     let mut tracker = Tracker::new(agg.clone(), dns.clone());
     let mut watcher = crate::watch::Watcher::default();
     let mut suspects = crate::suspect::Suspects::remembering(&store.lock().unwrap_or_else(|e| e.into_inner()).name_alerts());
+    let mut baselines = crate::baseline::Baselines::default();
     let mut heuristics = rules.lock().unwrap_or_else(|e| e.into_inner()).heuristics();
 
     #[cfg(has_platform)]
@@ -827,6 +828,14 @@ fn sample_forever(
                     );
                     engine.publish(ServerMessage::Alert(alert));
                 }
+            }
+        }
+
+        // after the tick is recorded, which saves the hour that just ended
+        if alerting {
+            for kind in baselines.check(now, &store, &heuristics) {
+                let alert = store.lock().unwrap_or_else(|e| e.into_inner()).insert_alert(&kind, now);
+                engine.publish(ServerMessage::Alert(alert));
             }
         }
 
