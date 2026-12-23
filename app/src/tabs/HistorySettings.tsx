@@ -1,4 +1,4 @@
-import { createSignal, For, onMount, Show } from "solid-js";
+import { createEffect, createSignal, For, on, onMount, Show } from "solid-js";
 import { Icon } from "../components/Icon";
 import { engine } from "../lib/engine";
 import { bytes } from "../lib/format";
@@ -11,13 +11,16 @@ import { bugReport, clearConnectionLog, getDiagnostics, getRetention, setRetenti
 export function HistorySettings() {
   const [retention, setValue] = createSignal<Retention>();
   const [msg, setMsg] = createSignal("");
-  onMount(async () => {
+  const load = async () => {
+    setMsg("");
     try {
       setValue(await getRetention());
     } catch (error) {
       setMsg(shownUnlessOffline(error));
     }
-  });
+  };
+  // now, and again whenever the engine comes back
+  createEffect(on(engine.online, () => void load()));
   const save = async (next: Retention) => {
     setMsg("");
     try {
@@ -31,8 +34,14 @@ export function HistorySettings() {
   };
   const [confirming, setConfirming] = createSignal(false);
   const [cleared, setCleared] = createSignal("");
-  const clear = async () => {
+  let trigger!: HTMLButtonElement;
+  // the question takes its focused button with it when it closes
+  const close = () => {
     setConfirming(false);
+    trigger.focus();
+  };
+  const clear = async () => {
+    close();
     setCleared("");
     try {
       await clearConnectionLog();
@@ -79,7 +88,7 @@ export function HistorySettings() {
       <Show when={msg()}>
         <div class="tool-err">{msg()}</div>
       </Show>
-      {field("Keep history for", "days", 7, 365, "days", "Alerts, blocked connections, DNS lookups and logged connections older than this are deleted (7 to 365).")}
+      {field("Keep history for", "days", 7, 365, "days", "Alerts, blocked connections, DNS lookups and logged connections older than this are deleted (7 to 365). Connections may be removed sooner to stay within the size limit.")}
       {field(
         "Largest database size",
         "max_db_mb",
@@ -96,19 +105,21 @@ export function HistorySettings() {
             sent anywhere. Turning it off keeps what is already saved.
           </span>
         </div>
-        <button
-          class="rocker"
-          role="switch"
-          aria-checked={retention()?.log_connections ?? false}
-          aria-label="Connection log"
-          disabled={!retention()}
-          onClick={() => {
-            const current = retention();
-            if (current) void save({ ...current, log_connections: !current.log_connections });
-          }}
-        >
-          <span class="knob" />
-        </button>
+        {/* an unread setting must not look like one that is off */}
+        <Show when={retention()} fallback={<span class="set-status">Not available</span>}>
+          <button
+            class="rocker"
+            role="switch"
+            aria-checked={retention()?.log_connections}
+            aria-label="Connection log"
+            onClick={() => {
+              const current = retention();
+              if (current) void save({ ...current, log_connections: !current.log_connections });
+            }}
+          >
+            <span class="knob" />
+          </button>
+        </Show>
       </div>
       <div class="set-row">
         <div class="set-meta">
@@ -116,7 +127,7 @@ export function HistorySettings() {
           <span class="set-desc">Delete every saved connection. Alerts, blocks, DNS lookups and usage are kept.</span>
           <span class="set-desc" role="status">{cleared()}</span>
         </div>
-        <button class="btn" disabled={!retention() || confirming()} onClick={() => setConfirming(true)}>
+        <button ref={trigger} class="btn set-end" disabled={!retention() || confirming()} onClick={() => setConfirming(true)}>
           Clear
         </button>
       </div>
@@ -126,7 +137,7 @@ export function HistorySettings() {
             <span class="set-desc">Delete every saved connection? You can't undo this.</span>
           </div>
           <div class="set-confirm">
-            <button class="btn" onClick={() => setConfirming(false)}>
+            <button class="btn" onClick={close}>
               Cancel
             </button>
             <button class="btn" data-variant="danger" onClick={() => void clear()}>
