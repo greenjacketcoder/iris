@@ -175,6 +175,10 @@ tray menu, or remove every Iris filter from an administrator PowerShell:
 & "C:\Program Files\Iris\engine\iris-engine.exe" --clear-firewall
 ```
 
+This also stops the engine, so nothing is blocked or recorded until it runs
+again. Your rules and mode are kept and apply again after the next restart, or
+when you run `Start-Service IrisEngine` from an administrator PowerShell.
+
 ## What you get
 
 - **Protect**: per-app allow and block rules, enforced by the Windows Filtering
