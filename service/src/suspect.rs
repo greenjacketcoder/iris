@@ -6,7 +6,7 @@
 
 use crate::watch::registrable;
 use iris_core::enrich::ip_scope;
-use iris_core::{Alert, AlertKind, AppId, Direction, Flagged, Heuristics, Protocol, StatsTick, WatchReason};
+use iris_core::{Alert, AlertKind, AppId, Conn, Direction, Flagged, Heuristics, Protocol, StatsTick, WatchReason};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::IpAddr;
 
@@ -121,6 +121,13 @@ fn is_public(ip: &IpAddr) -> bool {
     ip_scope(ip) == "Public internet"
 }
 
+/// a program can listen on the port it dials out from, which makes the
+/// connection read as inbound, so a bad port at the far end counts either way
+fn dialed_out(conn: &Conn) -> bool {
+    let bad = || BAD_PORTS.iter().any(|(port, _)| *port == conn.remote.port);
+    conn.direction == Direction::Outbound || (conn.local_port > conn.remote.port && bad())
+}
+
 fn shannon_entropy(label: &str) -> f64 {
     let mut counts = [0u32; 256];
     for byte in label.bytes() {
@@ -221,7 +228,7 @@ impl Suspects {
         let mut contacted = HashSet::new();
         for app in &tick.apps {
             let conns = app.processes.iter().flat_map(|process| &process.conns);
-            for conn in conns.filter(|conn| conn.direction == Direction::Outbound && is_public(&conn.remote.addr)) {
+            for conn in conns.filter(|conn| dialed_out(conn) && is_public(&conn.remote.addr)) {
                 let (ip, port) = (conn.remote.addr, conn.remote.port);
                 let key = (app.app.0.clone(), ip, conn.local_port, port);
                 let to_cdn = conn.host.as_deref().and_then(registrable).is_some_and(|domain| is_cdn(&domain));
@@ -607,6 +614,18 @@ mod tests {
         assert_eq!(other, [WatchReason::DnsRandomName], "another domain still alerts");
         let elsewhere = [(r"C:\Apps\other.exe".to_string(), hosts[0].to_string())];
         assert_eq!(reasons(&restarted.observe_lookups(&elsewhere, 0, &ALL)), [WatchReason::DnsRandomName], "so does another app");
+    }
+
+    #[test]
+    fn listening_on_the_local_port_does_not_hide_a_bad_port() {
+        let inbound = |port, local_port| {
+            let mut tick = tick(0, &[("198.51.100.7", port, local_port)]);
+            tick.apps[0].processes[0].conns[0].direction = Direction::Inbound;
+            reasons(&Suspects::default().observe_tick(&tick, &ALL))
+        };
+        assert_eq!(inbound(4444, 50000), [WatchReason::SuspiciousPort]);
+        assert!(inbound(4444, 443).is_empty(), "a visitor to this PC's server");
+        assert!(inbound(50123, 60000).is_empty());
     }
 
     #[test]
