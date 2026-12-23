@@ -37,7 +37,7 @@ pub use model::{
 };
 pub use panel::{Panel, Widget};
 pub use rule::{
-    active_profile, effective_mode, parse_backup, BackupRule, BlockCount, Cidr, FirewallMode, NetworkIdentity, Overridden,
+    active_profile, clean_note, effective_mode, parse_backup, BackupRule, BlockCount, Cidr, FirewallMode, NetworkIdentity, Overridden,
     PortRange, Profile, ProfileState, ProposalState, Quota, QuotaAction, QuotaLimit, QuotaPeriod, RateCap, Rule, RuleAction, RuleLifetime, RuleProposal,
     RuleScope, StoredRule,
     BACKUP_MAX_BYTES,

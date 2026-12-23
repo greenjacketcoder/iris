@@ -52,6 +52,13 @@ fn main() -> anyhow::Result<()> {
     // one-shot runs keep the terminal
     init_logging(!has("--console") && args.len() == 1);
 
+    // elevated one-shot rule mutations (launched by the UI with an elevation
+    // prompt: a UAC dialog). looked for before the flags below, since a rule's
+    // note is free text and may read "--uninstall"
+    if let Some(idx) = args.iter().position(|a| adminclient::FLAGS.contains(&a.as_str())) {
+        return adminclient::run(&args[idx..]);
+    }
+
     #[cfg(windows)]
     {
         if has("--install") {
@@ -66,12 +73,6 @@ fn main() -> anyhow::Result<()> {
         if has("--reset-outbound") {
             return install::reset_outbound();
         }
-    }
-
-    // elevated one-shot rule mutations (launched by the UI with an elevation
-    // prompt: a UAC dialog)
-    if let Some(idx) = args.iter().position(|a| adminclient::FLAGS.contains(&a.as_str())) {
-        return adminclient::run(&args[idx..]);
     }
 
     if has("--console") {

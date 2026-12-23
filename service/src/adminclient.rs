@@ -32,6 +32,7 @@ pub const FLAGS: &[&str] = &[
     "--firewall-mode",
     "--rule-remove",
     "--rule-enable",
+    "--rule-note",
     "--rule-import",
     "--grant-rules",
     "--proposal-accept",
@@ -124,6 +125,10 @@ fn build_op(args: &[String]) -> anyhow::Result<Op> {
                 id,
                 enabled,
             }))
+        }
+        Some("--rule-note") => {
+            let id = parse_id(args.get(1))?;
+            Ok(Op::Single(ClientMessage::SetRuleNote { req: 1, id, note: args.get(2).cloned() }))
         }
         Some("--rule-import") => {
             let path = args.get(1).context("rule-import: missing file path")?;
@@ -433,6 +438,21 @@ mod tests {
         assert!(build_op(&["--feed-custom", "add", "ip"].map(String::from)).is_err());
         assert!(build_op(&["--feed-custom".to_string()]).is_err());
         assert!(super::FLAGS.contains(&"--feed-custom"));
+    }
+
+    #[test]
+    fn a_rule_note_flag_carries_the_text_or_clears_it() {
+        use iris_ipc::message::ClientMessage;
+        let note_of = |args: &[&str]| match build_op(&args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>()) {
+            Ok(super::Op::Single(ClientMessage::SetRuleNote { id: 7, note, .. })) => note,
+            _ => panic!("expected a rule note"),
+        };
+        assert_eq!(note_of(&["--rule-note", "7", "--uninstall it later"]).as_deref(), Some("--uninstall it later"));
+        assert_eq!(note_of(&["--rule-note", "7"]), None);
+        // the store reads an empty note as none
+        assert_eq!(note_of(&["--rule-note", "7", ""]).as_deref(), Some(""));
+        assert!(build_op(&["--rule-note".to_string()]).is_err());
+        assert!(FLAGS.contains(&"--rule-note"));
     }
 
     #[test]

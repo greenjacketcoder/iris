@@ -188,10 +188,15 @@ mod tests {
             write_frame(&mut buffer, &msg).unwrap();
             assert_eq!(read_frame::<_, ServerMessage>(&mut Cursor::new(buffer)).unwrap().unwrap(), msg);
         }
-        let block = ClientMessage::SetAddressBlock { req: 5, entry: "198.51.100.7".into(), blocked: true };
-        let mut buffer = Vec::new();
-        write_frame(&mut buffer, &block).unwrap();
-        assert_eq!(read_frame::<_, ClientMessage>(&mut Cursor::new(buffer)).unwrap().unwrap(), block);
+        for msg in [
+            ClientMessage::SetAddressBlock { req: 5, entry: "198.51.100.7".into(), blocked: true },
+            ClientMessage::SetRuleNote { req: 6, id: 3, note: Some("printer".into()) },
+            ClientMessage::SetRuleNote { req: 7, id: 3, note: None },
+        ] {
+            let mut buffer = Vec::new();
+            write_frame(&mut buffer, &msg).unwrap();
+            assert_eq!(read_frame::<_, ClientMessage>(&mut Cursor::new(buffer)).unwrap().unwrap(), msg);
+        }
     }
 
     #[test]
