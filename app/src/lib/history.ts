@@ -1,5 +1,5 @@
 import { invoke } from "./host";
-import { dayRange, type Alert, type BlockedConnection, type DnsLookup } from "./alerts";
+import { dayRange, isDismissed, type Alert, type BlockedConnection, type DnsLookup } from "./alerts";
 import { fileName } from "./path";
 import { csvCell } from "./csv";
 
@@ -49,7 +49,7 @@ export function alertsCsv(alerts: Alert[]): string {
   for (const alert of alerts) {
     const k = alert.kind;
     const remote = (k.kind === "new_app" || k.kind === "blocked") && k.remote ? `${k.remote.addr}:${k.remote.port}` : "";
-    const state = alert.triage;
+    const state = isDismissed(alert) ? "dismissed" : "new";
     lines.push(
       [new Date(alert.at_ms).toISOString(), alertType(alert), state, alertApp(alert) ?? "", remote, alertSummary(alert)]
         .map(csvCell)

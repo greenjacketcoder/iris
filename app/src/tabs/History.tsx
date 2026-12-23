@@ -1,13 +1,10 @@
 import { createEffect, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
 import { Icon } from "../components/Icon";
-import { AppIcon } from "../components/AppIcon";
-import { blockedSummary } from "../lib/alerts";
-import { appName, refreshKnownApps } from "../lib/apps";
+import { AlertRow } from "../components/AlertRow";
+import { alertRow, blockedSummary, dnsSummary } from "../lib/alerts";
+import { refreshKnownApps } from "../lib/apps";
 import { revealItemInDir } from "../lib/host";
 import {
-  alertApp,
-  alertSummary,
-  alertType,
   exportAlerts,
   searchHistory,
   type HistoryEntry,
@@ -84,44 +81,16 @@ export function History() {
     setExporting(false);
   };
 
-  const row = (icon: string, app: string | null, body: string, category: string, at: number, block = false) => (
-    <div class="row alert">
-      <span class="unread-dot" />
-      <span class="alert-badge" classList={{ block }}>
-        <Icon name={icon} />
-      </span>
-      <Show when={app}>{(path) => <AppIcon path={path()} />}</Show>
-      <div class="alert-body">
-        <Show when={app} fallback={body}>
-          {(path) => (
-            <>
-              <b>{appName(path())}</b> {body}
-            </>
-          )}
-        </Show>
-      </div>
-      <div class="alert-when">
-        <span class="alert-cat">{category}</span>
-        <span class="alert-time">{when(at)}</span>
-      </div>
-    </div>
-  );
-
   const entryRow = (entry: HistoryEntry) => {
     if ("blocked" in entry) {
       const b = entry.blocked;
-      return row("block", b.app, blockedSummary(b), "Blocked connection", b.last_ms, true);
+      return <AlertRow app={b.app} label="Blocked connection" icon="block" block text={blockedSummary(b)} time={when(b.last_ms)} />;
     }
     if ("dns" in entry) {
       const d = entry.dns;
-      return row("globe", d.app, `looked up ${d.host}${d.count > 1 ? `, ${d.count} times` : ""}.`, "DNS lookup", d.last_ms);
+      return <AlertRow app={d.app} label="DNS lookup" icon="globe" text={dnsSummary(d)} time={when(d.last_ms)} />;
     }
-    const a = entry.alert;
-    const app = alertApp(a);
-    const k = a.kind;
-    // an app's own alerts lead with its name, so the sentence drops the file name
-    const body = k.kind === "new_app" ? "made its first network connection." : k.kind === "blocked" ? "was blocked from connecting." : alertSummary(a);
-    return row(k.kind === "blocked" ? "block" : k.kind === "watch" ? "eye" : k.kind === "plugin" ? "flag" : "bell", app, body, alertType(a), a.at_ms, k.kind === "blocked");
+    return <AlertRow {...alertRow(entry.alert)} time={when(entry.alert.at_ms)} />;
   };
 
   const filtered = () => text().trim() !== "" || from() !== "" || to() !== "";

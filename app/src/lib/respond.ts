@@ -1,10 +1,10 @@
 import { invoke } from "./host";
 import { pathKey } from "./path";
-import { addRule, blockApp, refreshRules, removeRule, rules } from "./rules";
+import { addRule, refreshRules, removeRule, rules } from "./rules";
 import type { Alert, Flagged, WatchReason } from "./alerts";
 
-// the checks whose alerts carry response actions
-const RESPONDABLE: ReadonlySet<WatchReason> = new Set<WatchReason>([
+// the checks that flag an app as suspicious; each can be told an app is fine
+const SUSPICIOUS: ReadonlySet<WatchReason> = new Set<WatchReason>([
   "suspicious_port",
   "beaconing",
   "dns_long_name",
@@ -14,6 +14,9 @@ const RESPONDABLE: ReadonlySet<WatchReason> = new Set<WatchReason>([
   "threat_feed_domain",
 ]);
 
+// everyday alerts about one app: they offer to isolate or block it, no more
+const ABOUT_APP: ReadonlySet<WatchReason> = new Set<WatchReason>(["binary_changed", "traffic_spike", "new_host"]);
+
 // alerts about a looked-up name rather than an address. Iris filters by
 // address, so "block" on these means the app, or the addresses the name resolved to
 const BY_NAME: ReadonlySet<WatchReason> = new Set<WatchReason>(["dns_long_name", "dns_random_name", "dns_flood", "threat_feed_domain"]);
@@ -22,9 +25,12 @@ export const ISOLATE_MINUTES = 60;
 
 export interface Respondable {
   id: number;
-  check: WatchReason;
+  // the check "This is fine" silences; none when there is no such check
+  check: WatchReason | null;
   // none when the alert names no app; the app actions are then disabled
   app: string | null;
+  // the traffic "Block app" stops: what the alert is about
+  direction: "inbound" | "outbound";
   // the flagged address, for "Block this address"
   addr: string | null;
   // the looked-up name, whose resolved addresses a DNS alert can block
@@ -35,16 +41,21 @@ export interface Respondable {
   notIsolated: string | null;
 }
 
-// what a suspicious or threat-feed alert offers, or none for any other alert
+// what an alert offers, or none when there is no app or address to act on
 export function respondable(alert: Alert): Respondable | null {
   const k = alert.kind;
-  if (k.kind !== "watch" || !RESPONDABLE.has(k.reason)) return null;
+  const appOnly = { id: alert.id, check: null, addr: null, host: null, conn: null, isolatedUntil: null, notIsolated: null };
+  if (k.kind === "new_app") return { ...appOnly, app: k.app, direction: k.direction ?? "outbound" };
+  if (k.kind !== "watch") return null;
+  if (ABOUT_APP.has(k.reason)) return k.app ? { ...appOnly, app: k.app, direction: "outbound" } : null;
+  if (!SUSPICIOUS.has(k.reason)) return null;
   const d: Partial<Flagged> = k.detail ?? {};
   const byName = BY_NAME.has(k.reason);
   return {
     id: alert.id,
     check: k.reason,
     app: k.app,
+    direction: "outbound",
     addr: byName ? null : (d.addr ?? null),
     host: byName ? (d.host ?? null) : null,
     conn:
@@ -55,6 +66,11 @@ export function respondable(alert: Alert): Respondable | null {
     notIsolated: d.not_isolated ?? null,
   };
 }
+
+// cutting off Windows or its service host takes the whole network down, so an
+// alert never offers it. keep in sync with never_isolate in respond.rs
+export const runsTheNetwork = (path: string): boolean =>
+  !/[\\/]/.test(path) || /^[a-z]:[\\/]windows[\\/]system32[\\/](svchost|ntoskrnl)\.exe$/i.test(path);
 
 const sameApp = (path: string) => (stored: { rule: { app: string } }) => pathKey(stored.rule.app) === pathKey(path);
 
@@ -74,7 +90,7 @@ export async function isolateApp(path: string): Promise<void> {
   await addRule(path, "inbound", "block", { minutes: ISOLATE_MINUTES });
 }
 
-export const blockAppForever = (path: string) => blockApp(path);
+export const blockAppForever = (path: string, direction: Respondable["direction"]) => addRule(path, direction, "block");
 
 // lift an automatic isolation: remove the timed rules it added
 export async function undoIsolation(path: string, until: number): Promise<number> {

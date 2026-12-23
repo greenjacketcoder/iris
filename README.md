@@ -270,8 +270,13 @@ iris-engine.exe --clear-firewall
   app fine for that check. Known-bad ports and threat-feed hits can also
   isolate the app on their own, off by default; Windows, its service host and
   Iris itself are never isolated.
-- **Triage**: mark alerts new, resolved or ignored, and filter by state.
-  Reading an alert resolves it.
+- **Act on an alert**: first-connection, app-changed, traffic-spike and
+  new-destination alerts can isolate the app for an hour or block it, straight
+  from the Alerts tab. No alert offers to cut off Windows itself or its service
+  host (`svchost.exe`), since that can take the whole network down.
+- **Dismiss**: clears an alert and nothing else. It blocks nothing, and Iris
+  can alert you about the same thing again. Reading or acting on an alert also
+  dismisses it. Filter by New or Dismissed, and Reopen one to make it new again.
 - **DNS log**: which app looked up which host name, when, and how often.
 - **Search**: filter alerts, blocked connections and DNS lookups by text and
   date range.

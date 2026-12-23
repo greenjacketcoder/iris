@@ -153,7 +153,7 @@ it("keeps unchanged notices on refresh without reusing decision prompts or unper
   const temporary = { ...flag, id: 0 };
   let log = [flag, watch, pending, settled, temporary];
   vi.mocked(invoke).mockClear().mockImplementation(async (name) =>
-    name === "list_alerts" ? structuredClone(log) : null,
+    name === "list_alerts" ? structuredClone(log) : name === "list_rules" ? [] : null,
   );
   const host = document.createElement("div");
   const dispose = render(Alerts, host);
@@ -189,7 +189,7 @@ it("keeps unchanged notices on refresh without reusing decision prompts or unper
     expect(rows()[1].classList.contains("unread")).toBe(false);
     expect(rows()[2].querySelectorAll(".alert-decision")).toHaveLength(2);
     expect(rows()[3].querySelector(".alert-decision")).toBeNull();
-    expect(vi.mocked(invoke).mock.calls.every(([name]) => ["app_icon", "list_alerts", "list_apps"].includes(name))).toBe(true);
+    expect(vi.mocked(invoke).mock.calls.every(([name]) => ["app_icon", "list_alerts", "list_apps", "list_rules"].includes(name))).toBe(true);
   } finally {
     dispose();
   }
@@ -229,11 +229,56 @@ it("leaves notices alone in Blocks and shows the latest list when switching back
     await refreshAlerts();
     expect(reads).toBe(0);
     choose(4);
-    expect(host.querySelector(".alert-body")?.textContent).toBe("current");
+    expect(host.querySelector(".alert-text")?.textContent).toBe("current");
     expect(vi.mocked(invoke).mock.calls.every(([name]) => ["list_blocked", "list_alerts", "list_apps"].includes(name))).toBe(true);
   } finally {
     dispose();
     host.remove();
     localStorage.removeItem("alerts.filter");
+  }
+});
+
+it("dismisses and reopens an alert, and reads a filter saved as resolved or ignored", async () => {
+  localStorage.setItem("alerts.filter", JSON.stringify("all"));
+  localStorage.setItem("alerts.triage", JSON.stringify("ignored"));
+  const alert = (id: number, triage: Alert["triage"]): Alert => ({
+    id, at_ms: 1000, acknowledged: triage !== "new", triage,
+    kind: { kind: "watch", reason: "new_host", app: "/fixture", message: `alert ${id}`, detail: null },
+  });
+  vi.mocked(invoke).mockClear().mockImplementation(async (name) =>
+    name === "list_alerts" ? [alert(3, "new"), alert(2, "resolved"), alert(1, "ignored")] : name === "list_rules" ? [] : null,
+  );
+  const host = document.createElement("div");
+  document.body.append(host);
+  const dispose = render(Alerts, host);
+  const messages = () => Array.from(host.querySelectorAll(".alert-body"), (row) => row.textContent?.match(/alert \d/)?.[0]);
+  const button = (label: string) => Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.trim() === label)!;
+  const select = host.querySelector<HTMLSelectElement>('[aria-label="triage filter"]')!;
+  const show = (value: string) => {
+    select.value = value;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  };
+  try {
+    await refreshAlerts();
+    expect(select.value).toBe("dismissed");
+    expect(messages()).toEqual(["alert 2", "alert 1"]);
+
+    show("new");
+    expect(messages()).toEqual(["alert 3"]);
+    expect(button("Dismiss").title).toContain("blocks nothing");
+    button("Dismiss").click();
+    await vi.waitFor(() => expect(messages()).toEqual([]));
+    expect(vi.mocked(invoke)).toHaveBeenCalledWith("set_alert_triage", { id: 3, triage: "resolved" });
+
+    show("dismissed");
+    expect(messages()).toEqual(["alert 3", "alert 2", "alert 1"]);
+    button("Reopen").click();
+    await vi.waitFor(() => expect(messages()).toEqual(["alert 2", "alert 1"]));
+    expect(vi.mocked(invoke)).toHaveBeenCalledWith("set_alert_triage", { id: 3, triage: "new" });
+  } finally {
+    dispose();
+    host.remove();
+    localStorage.removeItem("alerts.filter");
+    localStorage.removeItem("alerts.triage");
   }
 });

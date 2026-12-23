@@ -1,4 +1,4 @@
-import { createSignal, onMount, Show } from "solid-js";
+import { createSignal, onMount, Show, type JSX } from "solid-js";
 import { setTriage, triageOf, type Alert } from "../lib/alerts";
 import { fileName } from "../lib/path";
 import { isBlocked, refreshRules } from "../lib/rules";
@@ -11,10 +11,12 @@ import {
   markFine,
   resolvedAddresses,
   respondable,
+  runsTheNetwork,
   undoIsolation,
 } from "../lib/respond";
 
 const NO_APP = "This alert names no app, so there is no app to act on.";
+const NETWORK_HOST = "This is part of Windows and runs your network. Blocking it can cut off the internet, so Iris does not offer it here.";
 
 // every row with actions wants the rules (to offer Undo, or to see the app is
 // already blocked); one read serves a screenful
@@ -26,9 +28,10 @@ const readRules = () => {
   void refreshRules();
 };
 
-// the response actions on a suspicious or threat-feed alert, for its Alerts
-// row and its pop-up card. each result shows inline and resolves the alert
-export function AlertActions(props: { alert: Alert }) {
+// the response actions on an alert, for its Alerts row and, when suspicious or
+// from a threat feed, its pop-up card. each result shows inline and dismisses
+// it. children are further buttons for the end of the row
+export function AlertActions(props: { alert: Alert; children?: JSX.Element }) {
   const target = () => respondable(props.alert);
   const [busy, setBusy] = createSignal(false);
   const [note, setNote] = createSignal("");
@@ -59,6 +62,7 @@ export function AlertActions(props: { alert: Alert }) {
       {(t) => {
         const app = () => t().app;
         const appTitle = (what: string) => (app() ? what : NO_APP);
+        const cannotCut = () => (!app() ? NO_APP : runsTheNetwork(app()!) ? NETWORK_HOST : null);
         const isolated = () => {
           const until = t().isolatedUntil;
           const path = app();
@@ -108,8 +112,8 @@ export function AlertActions(props: { alert: Alert }) {
               <Show when={!isolated() || undone()}>
                 <button
                   class="alert-triage-btn"
-                  disabled={busy() || !app() || isBlocked(app()!)}
-                  title={app() && isBlocked(app()!) ? "This app is already blocked." : appTitle("Block all of this app's traffic both ways for an hour. It shows in Protect as a timed rule.")}
+                  disabled={busy() || cannotCut() !== null || isBlocked(app()!)}
+                  title={cannotCut() ?? (isBlocked(app()!) ? "This app is already blocked." : "Block all of this app's traffic both ways for an hour. It shows in Protect as a timed rule.")}
                   onClick={act(async () => {
                     await isolateApp(app()!);
                     return `${name(app()!)} is isolated for 1 hour. The rule is in Protect.`;
@@ -120,10 +124,10 @@ export function AlertActions(props: { alert: Alert }) {
               </Show>
               <button
                 class="alert-triage-btn"
-                disabled={busy() || !app()}
-                title={appTitle("Block this app's outgoing connections until you lift it in Protect.")}
+                disabled={busy() || cannotCut() !== null}
+                title={cannotCut() ?? `Block this app's ${t().direction === "inbound" ? "incoming" : "outgoing"} connections until you lift it in Protect.`}
                 onClick={act(async () => {
-                  await blockAppForever(app()!);
+                  await blockAppForever(app()!, t().direction);
                   return `${name(app()!)} is blocked. Lift it in Protect.`;
                 })}
               >
@@ -149,17 +153,22 @@ export function AlertActions(props: { alert: Alert }) {
                   </button>
                 )}
               </Show>
-              <button
-                class="alert-triage-btn"
-                disabled={busy() || !app()}
-                title={appTitle("Stop this check flagging this app. Undo it under Threats > Suspicious behaviour.")}
-                onClick={act(async () => {
-                  await markFine(app()!, t().check);
-                  return `This check will not flag ${name(app()!)} again. Undo it under Threats.`;
-                })}
-              >
-                This is fine
-              </button>
+              <Show when={t().check}>
+                {(check) => (
+                  <button
+                    class="alert-triage-btn"
+                    disabled={busy() || !app()}
+                    title={appTitle("Stop this check flagging this app. Undo it under Threats > Suspicious behaviour.")}
+                    onClick={act(async () => {
+                      await markFine(app()!, check());
+                      return `This check will not flag ${name(app()!)} again. Undo it under Threats.`;
+                    })}
+                  >
+                    This is fine
+                  </button>
+                )}
+              </Show>
+              {props.children}
             </div>
             <Show when={note()}>
               <div class="tool-note">{note()}</div>

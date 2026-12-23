@@ -2664,38 +2664,23 @@ html {
   color: var(--err);
 }
 
-/* alert rows, styled as log entries */
+/* alert rows, styled as log entries: dot, icon, body, then time and Dismiss.
+   the dot and icon sit on the heading's line, whatever is under it */
 .row.alert {
-  cursor: pointer;
-  gap: var(--s3);
+  align-items: flex-start;
 }
-.row.alert.decision {
-  cursor: default;
+.row.alert.clickable {
+  cursor: pointer;
 }
 .row.alert .unread-dot {
   width: 8px;
   height: 8px;
+  margin-top: 8px;
   background: transparent;
   flex: none;
 }
 .row.alert.unread .unread-dot {
   background: var(--steel);
-}
-/* the alert's kind as one line icon: muted, red only for a block */
-.row.alert .alert-badge {
-  width: 16px;
-  height: 16px;
-  display: grid;
-  place-items: center;
-  flex: none;
-  color: var(--muted);
-}
-.row.alert .alert-badge svg {
-  width: 16px;
-  height: 16px;
-}
-.row.alert .alert-badge.block {
-  color: var(--err);
 }
 .alert-body {
   flex: 1;
@@ -2704,22 +2689,40 @@ html {
   color: var(--muted);
   line-height: 1.4;
 }
-.alert-body b {
+.alert-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: var(--s2);
+  line-height: 24px;
+}
+.alert-head b {
   color: var(--text-strong);
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
-.alert-when {
+.alert-head.block .alert-cat {
+  color: var(--err);
+}
+.alert-text {
+  overflow-wrap: anywhere;
+}
+.alert-side {
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 2px;
+  align-self: stretch;
+  justify-content: space-between;
+  gap: var(--s1);
   flex: none;
-  text-align: right;
+}
+.alert-side .alert-triage-btn {
+  min-width: 76px;
 }
 .alert-decisions {
   display: flex;
-  gap: var(--s2);
-  flex: none;
+  gap: var(--s1);
+  margin-top: var(--s2);
 }
 .alert-decision {
   min-width: 64px;
@@ -2744,11 +2747,6 @@ html {
   cursor: wait;
   opacity: 0.55;
 }
-.alert-triage {
-  display: flex;
-  gap: var(--s1);
-  flex: none;
-}
 .alert-triage-btn {
   height: 28px;
   padding: 0 var(--s3);
@@ -2762,7 +2760,7 @@ html {
 .alert-triage-btn:hover {
   color: var(--text-strong);
 }
-/* response actions on a suspicious or threat-feed alert */
+/* response actions on an alert */
 .alert-actions {
   margin-top: var(--s2);
   cursor: default;
@@ -2810,8 +2808,9 @@ html {
   color: var(--muted);
 }
 .alert-time {
-  font-family: var(--mono);
   font-size: var(--fz-sm);
+  font-variant-numeric: tabular-nums;
+  line-height: 24px;
   color: var(--faint);
 }
 

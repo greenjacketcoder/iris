@@ -2,6 +2,7 @@ import { createSignal } from "solid-js";
 import { invoke, listen } from "./host";
 import { logUnlessOffline } from "./errors";
 import { fileName } from "./path";
+import { sentence } from "./format";
 import { engine } from "./engine";
 import type { FirewallMode } from "./rules";
 
@@ -63,6 +64,8 @@ export interface Alert {
 }
 
 export const triageOf = (alert: Alert): Triage => alert.triage;
+// the engine stores two ways to be done with an alert; the UI shows one
+export const isDismissed = (alert: Alert): boolean => triageOf(alert) !== "new";
 
 // what reading an alert does to its triage: a new one counts as resolved
 const read = (alert: Alert): Alert => ({
@@ -76,6 +79,40 @@ export async function setTriage(id: number, triage: Triage): Promise<void> {
   setAlerts((current) =>
     current.map((x) => (x.id === id ? { ...x, triage, acknowledged: x.acknowledged || triage !== "new" } : x)),
   );
+}
+
+const WATCH_LABEL: Record<WatchReason, string> = {
+  binary_changed: "App changed on disk",
+  traffic_spike: "Traffic spike",
+  new_host: "New destination",
+  gateway_changed: "Gateway changed",
+  quota: "Data quota",
+  caps_paused: "Download caps",
+  suspicious_port: "Suspicious: known-bad port",
+  beaconing: "Suspicious: regular check-ins",
+  dns_long_name: "Suspicious: very long DNS name",
+  dns_random_name: "Suspicious: random-looking name",
+  dns_flood: "Suspicious: DNS flood",
+  threat_feed: "Threat feed",
+  threat_feed_domain: "Threat feed (domain)",
+  dns_changed: "DNS servers changed",
+  proxy_changed: "Proxy settings changed",
+};
+
+// what a log row shows for an alert. the heading names the app and the kind,
+// so the text drops both
+export function alertRow(alert: Alert): { app: string | null; label: string; icon: string; text?: string; block?: boolean } {
+  const k = alert.kind;
+  if (k.kind === "plugin") return { app: null, label: k.source, icon: "flag", text: k.message };
+  if (k.kind === "new_app") return { app: k.app, label: "First connection", icon: "bell" };
+  if (k.kind === "blocked") return { app: k.app, label: "Blocked connection", icon: "block", block: true };
+  return { app: k.app, label: WATCH_LABEL[k.reason], icon: "eye", text: watchText(k.message, k.app) };
+}
+
+function watchText(message: string, app: string | null): string {
+  const lead = app ? `${fileName(app)} ` : "";
+  const text = lead && message.toLowerCase().startsWith(lead.toLowerCase()) ? sentence(message.slice(lead.length)) : message;
+  return /[.!?]$/.test(text) ? text : `${text}.`;
 }
 
 // repeated drops of one connection by an iris filter, folded into one row
@@ -94,7 +131,7 @@ export function blockedSummary(row: BlockedConnection): string {
   const remote = port ? `${host}:${port}` : addr;
   const verb = row.direction === "inbound" ? "accepting" : "reaching";
   const times = row.count > 1 ? `, ${row.count} times` : "";
-  return `was blocked from ${verb} ${remote}${times}.`;
+  return `Was blocked from ${verb} ${remote}${times}.`;
 }
 
 export async function listBlocked(limit: number): Promise<BlockedConnection[]> {
@@ -113,6 +150,8 @@ export interface DnsLookup {
   last_ms: number;
   count: number;
 }
+
+export const dnsSummary = (row: DnsLookup): string => `Looked up ${row.host}${row.count > 1 ? `, ${row.count} times` : ""}.`;
 
 export async function listDns(limit: number): Promise<DnsLookup[]> {
   try {

@@ -15,6 +15,12 @@ This update includes the work tested in 0.6.0. The last public release was 0.5.0
 - Compare recorded downloads and uploads with yesterday through the same time or the previous seven days. Month compares two 15-day periods within the 45-day history limit.
 - Expand a process in Activity to see its executable path, session downloads and uploads, and up to three levels of parent processes when available.
 - Usage shows the top downloader and uploader and each app's share of traffic in that direction for the selected period.
+- First-connection, app-changed, traffic-spike and new-destination alerts can isolate the app for an hour or block it from the Alerts tab.
+
+### Changed
+- Dismiss replaces Resolve and Ignore, which did the same thing. It only clears the alert. The state filter is now New or Dismissed, alerts you already resolved or ignored show as Dismissed, and the CSV export uses the same words.
+- Alerts and History rows line up: the app and the kind of alert lead each row, the detail and its buttons sit underneath, and the time and Dismiss keep to the right edge. History no longer names an app twice.
+- Alerts no longer offer to isolate or block Windows itself or its service host (svchost.exe), because that can cut off the internet.
 
 ### Fixed
 - DNS history can now identify apps that exit before Windows delivers their lookup events, however long they had been running.
