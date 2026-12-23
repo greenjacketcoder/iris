@@ -546,7 +546,7 @@ export function Settings() {
               Version {__APP_VERSION__}. Country data by DB-IP (CC-BY-4.0).
             </span>
           </div>
-          <button class="btn" onClick={check}>
+          <button class="btn set-end" onClick={check}>
             <Icon name="download" /> Check for updates
           </button>
         </div>
