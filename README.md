@@ -132,6 +132,8 @@ Based on upstream Iris 0.3.0. This fork adds, on top:
 - **Quieter notifications.** First-time apps are grouped into one card, Allow
   and Block cards appear only in Ask mode, suspicious and threat cards keep a
   slot, and opening Iris no longer repeats cards for alerts already seen.
+- **Offline connection map**, process details with a signature check, busiest
+  destinations, and usage compared with an earlier period.
 - **New icon**: an aperture on a dark tile.
 
 See the [0.6.1 test record](tests/validation-0.6.1.md) and the
@@ -243,7 +245,7 @@ when you run `Start-Service IrisEngine` from an administrator PowerShell.
   after installing, new apps go to Alerts without a card while Iris learns
   what you run (Settings can end this early). Cards can be snoozed for an hour,
   8 hours or until tomorrow morning from the tray or Settings, and the snooze
-  survives a restart. Cards also wait while Windows Do Not Disturb is on. They
+  survives a restart. Info cards also wait while Windows Do Not Disturb is on. Cards
   name the host an address was looked up as, from Iris's own DNS log, and
   follow the app's light or dark theme.
 - **DNS server changes**: an alert when the DNS servers on a network adapter
@@ -434,8 +436,12 @@ and `SHA256SUMS.txt` to `dist\`; it needs Inno Setup 6
 
 ## Credits and license
 
-Iris was created by rot ([zeo/iris](https://github.com/zeo/iris)). This fork is
-maintained by [greenjacketcoder](https://github.com/greenjacketcoder).
+**This app is built on the original [Iris by rot (zeo/iris)](https://github.com/zeo/iris).**
+The engine, the firewall and the desktop app all started from its 0.3.0 code.
+This Windows-only version is developed separately by
+[greenjacketcoder](https://github.com/greenjacketcoder) and is not an official
+zeo/iris release, so please report problems with it
+[here](https://github.com/greenjacketcoder/iris/issues), not to the original project.
 
 Licensed under [MIT](LICENSE). The original project was dual-licensed MIT or
 Apache-2.0; this fork uses the MIT option. IP-to-country data is DB-IP's
