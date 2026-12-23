@@ -181,9 +181,12 @@ pub struct Wfp {
     /// the catch-all filters backing ask mode, empty when ask mode is off, each
     /// paired with the direction its layer represents
     ask_filters: Vec<(u64, Direction)>,
-    /// the DNS and DHCP permits that go in and out with ask mode. empty while it
-    /// is on means they failed to install and that traffic is held too
+    /// the DNS and DHCP permits that go in and out with ask mode, and any that
+    /// would not delete
     network_permits: Vec<u64>,
+    /// this run put a whole set of them in, which the ids alone cannot show:
+    /// they may be leftovers, or adopted from an older build
+    network_permitted: bool,
     /// the live classify-drop subscription that turns ask-mode denials into
     /// prompts and iris's other drops into log rows; present only while some
     /// iris filter can drop
@@ -235,6 +238,7 @@ impl Wfp {
                 engine,
                 ask_filters: Vec::new(),
                 network_permits: Vec::new(),
+                network_permitted: false,
                 events: None,
                 denied: Some(denied),
                 denied_tx,
@@ -299,6 +303,7 @@ impl Wfp {
             self.clear_filters();
             self.ask_filters.clear();
             self.network_permits.clear();
+            self.network_permitted = false;
             self.lockdown_filters.clear();
             self.feed_filters.clear();
             self.rule_blocks.clear();
@@ -742,7 +747,7 @@ impl Wfp {
 
     /// ask mode is on without its DNS and DHCP permits, so both are held
     pub fn network_permits_missing(&self) -> bool {
-        self.ask_mode_active() && self.network_permits.is_empty()
+        self.ask_mode_active() && !self.network_permitted
     }
 
     /// put a fresh set of DNS and DHCP permits in place of the current one, which
@@ -796,6 +801,7 @@ impl Wfp {
     /// listed, so the next mode change tries again; until then it allows nothing
     /// that ask mode off would hold
     fn replace_network_permits(&mut self, added: Vec<u64>) {
+        self.network_permitted = !added.is_empty();
         let old = std::mem::replace(&mut self.network_permits, added);
         if let Err(error) = self.remove(&old) {
             tracing::warn!("an ask-mode DNS or DHCP permit stayed behind: {error}");

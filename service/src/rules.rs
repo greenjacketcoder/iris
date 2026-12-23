@@ -642,6 +642,10 @@ impl RuleStore {
 
     #[cfg(windows)]
     fn enforce_mode(&mut self, mode: FirewallMode) -> anyhow::Result<()> {
+        if mode != FirewallMode::Ask {
+            // held again after a later switch to ask is news again
+            self.network_held = false;
+        }
         let Some(wfp) = self.wfp.as_mut() else {
             anyhow::bail!("firewall enforcement is unavailable");
         };
@@ -707,6 +711,10 @@ impl RuleStore {
     /// to. the first failure returns a message for the user, later ones are quiet
     #[cfg(has_platform)]
     fn retry_network_permits(&mut self) -> Option<String> {
+        // lockdown keeps ask mode underneath, but holds DNS and DHCP on purpose
+        if self.mode() != FirewallMode::Ask {
+            return None;
+        }
         let Some(wfp) = self.wfp.as_mut().filter(|wfp| wfp.network_permits_missing()) else {
             self.network_held = false;
             return None;
@@ -722,8 +730,8 @@ impl RuleStore {
                 self.network_held = true;
                 Some(format!(
                     "could not let Windows look up names (DNS) and renew this PC's address (DHCP) in Ask mode, so both \
-                     are held. It keeps trying. If the internet stops working, switch the firewall mode to Allow and \
-                     notify. ({error})"
+                     are held. It keeps trying. If the internet stops working, switch the firewall mode, or the \
+                     active profile's, to Allow and notify. ({error})"
                 ))
             }
         }
@@ -1580,11 +1588,15 @@ pub(crate) mod tests {
         firewall(&mut store).fail_permits = false;
         assert_eq!(store.retry_network_permits(), None);
         assert!(!firewall(&mut store).network_permits_missing());
-        // a new failure is news again
+        // a new failure is news again, however quick the switch
         firewall(&mut store).fail_permits = true;
-        store.set_mode(FirewallMode::Notify).unwrap();
-        store.set_mode(FirewallMode::Ask).unwrap();
-        assert!(store.retry_network_permits().is_some());
+        for _ in 0..2 {
+            store.set_mode(FirewallMode::Notify).unwrap();
+            store.set_mode(FirewallMode::Ask).unwrap();
+            assert!(store.retry_network_permits().is_some());
+        }
+        store.set_mode(FirewallMode::Lockdown).unwrap();
+        assert_eq!(store.retry_network_permits(), None, "lockdown holds them on purpose");
         drop(store);
         std::fs::remove_dir_all(&dir).unwrap();
     }
