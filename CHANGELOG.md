@@ -4,6 +4,15 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] — 0.7.0
+
+### Added
+- Restore internet, in Settings and on the banner shown when the engine is not running, stops the engine and lifts every Iris block and speed limit after you confirm and approve the Windows prompt. Your rules and mode are kept and apply again when the engine next starts.
+
+### Changed
+- Declining a Windows approval prompt now says so, and other failures to start the engine as administrator give the cause. Both used to show the same message.
+- `iris-engine --clear-firewall` reports a failure if the engine did not stop, because it could block again.
+
 ## [Unreleased] — 0.6.1
 
 This update includes the work tested in 0.6.0. The last public release was 0.5.0.
