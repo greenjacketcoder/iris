@@ -170,7 +170,17 @@ never cuts you off. If you want, allow or block those apps from Protect or from
 their alert. Once your usual apps (your browser, your editor, Windows services)
 have rules, switch Settings, firewall mode to **Ask**: in Ask mode any app
 without an Allow is held until you answer its card, so switching on a fresh
-install blocks everything, DNS included.
+install holds every app at first.
+
+Ask mode lets Windows itself look up names (DNS, port 53) and renew this PC's
+network address (DHCP), so you don't have to allow its service host
+(`svchost.exe`) first. This covers only the copy in the Windows System32
+folder; any other program using those ports is still held, and so is
+everything else the service host does, encrypted DNS (DNS over HTTPS)
+included. A block rule you made for it still wins, and Lockdown still blocks
+it all. Because Windows looks names up on behalf of apps, an app you blocked,
+or have not answered yet, can still have names looked up through Windows. The
+lookup can leave this PC even though the app's own connections do not.
 
 **If the network does get cut off**, switch the mode back to Notify from the
 tray menu, or remove every Iris filter from an administrator PowerShell:
@@ -308,6 +318,7 @@ IP or CIDR per line (with `#` comments) in `%ProgramData%\Iris\watchlist.txt`.
 | Windows upgrades | Tested 0.5.0 → 0.6.0 → 0.6.1 with existing rules, settings and history. The 0.6.1 engine passed three reconnect checks with disk-backed history. |
 | Offline map | Tested country selection, app filtering, switching views, both themes and resizing on Windows. Checked the revised projection at three window widths. Performance with the map open is pending. |
 | Firewall | Blocking and unblocking a test app worked. Verification that the block survives a Windows restart is pending. |
+| DNS and DHCP in Ask mode | **Built, not yet run on a live engine.** The filters' order, app, ports and protocols are unit-tested |
 | Activity and Usage | Process details, signature checks, connection rankings and period comparisons tested on Windows. |
 | Threat feeds | **Built, not yet run on a live engine.** Parsing, merging, exceptions and filter chunking are unit-tested; entries touching private, Tailscale, loopback or multicast space are refused |
 | Domain feeds | **Built, not yet run on a live engine.** Alert only, no blocking. URLhaus is import-only: abuse.ch exports need a personal Auth-Key since October 2026 |
