@@ -1909,14 +1909,17 @@ mod tests {
 
     #[cfg(has_platform)]
     #[test]
-    fn a_listing_carries_each_rules_block_count_until_the_rule_goes() {
-        use iris_core::{AppId, BlockCount, BlockedConnection, Direction, Endpoint, Protocol, Rule, RuleAction};
+    fn a_listing_carries_each_rules_block_count_and_the_rule_that_beats_it() {
+        use iris_core::{AppId, BlockCount, BlockedConnection, Direction, Endpoint, PortRange, Protocol, Rule, RuleAction, RuleScope};
         use std::sync::Mutex;
 
         let dir = crate::rules::tests::scratch("listed-counts");
         let mut rules = crate::rules::tests::open(&dir);
         let block = |path: &str| Rule::new(AppId::from_path(path), Direction::Outbound, RuleAction::Block);
-        let quiet = rules.add(block(r"C:\quiet.exe")).unwrap().id;
+        // an allow for every port goes before the app's whole-app block
+        let every_port = RuleScope { ports: PortRange::parse("0-65535"), ..RuleScope::default() };
+        let allow = Rule { action: RuleAction::Allow, scope: every_port, ..block(r"C:\busy.exe") };
+        let allow = rules.add(allow).unwrap().id;
         let busy = rules.add(block(r"C:\busy.exe")).unwrap().id;
         let store = Mutex::new(iris_store::Store::open_in_memory().unwrap());
         let drop = BlockedConnection {
@@ -1931,10 +1934,13 @@ mod tests {
         store.lock().unwrap().record_blocked(&[drop], &[(busy, blocks)]);
 
         let rules = Mutex::new(rules);
-        let counts = || super::listed_rules(&rules, &store).iter().map(|rule| (rule.id, rule.blocked)).collect::<Vec<_>>();
-        assert_eq!(counts(), [(quiet, None), (busy, Some(blocks))]);
+        let listed = || {
+            let list = super::listed_rules(&rules, &store);
+            list.iter().map(|rule| (rule.id, rule.blocked, rule.overridden.map(|over| over.by))).collect::<Vec<_>>()
+        };
+        assert_eq!(listed(), [(allow, None, None), (busy, Some(blocks), Some(allow))]);
         rules.lock().unwrap().set_enabled(busy, false).unwrap();
-        assert_eq!(counts(), [(quiet, None), (busy, Some(blocks))], "a paused rule keeps its count");
+        assert_eq!(listed(), [(allow, None, None), (busy, Some(blocks), None)], "a paused rule keeps its count");
 
         // the newest rule's id is handed out again after a restart
         rules.lock().unwrap().remove(busy).unwrap();

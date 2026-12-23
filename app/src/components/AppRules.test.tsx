@@ -22,15 +22,17 @@ const net = (addr: string) => ({ remote: { addr, prefix: 24 } });
 const host = document.createElement("div");
 let dispose = () => {};
 let listed: StoredRule[];
+let active: string;
 let change: (name: string, args: Record<string, unknown>) => Promise<unknown>;
 
 beforeEach(async () => {
   vi.useFakeTimers();
   listed = [];
+  active = "Home";
   change = async () => undefined;
   vi.mocked(invoke).mockImplementation(async (name, args) => {
     if (name === "list_rules") return structuredClone(listed);
-    if (name === "get_profiles") return { profiles: [{ name: "Home", networks: [] }], manual: null, active: "Home", network: null, mode: "notify" };
+    if (name === "get_profiles") return { profiles: [{ name: "Home", networks: [] }], manual: null, active, network: null, mode: "notify" };
     if (name.startsWith("rule_")) return change(name, args as Record<string, unknown>);
     return null;
   });
@@ -217,6 +219,14 @@ it("refreshes on open and every 10 seconds while visible, without touching an ed
   document.dispatchEvent(new Event("visibilitychange"));
   await vi.advanceTimersByTimeAsync(60_000);
   expect(reads()).toBe(2);
+});
+
+it("follows a network profile switch while it is open", async () => {
+  await open(stored(1, { profile: "Work" }));
+  expect(entries()[0].textContent).toContain("profile not active");
+  active = "Work";
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(entries()[0].textContent).not.toContain("profile not active");
 });
 
 it("removes a rule, keeps the focus in the panel, and says when none are left", async () => {

@@ -5,7 +5,7 @@ import { appName } from "../lib/apps";
 import type { Alert } from "../lib/alerts";
 import { bytes, sentence } from "../lib/format";
 import { pathKey } from "../lib/path";
-import { activeProfile } from "../lib/profiles";
+import { activeProfile, refreshProfiles } from "../lib/profiles";
 import {
   appliesIn,
   coversWholeApp,
@@ -254,8 +254,10 @@ function HostHistoryView(props: { path: string; back?: Drill }) {
 const RULES_REFRESH_MS = 10_000;
 
 function AppRulesView(props: { path: string }) {
+  // a listing's conflicts are for the profile in force, so read both.
   // since 0 makes the first read due at once
-  visibleClock(RULES_REFRESH_MS, () => void refreshRules(), { since: 0 });
+  const refresh = () => void Promise.all([refreshRules(), refreshProfiles()]);
+  visibleClock(RULES_REFRESH_MS, refresh, { since: 0 });
   const list = () =>
     rules()
       .filter((stored) => pathKey(stored.rule.app) === pathKey(props.path))
