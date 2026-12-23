@@ -1,6 +1,6 @@
 import { createEffect, createSignal, Show } from "solid-js";
 import { invoke } from "../lib/host";
-import { engine } from "../lib/engine";
+import { engine, engineTask, setEngineTask } from "../lib/engine";
 
 export const RESTORE_WARNING =
   "This stops Iris's engine and lifts every Iris block and speed limit. Nothing is blocked or recorded until the " +
@@ -12,7 +12,6 @@ export const RESTORE_WARNING =
 // the button beside it that starts the engine again
 export function RestoreInternet(props: { startLabel: string }) {
   const [confirming, setConfirming] = createSignal(false);
-  const [busy, setBusy] = createSignal(false);
   const [msg, setMsg] = createSignal("");
   let trigger!: HTMLButtonElement;
   // a running engine enforces again, so an earlier outcome no longer holds
@@ -24,7 +23,7 @@ export function RestoreInternet(props: { startLabel: string }) {
   };
   const restore = async () => {
     close();
-    setBusy(true);
+    setEngineTask("restore");
     setMsg("");
     try {
       await invoke("restore_internet");
@@ -34,12 +33,12 @@ export function RestoreInternet(props: { startLabel: string }) {
     } catch (error) {
       setMsg(String(error));
     }
-    setBusy(false);
+    setEngineTask("");
   };
   return (
     <>
-      <button ref={trigger} class="btn" disabled={busy()} onClick={() => setConfirming(true)}>
-        {busy() ? "Restoring…" : "Restore internet"}
+      <button ref={trigger} class="btn" disabled={!!engineTask()} onClick={() => setConfirming(true)}>
+        {engineTask() === "restore" ? "Restoring…" : "Restore internet"}
       </button>
       <Show when={confirming()}>
         <div class="set-row sub set-warning restore" role="alert">
@@ -50,7 +49,7 @@ export function RestoreInternet(props: { startLabel: string }) {
             <button class="btn" onClick={close}>
               Cancel
             </button>
-            <button class="btn" data-variant="danger" onClick={() => void restore()}>
+            <button class="btn" data-variant="danger" disabled={!!engineTask()} onClick={() => void restore()}>
               Restore internet
             </button>
           </div>

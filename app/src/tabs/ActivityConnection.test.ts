@@ -202,6 +202,8 @@ it("keeps direction icons stable but inspects the latest connection", async () =
     setApps(appsFor({ ...moved, state: "active" }));
     await vi.waitFor(() => expect(details.textContent).toContain("Canada"));
     expect(details.textContent).toContain("192.0.2.7");
+    // the map loads on demand, and compiling it first can outlast the wait below
+    await import("../components/NetworkMap");
     details.querySelectorAll<HTMLButtonElement>(".seg button")[1].click();
     await vi.waitFor(() => expect(details.querySelector(".network-map path.busy title")?.textContent).toBe("Canada · 1 active"));
     details.querySelector<HTMLButtonElement>(".map-list button")!.click();

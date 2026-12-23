@@ -17,9 +17,10 @@ function fixture(size: number) {
   const frames = new Map<number, FrameRequestCallback>();
   const draw = vi.fn();
   const lineTo = vi.fn();
+  const moveTo = vi.fn();
   const disconnect = vi.fn();
   const gradient = { addColorStop() {} };
-  const context = new Proxy({ clearRect: draw, lineTo, createLinearGradient: () => gradient }, {
+  const context = new Proxy({ clearRect: draw, lineTo, moveTo, createLinearGradient: () => gradient }, {
     get: (target, key) => Reflect.get(target, key) ?? (() => {}),
   });
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(context as unknown as CanvasRenderingContext2D);
@@ -45,7 +46,7 @@ function fixture(size: number) {
     hidden = !visible;
     document.dispatchEvent(new Event("visibilitychange"));
   };
-  return { frames, draw, lineTo, flush, show, disconnect, layout: (n: number) => { size = n; resize(); } };
+  return { frames, draw, lineTo, moveTo, flush, show, disconnect, layout: (n: number) => { size = n; resize(); } };
 }
 
 it("cancels a pending graph frame and paints the latest state on return", () => {
@@ -387,5 +388,39 @@ it("places live points by when they were taken, for drawing and for picking", ()
   } finally {
     dispose();
     host.remove();
+  }
+});
+
+it("breaks the lines where the window was hidden, and closes up once that has scrolled away", () => {
+  const ui = fixture(100);
+  // a sample every four seconds is a slow tab, not a gap
+  let times = [0, 4_000, 8_000, 60_000, 64_000, 80_000];
+  const [data, setData] = createSignal<Sample[]>(times.map((_, i) => ({ sent: 0, recv: i < 3 ? 8 : 4 })));
+  const dispose = render(() => <BandwidthGraph data={data} timeAt={(i) => times[i]} />, document.createElement("div"));
+  const at = (calls: unknown[][], x: number) => calls.filter(([cx]) => Math.abs((cx as number) - x) < 0.01).map(([, y]) => y);
+  const heights = (recv: number) => 100 - (recv / 8) * 96 - 1;
+  try {
+    ui.flush();
+    // the fill drops to the base and runs along it across the gap
+    expect(at(ui.lineTo.mock.calls, 10)).toContain(100);
+    expect(at(ui.lineTo.mock.calls, 75)).toEqual([100, heights(4)]);
+    // both lines start again after it
+    expect(at(ui.moveTo.mock.calls, 75)).toEqual([heights(4), heights(0)]);
+    expect(at(ui.moveTo.mock.calls, 5)).toEqual([]);
+
+    // a quiet graph is flat, so it is only redrawn while a gap is on it
+    const quiet = () => times.map(() => ({ sent: 0, recv: 0 }));
+    const paints = (next: number[]) => {
+      ui.draw.mockClear();
+      times = next;
+      setData(quiet());
+      return ui.draw.mock.calls.length;
+    };
+    expect(paints([0, 30_000, 34_000])).toBe(1);
+    expect(paints([0, 30_000, 34_000, 38_000])).toBe(1);
+    expect(paints([30_000, 34_000, 38_000, 42_000])).toBe(1);
+    expect(paints([34_000, 38_000, 42_000, 46_000])).toBe(0);
+  } finally {
+    dispose();
   }
 });

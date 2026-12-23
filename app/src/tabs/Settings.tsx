@@ -6,7 +6,7 @@ import { RestoreInternet } from "../components/RestoreInternet";
 import { QuietLocalhost } from "./QuietLocalhost";
 import { CardTiming } from "./CardTiming";
 import { Diagnostics, HistorySettings } from "./HistorySettings";
-import { engine } from "../lib/engine";
+import { engine, engineTask, setEngineTask } from "../lib/engine";
 import { checkNow } from "../lib/updater";
 import { profileState, refreshProfiles, saveProfiles, withNetwork, type Profile } from "../lib/profiles";
 import type { FirewallMode } from "../lib/rules";
@@ -69,6 +69,7 @@ export function Settings() {
     }
   };
   const [busy, setBusy] = createSignal("");
+  const working = () => !!busy() || !!engineTask();
   const [update, setUpdate] = createSignal("");
   const [svcMsg, setSvcMsg] = createSignal("");
   const [granted, setGranted] = createSignal(false);
@@ -92,7 +93,7 @@ export function Settings() {
   const [profileName, setProfileName] = createSignal("");
   const [profileMsg, setProfileMsg] = createSignal("");
   const changeProfiles = async (profiles: Profile[], manual: string | null) => {
-    if (busy()) return;
+    if (working()) return;
     setBusy("profiles");
     setProfileMsg("");
     try {
@@ -124,7 +125,7 @@ export function Settings() {
     );
 
   const chooseMode = async (next: FirewallMode) => {
-    if (next === mode() || busy()) return;
+    if (next === mode() || working()) return;
     setBusy("mode");
     setModeMsg("");
     try {
@@ -191,8 +192,8 @@ export function Settings() {
     setAtLogin(enabled);
   };
 
-  const runService = async (cmd: "install_service" | "uninstall_service", label: string) => {
-    setBusy(label);
+  const runService = async (cmd: "install_service" | "uninstall_service", task: "install" | "uninstall") => {
+    setEngineTask(task);
     setSvcMsg("");
     try {
       await invoke(cmd);
@@ -200,7 +201,7 @@ export function Settings() {
     } catch (e) {
       setSvcMsg(String(e));
     }
-    setBusy("");
+    setEngineTask("");
   };
 
   const check = async () => {
@@ -516,16 +517,16 @@ export function Settings() {
           </div>
         </div>
         <div class="set-actions">
-          <button class="btn" disabled={!!busy()} onClick={() => runService("install_service", "install")}>
-            {busy() === "install" ? "Installing…" : "Install / repair"}
+          <button class="btn" disabled={working()} onClick={() => runService("install_service", "install")}>
+            {engineTask() === "install" ? "Installing…" : "Install / repair"}
           </button>
           <button
             class="btn"
             data-variant="danger"
-            disabled={!!busy()}
+            disabled={working()}
             onClick={() => runService("uninstall_service", "uninstall")}
           >
-            {busy() === "uninstall" ? "Removing…" : "Uninstall"}
+            {engineTask() === "uninstall" ? "Removing…" : "Uninstall"}
           </button>
           <RestoreInternet startLabel="Install / repair" />
           <Show when={svcMsg()}>
@@ -545,7 +546,7 @@ export function Settings() {
               Version {__APP_VERSION__}. Country data by DB-IP (CC-BY-4.0).
             </span>
           </div>
-          <button class="btn" onClick={check}>
+          <button class="btn set-end" onClick={check}>
             <Icon name="download" /> Check for updates
           </button>
         </div>

@@ -10,7 +10,7 @@ All notable changes to this project are documented here. The format follows
 - Restore internet, in Settings and on the banner shown when the engine is not running, stops the engine and lifts every Iris block and speed limit after you confirm and approve the Windows prompt. Your rules and mode are kept and apply again when the engine next starts.
 - A process's details in Activity show when Iris first saw the app, and the product name and version its file states. Iris reads the file only when you open the details, and only from fixed drives.
 - For Node, Python and Java, the details name the script and its folder, such as server.js in shop-api. The arguments are never shown, and nothing from the command line is stored, logged or exported.
-- A connection log saves the TCP connections each app makes outside this PC: host or address, port, direction, country, start and end time, and data. It is on by default, stays on this PC, and follows the same retention and database size limits as the rest of History, giving way first when the database is full. Data and counts are partial for a process with more than 64 connections. Turn it off or clear it in Settings, History.
+- A connection log saves the TCP connections each app makes outside this PC: host or address, port, direction, country, start and end time, and data. It is on by default, stays on this PC, and follows the same retention as the rest of History. Older connections may be removed sooner, because the log uses at most about a quarter of the database size limit. Data and counts are partial for a process with more than 64 connections. Turn it off or clear it in Settings, History.
 - History also searches the connection log and the data saved for each app and host, by app, path, host or address and by date. Connections export to CSV.
 - The map can be shown as a globe. Choose Globe above the map, then drag to turn it, scroll or use + and − to zoom, and Reset to go back to your busiest country. The arrow keys, + and − and 0 do the same. Choosing a country in the list turns the globe to it. Iris remembers the choice, and Flat stays the default. The globe has no lines from your PC, because Iris does not look up where you are.
 
@@ -36,10 +36,11 @@ All notable changes to this project are documented here. The format follows
 - If Iris cannot load usage history, Usage shows no totals instead of 0 B and offers a retry.
 - Opening a connection's details moves the keyboard focus into them, and closing them moves it back to the connection or, if it has ended, to the search box.
 - A plugin's open tab keeps the focus and its place when Iris reads the plugin list again. If the plugin goes away, Iris moves to Protect and stays there.
-- An info card no longer closes while the keyboard focus is on it. A new alert no longer restarts its countdown while the pointer is over it.
+- An info card stays while the keyboard focus is on it. Moving the mouse over a card keeps it for another 15 seconds to read, and it closes once the mouse has left or been still that long. A new alert no longer cuts that short.
+- Keep history for and Largest database size fill in when the engine starts while Settings is open. They used to stay empty until you opened Settings again.
 - Graph says when history is loading, missing or could not be loaded, with a retry, and reads out a window that has only one recorded point. All of these used to say Waiting for traffic.
 - Activity says when the filters hide every app and offers to clear them, instead of saying No traffic yet. Screen readers hear which app an expand button belongs to and whether it is open.
-- The 5m graph covers five minutes even after you spend time on other tabs, when Iris samples less often. It could stretch to 20 minutes, and clicking a point could open the wrong minute.
+- The 5m graph covers five minutes even after you spend time on other tabs, when Iris samples less often. It could stretch to 20 minutes, and clicking a point could open the wrong minute. Time when the Iris window was hidden is left blank, because the graph takes no samples then.
 
 ## [0.6.1] - 2026-12-23
 

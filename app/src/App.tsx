@@ -6,7 +6,7 @@ import { Titlebar } from "./components/Titlebar";
 import { Icon } from "./components/Icon";
 import { createTheme } from "./lib/theme";
 import { persisted } from "./lib/persist";
-import { activityExpanded, engine, initEngine, serviceOffer, setTickCadence } from "./lib/engine";
+import { activityExpanded, engine, engineTask, initEngine, serviceOffer, setEngineTask, setTickCadence } from "./lib/engine";
 import { initAlerts, refreshAlerts, unackedCount } from "./lib/alerts";
 import { initQuota } from "./lib/quota";
 import { Protect } from "./tabs/Protect";
@@ -123,7 +123,6 @@ export function App() {
 
   // offer to install the background service if the engine stays unreachable
   const [offerInstall, setOfferInstall] = createSignal(false);
-  const [installing, setInstalling] = createSignal(false);
   const [installError, setInstallError] = createSignal<string>();
   const offer = () => serviceOffer(engine.online(), engine.version(), engine.mismatch(), __APP_VERSION__);
   createEffect(() => {
@@ -179,7 +178,7 @@ export function App() {
     setResetting(false);
   };
   const installService = async () => {
-    setInstalling(true);
+    setEngineTask("install");
     setInstallError(undefined);
     try {
       await invoke("install_service");
@@ -187,7 +186,7 @@ export function App() {
     } catch (error) {
       setInstallError(String(error));
     }
-    setInstalling(false);
+    setEngineTask("");
   };
 
   return (
@@ -230,8 +229,8 @@ export function App() {
           <span class="grow">
             {installError() ?? offer()?.message}
           </span>
-          <button class="btn" onClick={installService} disabled={installing()}>
-            {installing() ? "Installing…" : "Install service"}
+          <button class="btn" onClick={installService} disabled={!!engineTask()}>
+            {engineTask() === "install" ? "Installing…" : "Install service"}
           </button>
           <Show when={!engine.online()}>
             <RestoreInternet startLabel="Install service" />

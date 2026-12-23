@@ -192,7 +192,8 @@ export function History() {
               <h3>{filtered() ? "Nothing matches" : "No history yet"}</h3>
               <p>
                 Alerts, blocked connections, DNS lookups and connections are kept here for as long as Settings says, 90
-                days unless you change it. Traffic is kept for 45 days.
+                days unless you change it. Traffic is kept for 45 days. Connections and traffic may be removed
+                sooner to stay within the size limit.
               </p>
             </div>
           </Show>

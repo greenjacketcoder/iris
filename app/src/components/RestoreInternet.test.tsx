@@ -9,6 +9,7 @@ import { Settings } from "../tabs/Settings";
 vi.mock("../lib/host", () => ({ invoke: vi.fn(), listen: vi.fn(async () => () => {}) }));
 
 let restore: () => Promise<unknown>;
+let install: () => Promise<unknown>;
 let root: HTMLElement;
 let dispose = () => {};
 let setOnline: (online: boolean) => void;
@@ -25,8 +26,11 @@ beforeAll(() => {
 // every other command fails the way the host fails it while the engine is down
 beforeEach(() => {
   restore = async () => null;
+  install = async () => null;
   vi.mocked(invoke).mockImplementation((name: string) =>
-    name === "restore_internet" ? restore() : Promise.reject("engine offline"),
+    name === "restore_internet" ? restore()
+      : name === "install_service" ? install()
+        : Promise.reject("engine offline"),
   );
   root = document.body.appendChild(document.createElement("div"));
 });
@@ -110,4 +114,46 @@ it("drops the outcome in Settings once the engine is back", async () => {
   await vi.waitFor(() => expect(outcome()).toContain("Install / repair"));
   setOnline(true);
   expect(outcome()).toBeUndefined();
+});
+
+it("never runs beside an install or uninstall", async () => {
+  settings();
+  const installed = Promise.withResolvers<null>();
+  install = () => installed.promise;
+  button("Restore internet")!.click(); // the question is open when the install starts
+  button("Install / repair")!.click();
+  expect(button("Installing…")?.disabled).toBe(true);
+  expect(button("Restore internet")?.disabled).toBe(true);
+  expect(button("Restore internet", question()!)?.disabled).toBe(true);
+  installed.resolve(null);
+  await vi.waitFor(() => expect(button("Install / repair")?.disabled).toBe(false));
+
+  const restored = Promise.withResolvers<null>();
+  restore = () => restored.promise;
+  button("Restore internet", question()!)!.click();
+  expect(button("Restoring…")?.disabled).toBe(true);
+  expect(button("Install / repair")?.disabled).toBe(true);
+  expect(button("Uninstall")?.disabled).toBe(true);
+  restored.resolve(null);
+  await vi.waitFor(() => expect(button("Uninstall")?.disabled).toBe(false));
+});
+
+it("shares what is running between the banner and Settings", async () => {
+  vi.useFakeTimers();
+  dispose = render(() => <App />, root);
+  await vi.advanceTimersByTimeAsync(8000);
+  const installed = Promise.withResolvers<null>();
+  install = () => installed.promise;
+  const banner = root.querySelector<HTMLElement>(".install-banner")!;
+  button("Install service", banner)!.click();
+  expect(button("Restore internet", banner)?.disabled).toBe(true);
+  root.querySelector<HTMLElement>("#tab-settings")!.click();
+  const view = root.querySelector<HTMLElement>("#panel-settings")!;
+  expect(button("Installing…", view)?.disabled).toBe(true);
+  expect(button("Uninstall", view)?.disabled).toBe(true);
+  expect(button("Restore internet", view)?.disabled).toBe(true);
+  installed.reject("declined");
+  await vi.advanceTimersByTimeAsync(0);
+  expect(button("Install / repair", view)?.disabled).toBe(false);
+  expect(banner.textContent).toContain("declined");
 });

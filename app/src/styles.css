@@ -2618,7 +2618,8 @@ html {
   line-height: 1.4;
 }
 .set-row .seg,
-.set-row .rocker {
+.set-row .rocker,
+.set-row .set-end {
   margin-left: auto;
   flex: none;
 }
