@@ -373,6 +373,14 @@ async fn handle(
                             reply(&mut send, req, result).await?;
                         }
                     }
+                    ClientMessage::SetRuleNote { req, id, note } => {
+                        let result = if peer.may_manage_rules() {
+                            change_feeds(&rules, move |rules| rules.set_note(id, note)).await
+                        } else {
+                            Reply::Error(NEEDS_ELEVATION.into())
+                        };
+                        reply(&mut send, req, result).await?;
+                    }
                     ClientMessage::GetRuleGrant { req } => {
                         reply(&mut send, req, Reply::RuleGrant(peer.may_manage_rules())).await?;
                     }
@@ -1091,6 +1099,10 @@ async fn handle_admin(
                 .unwrap_or_else(|_| Reply::Error("the rule change failed".into()));
                 reply(&mut send, req, result).await?;
             }
+            ClientMessage::SetRuleNote { req, id, note } => {
+                let result = change_feeds(&rules, move |rules| rules.set_note(id, note)).await;
+                reply(&mut send, req, result).await?;
+            }
             // the elevated half of proposal review: settle it, and on accept
             // enforce the proposed rule through the one path that touches WFP
             ClientMessage::ResolveProposal { req, id, accept } => {
@@ -1360,7 +1372,7 @@ async fn change_feeds(
         }
     })
     .await
-    .unwrap_or_else(|_| Reply::Error("the threat feed change failed".into()))
+    .unwrap_or_else(|_| Reply::Error("the change failed".into()))
 }
 
 /// read the rule store off the reactor: a cap or mode change can hold its
@@ -1443,6 +1455,7 @@ fn req_of(m: &ClientMessage) -> Option<u64> {
         | ClientMessage::SetFirewallMode { req, .. }
         | ClientMessage::RemoveRule { req, .. }
         | ClientMessage::SetRuleEnabled { req, .. }
+        | ClientMessage::SetRuleNote { req, .. }
         | ClientMessage::GetUsage { req, .. }
         | ClientMessage::ListAlerts { req, .. }
         | ClientMessage::ListAlertsBetween { req, .. }

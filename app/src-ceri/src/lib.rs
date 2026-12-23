@@ -169,6 +169,7 @@ const MAIN_COMMANDS: &[&str] = &[
     "rule_add",
     "rule_remove",
     "rule_set_enabled",
+    "rule_set_note",
     "rule_import",
     "list_feeds",
     "feed_import",
@@ -536,6 +537,10 @@ fn commands(app: ceri::App) -> ceri::App {
         .blocking_json_command(
             "rule_set_enabled",
             ceri::command!(|id: i64, enabled: bool| wait(rulectl::rule_set_enabled(id, enabled))),
+        )
+        .blocking_json_command(
+            "rule_set_note",
+            ceri::command!(|id: i64, note: Option<String>| wait(rulectl::rule_set_note(id, note))),
         )
         .blocking_json_command("rule_import", ceri::command!(|| wait(rulectl::rule_import())))
         .blocking_json_command("list_feeds", ceri::command!(|| wait(ipc::list_feeds())))

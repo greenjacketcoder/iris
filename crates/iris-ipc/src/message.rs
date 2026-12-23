@@ -146,6 +146,13 @@ pub enum ClientMessage {
         id: i64,
         enabled: bool,
     },
+    /// save the note on a rule, or clear it with none. privileged like any
+    /// other rule change
+    SetRuleNote {
+        req: u64,
+        id: i64,
+        note: Option<String>,
+    },
     GetUsage {
         req: u64,
         query: UsageQuery,
