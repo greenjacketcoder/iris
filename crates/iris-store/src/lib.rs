@@ -1298,6 +1298,13 @@ impl Store {
         self.list_alerts_where("at_ms >= ?1 AND at_ms < ?2", [from, to], false)
     }
 
+    /// the newest 500 alerts about suspicious DNS names, so a restart does not
+    /// raise them again
+    pub fn name_alerts(&self) -> Vec<Alert> {
+        let reason = |name| format!("kind LIKE '{{\"kind\":\"watch\",\"reason\":\"{name}\",%'");
+        self.list_alerts_where(&["dns_long_name", "dns_random_name", "dns_flood"].map(reason).join(" OR "), [], false)
+    }
+
     /// pending connection decisions that may be shown in the prompt surface.
     /// the kind match runs in sql so the row limit never hides a prompt
     /// behind unread info alerts

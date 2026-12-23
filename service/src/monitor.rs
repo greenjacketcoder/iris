@@ -751,7 +751,7 @@ fn sample_forever(
     #[cfg(has_platform)]
     let mut tracker = Tracker::new(agg.clone(), dns.clone());
     let mut watcher = crate::watch::Watcher::default();
-    let mut suspects = crate::suspect::Suspects::default();
+    let mut suspects = crate::suspect::Suspects::remembering(&store.lock().unwrap_or_else(|e| e.into_inner()).name_alerts());
     let mut heuristics = rules.lock().unwrap_or_else(|e| e.into_inner()).heuristics();
 
     #[cfg(has_platform)]
