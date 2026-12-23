@@ -1154,6 +1154,7 @@ fn set_status(app: &AppHandle, online: bool, version: Option<String>, mismatch: 
     }
     if !online {
         clear_last_tick();
+        crate::traygraph::disconnected(app);
     }
     app.emit_to("main", "engine-status", status);
 }
