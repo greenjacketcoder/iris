@@ -21,6 +21,8 @@ and keeps a history of how much each one uses. Nothing leaves your machine.
 The [public Windows installer](https://github.com/greenjacketcoder/iris/releases/latest) is **0.5.0**.
 The map, process details and usage comparisons below preview **0.6.1** with sample traffic.
 
+A separate **macOS version** is in development. It has no release date yet.
+
 <p align="center">
   <img src="docs/protect.png" alt="Protect: every app with its internet switch and inbound and outbound rules" width="820"><br>
   <sub>Protect: every app, its internet switch, and its inbound and outbound rules</sub>

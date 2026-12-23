@@ -33,3 +33,9 @@ hostnames, paths and traffic logs out of public reports.
 | [0.8.0](https://github.com/greenjacketcoder/iris/milestone/5) | [Opt-in local network monitoring](https://github.com/greenjacketcoder/iris/issues/42) with consent and revocable access. |
 | [0.9.0](https://github.com/greenjacketcoder/iris/milestone/6) | [Resolve the plugin sandbox limitation](https://github.com/greenjacketcoder/iris/issues/6) before expanding plugin support. |
 | [1.0.0](https://github.com/greenjacketcoder/iris/milestone/7) | [Review security, recovery and performance](https://github.com/greenjacketcoder/iris/issues/43) across installation, upgrades and removal. |
+
+## macOS version
+
+A separate macOS app is in development, written from scratch rather than ported
+from this repository. It will be unsigned, like the Windows build. It has no
+release date yet, and this repository stays Windows-only.
