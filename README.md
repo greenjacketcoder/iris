@@ -18,8 +18,8 @@ and keeps a history of how much each one uses. Nothing leaves your machine.
 
 </div>
 
-The [public Windows installer](https://github.com/greenjacketcoder/iris/releases/latest) is **0.5.0**.
-The map, process details and usage comparisons below preview **0.6.1** with sample traffic.
+The [public Windows installer](https://github.com/greenjacketcoder/iris/releases/latest) is **0.6.1**.
+The screenshots below use sample traffic.
 
 A separate **macOS version** is in development. It has no release date yet.
 
@@ -134,8 +134,8 @@ Based on upstream Iris 0.3.0. This fork adds, on top:
   slot, and opening Iris no longer repeats cards for alerts already seen.
 - **New icon**: an aperture on a dark tile.
 
-See the [0.6.1 validation checklist](ROADMAP.md#061-release-validation)
-and [Windows test instructions](tests/live-windows.md) for the remaining checks.
+See the [0.6.1 test record](tests/validation-0.6.1.md) and the
+[Windows test instructions](tests/live-windows.md).
 
 ## Quick start
 
@@ -317,7 +317,7 @@ IP or CIDR per line (with `#` comments) in `%ProgramData%\Iris\watchlist.txt`.
 | Alert triage, feed lookup, range export | Tested on Windows, including isolating an app from its alert |
 | History search, retention, alert CSV, diagnostics | Search, alert CSV and diagnostics tested on Windows. Pruning is tested on a temporary database file |
 | DNS and proxy change alerts | Tested on Windows, including the proxy alert over Remote Desktop |
-| Do Not Disturb | Tested on Windows: alert cards stay hidden while it is on. Ask mode's cards while it is on are not yet checked |
+| Do Not Disturb | Tested on Windows: alert cards stay hidden while it is on. Ask mode's cards are meant to show anyway, which has not been seen live yet |
 | DNS log | Tested on Windows: lookups are matched to the app that asked, including one that exited at once |
 | Updates | Manual only: Check for updates opens the Releases page |
 

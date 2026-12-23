@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased] — 0.6.1
+## [0.6.1] - 2026-12-23
 
 This update includes the work tested in 0.6.0. The last public release was 0.5.0.
 
@@ -392,7 +392,8 @@ First public release.
 
 Initial tagged build.
 
-[Unreleased]: https://github.com/greenjacketcoder/iris/compare/v0.5.0...main
+[Unreleased]: https://github.com/greenjacketcoder/iris/compare/v0.6.1...main
+[0.6.1]: https://github.com/greenjacketcoder/iris/releases/tag/v0.6.1
 [0.5.0]: https://github.com/greenjacketcoder/iris/releases/tag/v0.5.0
 [0.3.0]: https://github.com/zeo/iris/compare/v0.2.5...v0.3.0
 [0.2.5]: https://github.com/zeo/iris/compare/v0.2.4...v0.2.5

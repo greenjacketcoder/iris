@@ -5,16 +5,11 @@ Scope may change as testing uncovers issues. See the [changelog](CHANGELOG.md)
 for implemented features and [Releases](https://github.com/greenjacketcoder/iris/releases)
 for public downloads.
 
-## 0.6.1 release validation
+## Testing
 
-The Windows test build includes the process and usage improvements from
-0.6.0 and the offline connection map. Upgrade, map interaction, app blocking,
-restart, threat feed and engine reconnect checks passed. The following checks remain
-open in the [0.6.1 milestone](https://github.com/greenjacketcoder/iris/milestone/1).
-
-| Check | What to verify |
-| --- | --- |
-| [Notifications](https://github.com/greenjacketcoder/iris/issues/35) | DNS and proxy changes trigger the expected alerts. Do Not Disturb preserves time-sensitive decisions. |
+0.6.1 was tested on Windows before release. The
+[test record](tests/validation-0.6.1.md) lists each check, its result and what
+has not been seen live.
 
 Use the [Windows test instructions](tests/live-windows.md) for repeatable checks.
 Record the build, Windows version and results in each issue. Keep private
