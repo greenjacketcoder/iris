@@ -225,7 +225,7 @@ pub fn user_proxy(sid: &str) -> Settings {
 static RELEASE: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
 
 /// let go of the watched user's registry hive: the service calls this when
-/// the console user starts signing out, since an open key under
+/// a user starts signing out, since an open key under
 /// HKEY_USERS\<sid> holds up the profile unload
 pub fn release_user_hive() {
     if let Some(event) = RELEASE.get() {
@@ -237,18 +237,21 @@ pub fn release_user_hive() {
 
 /// wakes when the WinHTTP proxy, the desktop user's proxy, or the set of
 /// loaded user hives changes. a new hive under HKEY_USERS is how a sign-in or
-/// a user switch shows, so the user being watched follows the console
+/// a user switch shows, so the user being watched follows the desktop
 pub struct ProxyWatch {
     user: fn() -> Option<String>,
     machine: RegWatch,
     hives: RegWatch,
     current: Option<(String, RegWatch)>,
+    /// whoever was watched last. a disconnected Remote Desktop user is still
+    /// the one to watch, since reconnecting loads no hive to wake on
+    last: Option<String>,
     /// a user signing out: not watched again until a hive loads or unloads
     released: Option<String>,
 }
 
 impl ProxyWatch {
-    /// `user` names the SID of whoever sits at the console, if anyone
+    /// `user` names the SID of whoever is using the desktop, if anyone
     pub fn new(user: fn() -> Option<String>) -> Option<Self> {
         let release = *RELEASE.get_or_init(|| {
             unsafe { CreateEventW(None, false, false, PCWSTR::null()) }.map_or(0, |event| event.0 as usize)
@@ -261,6 +264,7 @@ impl ProxyWatch {
             machine: RegWatch::open(HKEY_LOCAL_MACHINE, WINHTTP_KEY, false)?,
             hives: RegWatch::open(HKEY_USERS, "", false)?,
             current: None,
+            last: None,
             released: None,
         })
     }
@@ -279,7 +283,8 @@ impl ProxyWatch {
                 self.hives.arm()
             }
             Some(2) => {
-                self.released = self.current.take().map(|(sid, _)| sid);
+                // a second sign-out must not undo the first
+                self.released = self.current.take().map(|(sid, _)| sid).or(self.released.take());
                 true
             }
             Some(_) => {
@@ -292,15 +297,21 @@ impl ProxyWatch {
         }
     }
 
-    /// the settings and the SID they belong to, empty with nobody at the console
+    /// the settings and the SID they belong to, empty with nobody to watch
     pub fn read(&mut self) -> (String, Settings) {
-        let sid = (self.user)();
+        let at_desktop = (self.user)();
+        let sid = at_desktop.clone().or_else(|| self.last.clone());
         let watched = sid.as_ref().filter(|sid| self.released.as_ref() != Some(*sid));
         if self.current.as_ref().map(|(current, _)| current) != watched {
             self.current = watched.and_then(|sid| {
                 let watch = RegWatch::open(HKEY_USERS, &format!(r"{sid}\{USER_PROXY_KEY}"), false)?;
                 Some((sid.clone(), watch))
             });
+        }
+        // a last user whose hive will not open has signed out
+        let sid = at_desktop.or_else(|| self.current.as_ref().map(|(sid, _)| sid.clone()));
+        if self.released.is_none() || sid.is_some() {
+            self.last = sid.clone();
         }
         let mut settings = sid.as_deref().map(user_proxy).unwrap_or_default();
         settings.insert("WinHTTP proxy".into(), winhttp_proxy());
@@ -329,6 +340,36 @@ mod tests {
         let mut watch = ProxyWatch::new(|| None).expect("the machine keys open for notify");
         release_user_hive();
         assert!(watch.wait(Some(Duration::from_secs(5))), "the release wakes the watch and keeps it going");
-        assert_eq!(watch.read().0, "", "nobody at the console in this test");
+        assert_eq!(watch.read().0, "", "nobody at the desktop in this test");
+
+        watch.released = Some("S-1-5-21-0-0-0-0".into());
+        release_user_hive();
+        assert!(watch.wait(Some(Duration::from_secs(5))));
+        assert!(watch.released.is_some(), "a second sign-out does not undo the first");
+    }
+
+    #[test]
+    fn a_disconnected_user_is_still_the_one_watched() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static CONNECTED: AtomicBool = AtomicBool::new(true);
+        // .DEFAULT is a hive every account can open
+        let user = || CONNECTED.load(Ordering::Relaxed).then(|| ".DEFAULT".to_string());
+        let mut watch = ProxyWatch::new(user).expect("the machine keys open for notify");
+        assert_eq!(watch.read().0, ".DEFAULT");
+        CONNECTED.store(false, Ordering::Relaxed);
+        assert_eq!(watch.read().0, ".DEFAULT");
+
+        // someone else signs out: let go until their hive has unloaded
+        watch.current = None;
+        watch.released = Some(".DEFAULT".into());
+        assert_eq!(watch.read().0, "", "a released hive stays closed");
+        watch.released = None;
+        assert_eq!(watch.read().0, ".DEFAULT", "the disconnected user is watched again");
+
+        // the user themselves signs out, so their hive is gone
+        watch.current = None;
+        watch.last = Some("S-1-5-21-0-0-0-0".into());
+        assert_eq!(watch.read().0, "");
+        assert_eq!(watch.last, None);
     }
 }

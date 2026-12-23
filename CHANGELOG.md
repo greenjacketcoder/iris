@@ -30,6 +30,7 @@ This update includes the work tested in 0.6.0. The last public release was 0.5.0
 - The map uses the Natural Earth I projection to reduce stretching at high latitudes and keeps its proportions when resized.
 - Clearing an app filter no longer reopens a country whose connections disappeared.
 - Activity closes expanded process details when the process row disappears, so a new process that reuses its ID starts collapsed.
+- Over Remote Desktop, Iris now alerts when your proxy settings change, and you can turn on Change rules without asking. Both used to look only for a user at the PC's own screen.
 - The installer explains that upgrades preserve the existing firewall mode and rules.
 - If Iris cannot load an app's host history, Usage now offers a retry instead of reporting an empty history.
 

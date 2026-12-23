@@ -120,13 +120,20 @@ impl Peer {
     }
 }
 
+/// the Windows session a peer process runs in
 #[cfg(windows)]
-fn authorize_peer(stream: &transport::Stream) -> io::Result<Peer> {
+fn session_of_process(pid: u32) -> io::Result<u32> {
     use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 
-    let pid = transport::peer_pid(stream)?;
     let mut session = u32::MAX;
     unsafe { ProcessIdToSessionId(pid, &mut session) }.map_err(io::Error::other)?;
+    Ok(session)
+}
+
+#[cfg(windows)]
+fn authorize_peer(stream: &transport::Stream) -> io::Result<Peer> {
+    let pid = transport::peer_pid(stream)?;
+    let session = session_of_process(pid)?;
     if !peer_scope_is_active(session) {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
@@ -1008,6 +1015,7 @@ async fn handle_admin(
     rules: Arc<Mutex<RuleStore>>,
     store: Arc<Mutex<Store>>,
 ) -> io::Result<()> {
+    let session = transport::peer_pid(&stream).and_then(session_of_process)?;
     let (mut recv, mut send) = transport::split(stream);
     if !negotiate(&mut recv, &mut send).await? {
         return Ok(());
@@ -1076,7 +1084,7 @@ async fn handle_admin(
             // the one elevated step that buys the user out of every later
             // prompt: authorize this account to manage rules, or take it back
             ClientMessage::SetRuleGrant { req, granted } => {
-                let result = match crate::grant::calling_account()
+                let result = match crate::grant::account_of_session(session)
                     .and_then(|account| crate::grant::set(&account, granted))
                 {
                     Ok(()) => {

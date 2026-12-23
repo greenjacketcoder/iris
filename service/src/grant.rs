@@ -67,27 +67,23 @@ pub fn set(account: &Account, granted: bool) -> std::io::Result<()> {
     std::fs::write(&path, encode(account))
 }
 
-/// the account a grant should name: the one sitting at the desktop, which is the
-/// identity the telemetry peer will present later.
+/// the user signed in to `session`. a grant names the session its request came
+/// from, since that is the identity the telemetry peer will present later.
 ///
 /// this deliberately does not use the caller's own identity. when the user is
 /// not a local administrator, UAC elevates over the shoulder as a *different*
 /// account, so the elevated one-shot's SID belongs to whoever approved the
 /// prompt rather than whoever is using the machine, and the grant would name an
-/// account that never connects. resolving the console session inside the
+/// account that never connects. resolving the session inside the
 /// service, which runs as SYSTEM, also means the account cannot be chosen by the
 /// unprivileged caller through argv.
 #[cfg(windows)]
-pub fn calling_account() -> std::io::Result<Account> {
+pub fn account_of_session(session: u32) -> std::io::Result<Account> {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::Security::{GetTokenInformation, TokenUser, TOKEN_USER};
-    use windows::Win32::System::RemoteDesktop::{WTSGetActiveConsoleSessionId, WTSQueryUserToken};
+    use windows::Win32::System::RemoteDesktop::WTSQueryUserToken;
 
     unsafe {
-        let session = WTSGetActiveConsoleSessionId();
-        if session == u32::MAX {
-            return Err(std::io::Error::other("no active desktop session"));
-        }
         let mut token = windows::Win32::Foundation::HANDLE::default();
         WTSQueryUserToken(session, &mut token).map_err(std::io::Error::other)?;
         let mut needed = 0u32;
@@ -104,6 +100,49 @@ pub fn calling_account() -> std::io::Result<Account> {
         result.map_err(std::io::Error::other)?;
         let user = &*(buffer.as_ptr() as *const TOKEN_USER);
         sid_to_string(user.User.Sid)
+    }
+}
+
+/// the user at the desktop, if there is one to name
+#[cfg(windows)]
+pub fn desktop_account() -> Option<Account> {
+    use windows::Win32::System::RemoteDesktop::WTSGetActiveConsoleSessionId;
+
+    let session = pick_session(unsafe { WTSGetActiveConsoleSessionId() }, &active_sessions().ok()?)?;
+    account_of_session(session).ok()
+}
+
+/// the session whose user is at the desktop: the PC's own screen when it is in
+/// use, else the only Remote Desktop session. with several and nobody at the
+/// screen there is no telling them apart, so none is picked
+fn pick_session(console: u32, active: &[u32]) -> Option<u32> {
+    match active {
+        _ if active.contains(&console) => Some(console),
+        [only] => Some(*only),
+        _ => None,
+    }
+}
+
+/// the sessions with a user connected and signed in. over Remote Desktop the
+/// console waits at its own sign-in screen, connected but not active
+#[cfg(windows)]
+fn active_sessions() -> std::io::Result<Vec<u32>> {
+    use windows::Win32::System::RemoteDesktop::{
+        WTSActive, WTSEnumerateSessionsW, WTSFreeMemory, WTS_CURRENT_SERVER_HANDLE, WTS_SESSION_INFOW,
+    };
+
+    let mut sessions: *mut WTS_SESSION_INFOW = std::ptr::null_mut();
+    let mut count = 0u32;
+    unsafe {
+        WTSEnumerateSessionsW(Some(WTS_CURRENT_SERVER_HANDLE), 0, 1, &mut sessions, &mut count)
+            .map_err(std::io::Error::other)?;
+        let active = std::slice::from_raw_parts(sessions, count as usize)
+            .iter()
+            .filter(|session| session.State == WTSActive)
+            .map(|session| session.SessionId)
+            .collect();
+        WTSFreeMemory(sessions.cast());
+        Ok(active)
     }
 }
 
@@ -157,7 +196,7 @@ pub fn sid_to_string(sid: windows::Win32::Security::PSID) -> std::io::Result<Str
 
 #[cfg(test)]
 mod tests {
-    use super::{encode, Account};
+    use super::{active_sessions, encode, pick_session, Account};
 
     fn sample() -> Account {
         "S-1-5-21-1-2-3-1001".to_string()
@@ -186,6 +225,20 @@ mod tests {
     fn a_grant_names_one_account_and_does_not_cover_another() {
         let granted = decode(&encode(&sample())).unwrap();
         assert_ne!(granted, other());
+    }
+
+    #[test]
+    fn the_desktop_user_is_found_at_the_screen_or_over_remote_desktop() {
+        assert_eq!(pick_session(1, &[1]), Some(1), "at the PC's own screen");
+        assert_eq!(pick_session(1, &[1, 3]), Some(1), "the screen comes before a remote session");
+        assert_eq!(pick_session(2, &[1]), Some(1), "remote, with the screen at the sign-in page");
+        assert_eq!(pick_session(2, &[1, 3]), None, "two remote users cannot be told apart");
+        assert_eq!(pick_session(u32::MAX, &[]), None, "nobody signed in");
+    }
+
+    #[test]
+    fn the_services_session_is_never_a_desktop() {
+        assert!(!active_sessions().unwrap().contains(&0));
     }
 
     #[test]
