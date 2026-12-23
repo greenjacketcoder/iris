@@ -18,9 +18,6 @@ and keeps a history of how much each one uses. Nothing leaves your machine.
 
 </div>
 
-The [public Windows installer](https://github.com/greenjacketcoder/iris/releases/latest) is **0.6.1**.
-The screenshots below use sample traffic.
-
 A separate **macOS version** is in development. It has no release date yet.
 
 <p align="center">
@@ -100,9 +97,6 @@ A separate **macOS version** is in development. It has no release date yet.
 
 ---
 
-> A Windows-only fork of [zeo/iris](https://github.com/zeo/iris) by rot. Linux
-> support was removed so the code, builds and docs cover one platform.
-
 ## Contents
 
 - [Status](#status)
@@ -118,10 +112,10 @@ A separate **macOS version** is in development. It has no release date yet.
 
 ## Status
 
-Based on upstream Iris 0.3.0. This fork adds, on top:
+What this version adds to the original Iris, or changes from it:
 
 - **Windows only.** The Linux backend, systemd host and Linux CI jobs are gone.
-- **No calls home.** The automatic updater that installed upstream's builds is
+- **No calls home.** The automatic updater that installed the original project's builds is
   removed; Check for updates opens this repository's Releases page.
 - **Threat-feed blocklists** (abuse.ch Feodo Tracker, Spamhaus DROP, Emerging
   Threats, CINS Score, Botvrij.eu) with exceptions, a lookup and an export,
@@ -153,7 +147,7 @@ together.
   and starts it again; your rules and history stay.
 - **Uninstalling**: Settings, Apps, Iris. It removes the engine and every Iris
   firewall filter, and asks whether to keep your rules and history.
-- **Already using the original Iris ([zeo/iris](https://github.com/zeo/iris))?**
+- **Already using the original Iris?**
   Uninstall it first. Both versions install into `C:\Program Files\Iris` and
   run a Windows service named `IrisEngine`, so whichever you install last
   replaces the other, and they can't run side by side.
