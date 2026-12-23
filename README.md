@@ -157,6 +157,10 @@ together.
   protected your PC". Only proceed if you trust the source. Compare the
   download's SHA-256 with `SHA256SUMS.txt` on the release page using
   `Get-FileHash .\Iris-Setup-<version>.exe`.
+- Antivirus programs can wrongly flag a new unsigned installer. If yours does,
+  check the file's SHA-256 against the release page as above. If it matches,
+  report the warning in the
+  [GitHub issues](https://github.com/greenjacketcoder/iris/issues).
 
 If the engine is not running, the app offers to install it.
 
