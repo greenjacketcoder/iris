@@ -35,6 +35,7 @@ This update includes the work tested in 0.6.0. The last public release was 0.5.0
 - If Iris cannot load an app's host history, Usage now offers a retry instead of reporting an empty history.
 - Exporting blocked ranges saves iris-blocked-ranges.txt. It used to land in Downloads as iris-export.csv.
 - The engine log records a refused connection once instead of every second while a Remote Desktop session is disconnected, so bug reports keep the useful lines.
+- iris.exe and iris-engine.exe name their publisher and both copyright holders in their file properties. The engine had no details at all.
 
 ## [0.5.0] - 2026-12-19
 
