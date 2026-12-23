@@ -9,6 +9,10 @@ export interface Sample {
   recv: number;
 }
 
+// samples stop while the window is hidden. they come every four seconds at the
+// slowest, so a longer wait than this is a gap and not a line
+const GAP_MS = 10_000;
+
 export function BandwidthGraph(props: {
   /** ring of recent samples, newest last; empty => idle */
   data?: () => Sample[];
@@ -29,9 +33,11 @@ export function BandwidthGraph(props: {
   const at = (index: number | undefined) =>
     index === undefined ? undefined : Math.max(0, Math.min(count() - 1, index));
 
+  const time = (i: number) => props.timeAt?.(i) ?? i;
+  const gapBefore = (i: number) => i > 0 && time(i) - time(i - 1) > GAP_MS;
+
   // how far along the plot a point sits, 0 to 1
   const fraction = (index: number) => {
-    const time = (i: number) => props.timeAt?.(i) ?? i;
     const from = time(0);
     return (time(index) - from) / (time(count() - 1) - from);
   };
@@ -40,13 +46,17 @@ export function BandwidthGraph(props: {
     const ctx = canvas.getContext("2d")!;
     const unchanged = skipQuietFrame(canvas);
     let paintedTheme: string | undefined;
+    let paintedGap = false;
     const paint = (force: boolean) => {
       const dpr = window.devicePixelRatio || 1;
       const w = canvas.clientWidth;
       const h = canvas.clientHeight;
       const samples = props.data?.() ?? [];
       const point = at(cursor());
-      if (unchanged(samples, w, h, dpr, force || point !== paintedCursor)) return;
+      // a quiet graph with a gap is not the flat line that is safe to keep
+      const gap = samples.some((_, i) => gapBefore(i));
+      if (unchanged(samples, w, h, dpr, force || point !== paintedCursor || gap || paintedGap)) return;
+      paintedGap = gap;
       paintedCursor = point;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, w, h);
@@ -102,10 +112,18 @@ export function BandwidthGraph(props: {
       }
       const x = (i: number) => fraction(i) * w;
       const y = (v: number) => h - (v / peak) * (h - 4) - 1;
+      const plot = (value: (s: Sample) => number) =>
+        samples.forEach((s, i) => (i && !gapBefore(i) ? ctx.lineTo(x(i), y(value(s))) : ctx.moveTo(x(i), y(value(s)))));
 
       ctx.beginPath();
       ctx.moveTo(0, h);
-      samples.forEach((s, i) => ctx.lineTo(x(i), y(s.recv)));
+      samples.forEach((s, i) => {
+        if (gapBefore(i)) {
+          ctx.lineTo(x(i - 1), h);
+          ctx.lineTo(x(i), h);
+        }
+        ctx.lineTo(x(i), y(s.recv));
+      });
       ctx.lineTo(w, h);
       ctx.closePath();
       ctx.fillStyle = steel;
@@ -115,7 +133,7 @@ export function BandwidthGraph(props: {
       ctx.strokeStyle = steel;
       ctx.lineWidth = 1.5;
       ctx.beginPath();
-      samples.forEach((s, i) => (i ? ctx.lineTo(x(i), y(s.recv)) : ctx.moveTo(x(i), y(s.recv))));
+      plot((s) => s.recv);
       ctx.stroke();
 
       // sent: a dashed line in the emphasis text color, so it never reads as received
@@ -123,7 +141,7 @@ export function BandwidthGraph(props: {
       ctx.lineWidth = 1.5;
       ctx.setLineDash([4, 3]);
       ctx.beginPath();
-      samples.forEach((s, i) => (i ? ctx.lineTo(x(i), y(s.sent)) : ctx.moveTo(x(i), y(s.sent))));
+      plot((s) => s.sent);
       ctx.stroke();
       ctx.setLineDash([]);
 
