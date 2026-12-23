@@ -578,7 +578,7 @@ mod tests {
             store.close();
         }
         let mut store = Store::open(&path).unwrap();
-        assert_eq!(store.conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0)).unwrap(), 15);
+        assert_eq!(store.conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0)).unwrap(), crate::SCHEMA_VERSION);
         assert_eq!(store.retention(), Retention { days: 30, max_db_mb: 200, log_connections: true });
         assert_eq!(store.list_apps()[0].name.as_deref(), Some("Alpha"));
         assert_eq!((store.list_dns(10)[0].count, store.list_alerts(false).len()), (3, 1));

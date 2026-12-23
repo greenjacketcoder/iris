@@ -34,6 +34,8 @@ pub struct DeniedConnection {
     pub app: AppId,
     pub remote: Endpoint,
     pub direction: Direction,
+    /// the filter that dropped it, which tells a rule's block from the rest
+    pub filter_id: u64,
 }
 
 /// the callback has no safe way to carry a Rust closure across the FFI boundary
@@ -205,6 +207,7 @@ unsafe extern "system" fn on_net_event(
             protocol,
         },
         direction,
+        filter_id: drop.filterId,
     };
     // never block BFE's callback thread on a stalled consumer: a full queue
     // means a retry storm the consumer already has prompts for

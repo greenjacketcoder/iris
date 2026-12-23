@@ -2,7 +2,7 @@ use crate::engine::Engine;
 use crate::plugins::registry::EnrichmentRegistry;
 use crate::plugins::PanelHub;
 use crate::rules::RuleStore;
-use iris_core::{Alert, AlertKind, Direction, Endpoint, Rule, RuleAction, RuleLifetime, RuleScope};
+use iris_core::{Alert, AlertKind, Direction, Endpoint, Rule, RuleAction, RuleLifetime, RuleScope, StoredRule};
 use iris_ipc::message::{ClientMessage, Diagnostics, Health, Reply, ServerMessage, PROTOCOL_VERSION};
 use iris_ipc::transport;
 use iris_store::Store;
@@ -261,7 +261,10 @@ async fn handle(
                         reply(&mut send, req, Reply::Pong).await?;
                     }
                     ClientMessage::ListRules { req } => {
-                        let list = read_rules(&rules, RuleStore::list).await.unwrap_or_default();
+                        let (rules, store) = (rules.clone(), store.clone());
+                        let list = tokio::task::spawn_blocking(move || listed_rules(&rules, &store))
+                            .await
+                            .unwrap_or_default();
                         reply(&mut send, req, Reply::Rules(list)).await?;
                     }
                     ClientMessage::ListApps { req } => {
@@ -1369,6 +1372,14 @@ async fn read_rules<T: Send + 'static>(rules: &Arc<Mutex<RuleStore>>, read: fn(&
         .ok()
 }
 
+/// every rule, with what each has blocked so far. the rule store's lock is let
+/// go before the history's is taken, so the two are never held together
+fn listed_rules(rules: &Mutex<RuleStore>, store: &Mutex<Store>) -> Vec<StoredRule> {
+    let list = rules.lock().unwrap_or_else(|error| error.into_inner()).list();
+    let blocks = store.lock().unwrap_or_else(|error| error.into_inner()).rule_blocks();
+    list.into_iter().map(|stored| StoredRule { blocked: blocks.get(&stored.id).copied(), ..stored }).collect()
+}
+
 async fn read_store<T: Send + 'static>(store: &Arc<Mutex<Store>>, read: fn(&Store) -> T) -> Option<T> {
     let store = store.clone();
     tokio::task::spawn_blocking(move || read(&store.lock().unwrap_or_else(|error| error.into_inner())))
@@ -1779,6 +1790,7 @@ mod answer_tests {
             app: rule.app.clone(),
             remote: endpoint(addr),
             direction: rule.direction,
+            filter_id: 0,
         };
         crate::monitor::publish_pending(vec![deny(first)], &store, &engine, &mut last_notified);
         let Ok(ServerMessage::Alert(answered)) = events.try_recv().map(Arc::unwrap_or_clone) else {
@@ -1879,6 +1891,44 @@ mod tests {
         assert!(store.lock().unwrap().pending_proposal(good.id).is_none());
         assert!(matches!(super::accept_proposal(&store, &rules, good.id), Reply::Error(_)));
         drop(rules);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(has_platform)]
+    #[test]
+    fn a_listing_carries_each_rules_block_count_until_the_rule_goes() {
+        use iris_core::{AppId, BlockCount, BlockedConnection, Direction, Endpoint, Protocol, Rule, RuleAction};
+        use std::sync::Mutex;
+
+        let dir = crate::rules::tests::scratch("listed-counts");
+        let mut rules = crate::rules::tests::open(&dir);
+        let block = |path: &str| Rule::new(AppId::from_path(path), Direction::Outbound, RuleAction::Block);
+        let quiet = rules.add(block(r"C:\quiet.exe")).unwrap().id;
+        let busy = rules.add(block(r"C:\busy.exe")).unwrap().id;
+        let store = Mutex::new(iris_store::Store::open_in_memory().unwrap());
+        let drop = BlockedConnection {
+            app: AppId::from_path(r"C:\busy.exe"),
+            remote: Endpoint { addr: "203.0.113.7".parse().unwrap(), port: 443, protocol: Protocol::Tcp },
+            direction: Direction::Outbound,
+            first_ms: 5,
+            last_ms: 9,
+            count: 4,
+        };
+        let blocks = BlockCount { count: 4, last_ms: 9 };
+        store.lock().unwrap().record_blocked(&[drop], &[(busy, blocks)]);
+
+        let rules = Mutex::new(rules);
+        let counts = || super::listed_rules(&rules, &store).iter().map(|rule| (rule.id, rule.blocked)).collect::<Vec<_>>();
+        assert_eq!(counts(), [(quiet, None), (busy, Some(blocks))]);
+        rules.lock().unwrap().set_enabled(busy, false).unwrap();
+        assert_eq!(counts(), [(quiet, None), (busy, Some(blocks))], "a paused rule keeps its count");
+
+        // the newest rule's id is handed out again after a restart
+        rules.lock().unwrap().remove(busy).unwrap();
+        let rules = Mutex::new(crate::rules::tests::open(&dir));
+        crate::drop_stale_counts(&rules.lock().unwrap(), &store);
+        assert_eq!(rules.lock().unwrap().add(block(r"C:\new.exe")).unwrap().id, busy);
+        assert!(super::listed_rules(&rules, &store).iter().all(|rule| rule.blocked.is_none()));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

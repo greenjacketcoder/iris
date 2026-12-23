@@ -177,6 +177,7 @@ pub(crate) fn open_rules(store: &Arc<Mutex<Store>>) -> anyhow::Result<Arc<Mutex<
     let mut rules = RuleStore::new(&trusted)?;
     // a state file restored from its backup, or set aside, is worth a look
     raise_notes(store);
+    drop_stale_counts(&rules, store);
 
     // the saved firewall mode, notify (allow, then report) unless the user chose
     // otherwise. a failure here must not take the engine down, or a WFP problem
@@ -187,6 +188,14 @@ pub(crate) fn open_rules(store: &Arc<Mutex<Store>>) -> anyhow::Result<Arc<Mutex<
     }
 
     Ok(Arc::new(Mutex::new(rules)))
+}
+
+/// forget the block counts of rules that are gone. run before any rule can be
+/// added: after a restart a new rule can get a removed one's id, and would
+/// otherwise start with its count
+fn drop_stale_counts(rules: &RuleStore, store: &Mutex<Store>) {
+    let ids: Vec<i64> = rules.list().iter().map(|stored| stored.id).collect();
+    store.lock().unwrap_or_else(|error| error.into_inner()).keep_rule_blocks(&ids);
 }
 
 /// record what the engine noted since the last call as alerts from Iris

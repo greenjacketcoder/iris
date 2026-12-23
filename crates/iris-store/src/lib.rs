@@ -5,8 +5,8 @@
 //! occasional query.
 
 use iris_core::{
-    AdapterKind, Alert, AlertKind, AlertTriage, AppId, BlockedConnection, DnsLookup, Direction, Endpoint, Granularity,
-    HostHistory, HostUsage, KnownApp, ProposalState, Protocol, Rule, RuleAction, RuleProposal, StatsTick,
+    AdapterKind, Alert, AlertKind, AlertTriage, AppId, BlockCount, BlockedConnection, DnsLookup, Direction, Endpoint,
+    Granularity, HostHistory, HostUsage, KnownApp, ProposalState, Protocol, Rule, RuleAction, RuleProposal, StatsTick,
     UsageBucket, UsageQuery,
 };
 use rusqlite::{params, Connection, OptionalExtension};
@@ -17,6 +17,7 @@ use std::path::Path;
 
 mod connections;
 mod history;
+mod rule_blocks;
 pub use history::HistorySearch;
 
 const LAST_SEEN_WRITE_INTERVAL_MS: u64 = 60_000;
@@ -197,7 +198,7 @@ CREATE TABLE IF NOT EXISTS settings (
 const HOST_USAGE_LIMIT: i64 = 500;
 
 /// bump when the schema changes; drives the migration ladder in [`Store::migrate`]
-const SCHEMA_VERSION: i64 = 15;
+const SCHEMA_VERSION: i64 = 16;
 
 const USAGE_UPSERT: &str = "INSERT INTO usage(path, bucket, sent, recv) VALUES (?1, ?2, ?3, ?4)
      ON CONFLICT(path, bucket) DO UPDATE SET sent = sent + ?3, recv = recv + ?4";
@@ -575,6 +576,9 @@ impl Store {
         }
         if version < 15 {
             self.conn.execute_batch(connections::SCHEMA_V15_CONNECTIONS)?;
+        }
+        if version < 16 {
+            self.conn.execute_batch(rule_blocks::SCHEMA_V16_RULE_BLOCKS)?;
         }
         if version < SCHEMA_VERSION {
             self.conn
@@ -1442,8 +1446,9 @@ impl Store {
         }
     }
 
-    /// fold already-coalesced drops into the blocked log, one upsert per row
-    pub fn record_blocked(&mut self, rows: &[BlockedConnection]) {
+    /// fold already-coalesced drops into the blocked log, one upsert per row,
+    /// and add the ones a rule made to that rule's count
+    pub fn record_blocked(&mut self, rows: &[BlockedConnection], by_rule: &[(i64, BlockCount)]) {
         if rows.is_empty() {
             return;
         }
@@ -1469,6 +1474,7 @@ impl Store {
                     ])?;
                 }
             }
+            rule_blocks::add(&transaction, by_rule)?;
             transaction.commit()
         })();
         if let Err(error) = result {
@@ -2004,8 +2010,8 @@ mod tests {
             last_ms,
             count,
         };
-        store.record_blocked(&[row(443, Protocol::Tcp, 100, 200, 3), row(443, Protocol::Udp, 150, 150, 1)]);
-        store.record_blocked(&[row(443, Protocol::Tcp, 50, 900, 2)]);
+        store.record_blocked(&[row(443, Protocol::Tcp, 100, 200, 3), row(443, Protocol::Udp, 150, 150, 1)], &[]);
+        store.record_blocked(&[row(443, Protocol::Tcp, 50, 900, 2)], &[]);
 
         let rows = store.list_blocked(10);
         assert_eq!(rows.len(), 2);

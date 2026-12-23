@@ -489,7 +489,7 @@ mod tests {
         for at in [10, 40] {
             store.insert_alert(&new_app("c:\\apps\\a.exe"), at);
         }
-        store.record_blocked(&[blocked("c:\\apps\\b.exe", "203.0.113.7", 30)]);
+        store.record_blocked(&[blocked("c:\\apps\\b.exe", "203.0.113.7", 30)], &[]);
         store.record_dns(&[("c:\\apps\\c.exe".into(), "example.com".into(), 1)], 20);
 
         let all = store.search_history(&query(""));
@@ -512,7 +512,7 @@ mod tests {
         let mut store = Store::open_in_memory().unwrap();
         store.ensure_app("c:\\apps\\a.exe", Some("Alpha Browser"), 1);
         store.insert_alert(&new_app("c:\\apps\\a.exe"), 10);
-        store.record_blocked(&[blocked("c:\\apps\\b.exe", "203.0.113.7", 30)]);
+        store.record_blocked(&[blocked("c:\\apps\\b.exe", "203.0.113.7", 30)], &[]);
         store.record_dns(&[("c:\\apps\\a.exe".into(), "Example.com".into(), 1)], 20);
 
         // a backslashed path matches inside the alert's JSON too
@@ -530,7 +530,7 @@ mod tests {
         store.ensure_app("c:\\apps\\c.exe", Some("Gamma"), 1);
         store.insert_alert(&new_app("c:\\apps\\b.exe"), 10);
         store.insert_alert(&new_app("c:\\apps\\c.exe"), 15);
-        store.record_blocked(&[blocked("c:\\apps\\b.exe", "203.0.113.7", 30)]);
+        store.record_blocked(&[blocked("c:\\apps\\b.exe", "203.0.113.7", 30)], &[]);
         store.record_dns(&[("c:\\apps\\b.exe".into(), "example.com".into(), 1)], 20);
 
         let mut search = HistorySearch::new(&query("beta"));
@@ -587,7 +587,7 @@ mod tests {
         let mut store = Store::open_in_memory().unwrap();
         let now = 200 * DAY_MS;
         store.insert_alert(&new_app("c:\\a.exe"), now - 2 * DAY_MS);
-        store.record_blocked(&[blocked("c:\\b.exe", "203.0.113.7", now - 2 * DAY_MS)]);
+        store.record_blocked(&[blocked("c:\\b.exe", "203.0.113.7", now - 2 * DAY_MS)], &[]);
         store.record_dns(&[("c:\\a.exe".into(), "old.example".into(), 1)], now - DAY_MS);
         // a cap of zero bytes can never be met, so every expendable row goes
         // before the first alert or blocked row
@@ -738,7 +738,7 @@ mod tests {
         };
         let pending = store.insert_alert(&pending, old);
         let recent = store.insert_alert(&new_app("c:\\new.exe"), now - DAY_MS);
-        store.record_blocked(&[blocked("c:\\b.exe", "203.0.113.7", old), blocked("c:\\b.exe", "203.0.113.8", now)]);
+        store.record_blocked(&[blocked("c:\\b.exe", "203.0.113.7", old), blocked("c:\\b.exe", "203.0.113.8", now)], &[]);
         store.record_dns(&[("c:\\a.exe".into(), "old.example".into(), 1)], old);
 
         while store.prune_history_step(now) {}
@@ -757,7 +757,7 @@ mod tests {
             for days in [1, 6, 8, 40, 89] {
                 let at = now - days * DAY_MS;
                 store.insert_alert(&new_app(&format!("c:\\{days}.exe")), at);
-                store.record_blocked(&[blocked(&format!("c:\\{days}.exe"), "203.0.113.7", at)]);
+                store.record_blocked(&[blocked(&format!("c:\\{days}.exe"), "203.0.113.7", at)], &[]);
                 store.record_dns(&[("c:\\a.exe".into(), format!("{days}.example"), 1)], at);
             }
             while store.prune_history_step(now) {}
