@@ -34,8 +34,8 @@ and keeps a history of how much each one uses. Nothing leaves your machine.
 </p>
 
 <p align="center">
-  <img src="docs/globe-map.png" alt="Map as a globe with the United States selected and the apps and hosts connected there alongside" width="820"><br>
-  <sub>Switch the map to a globe: drag to turn it, zoom in, and select a country to see its apps and hosts.</sub>
+  <img src="docs/globe-map.png" alt="Map as a globe with lines from the United States to each connected country, and Germany selected with its apps and hosts alongside" width="820"><br>
+  <sub>Switch the map to a globe: lines run from your country to each connected one. Drag to turn it, zoom in, and select a country to see its apps and hosts.</sub>
 </p>
 
 <p align="center">
@@ -244,8 +244,10 @@ the mode is Ask or Lockdown, blocking comes back then.
   on the map or in the list to inspect its apps and destinations. Choose
   **Globe** for a globe you can drag, zoom and turn with the arrow keys, or
   **Flat** for the whole world at once. Stronger color means more connections.
-  Neither shows where you are, because Iris does not look that up. The app
-  filter applies to every view. Connections
+  The globe draws a line from your country to each connected one, thicker for
+  more connections. Your country is the one set in Windows, not a location Iris
+  looked up. **Lines from**, under the globe, changes it or turns the lines off.
+  The app filter applies to every view. Connections
   that are not on the map sit under the countries: **This PC** is programs
   talking to each other, **Local network** is devices on your network or VPN,
   and **Unknown location** is internet addresses without a known country. All map data ships with Iris.

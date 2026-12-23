@@ -1,6 +1,8 @@
-import { createComputed, createEffect, createMemo, createSignal, For, lazy, Show, Suspense } from "solid-js";
+import { createComputed, createEffect, createMemo, createSignal, For, lazy, onMount, Show, Suspense } from "solid-js";
 import { Key } from "@solid-primitives/keyed";
+import { invoke } from "../lib/host";
 import { persisted } from "../lib/persist";
+import codes from "./countries.json";
 import world from "./world.json";
 
 const Globe = lazy(() => import("./Globe"));
@@ -14,6 +16,8 @@ interface Destination {
 }
 
 const shapes = Object.entries(world);
+const places = Object.keys(world).sort((a, b) => a.localeCompare(b));
+const noLines = "none";
 const unknown = "Unknown location";
 const thisPc = "This PC";
 const localNetwork = "Local network";
@@ -32,6 +36,13 @@ const offMap: Record<string, string> = {
 
 export default function NetworkMap(props: { connections: Destination[] }) {
   const [shape, setShape] = persisted<"flat" | "globe">("activity.map", "flat");
+  // where the lines on the globe start: "" is the country set in Windows
+  const [start, setStart] = persisted("activity.map.start", "");
+  const [windowsCountry, setWindowsCountry] = createSignal<string>();
+  onMount(async () => {
+    const code = await invoke<string>("windows_country").catch(() => "");
+    setWindowsCountry((codes as Record<string, string>)[code] ?? "");
+  });
   const [selected, select] = createSignal("");
   const [hover, setHover] = createSignal("");
   const groups = createMemo(() => {
@@ -111,7 +122,8 @@ export default function NetworkMap(props: { connections: Destination[] }) {
         </div>
         <Show when={shape() !== "globe"} fallback={
           <Suspense fallback={<div class="globe">Loading globe…</div>}>
-            <Globe busy={countries().map((name) => [name, weight(count(name))])} focus={focus()} selected={current()}
+            <Globe busy={countries().map((name) => [name, weight(count(name))])}
+              from={start() || windowsCountry()} focus={focus()} selected={current()}
               onHover={setHover} onPick={toggle} />
           </Suspense>
         }>
@@ -129,7 +141,20 @@ export default function NetworkMap(props: { connections: Destination[] }) {
             }}</For>
           </svg>
         </Show>
-        <div class="map-key">Fewer <i /> More connections · Approximate locations</div>
+        <div class="map-key">
+          Fewer <i /> More connections · Approximate locations
+          <Show when={shape() === "globe"}>
+            <label>Lines from
+              <span class="decision-select map-start">
+                <select value={start()} onChange={(event) => setStart(event.currentTarget.value)}>
+                  <option value="">{windowsCountry() || "Not set"} (Windows)</option>
+                  <option value={noLines}>No lines</option>
+                  <For each={places}>{(name) => <option value={name}>{name}</option>}</For>
+                </select>
+              </span>
+            </label>
+          </Show>
+        </div>
       </div>
       <div class="map-list" ref={list} tabIndex={-1}>
         <Show when={current()} fallback={

@@ -6,6 +6,9 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- The globe draws a line from your country to each connected country, thicker for more connections. Choosing a country highlights its line. The lines start at the country set in Windows, and Lines from, under the globe, picks another one or turns them off. Nothing is looked up online.
+
 ## [0.7.0] - 2026-12-23
 
 ### Added

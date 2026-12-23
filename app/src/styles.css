@@ -1354,6 +1354,13 @@ html {
   height: 6px;
   background: linear-gradient(to right, color-mix(in srgb, var(--in) 45%, var(--line2)), var(--in));
 }
+.map-key label {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  margin-left: auto;
+}
+.map-key .map-start { width: 220px; }
 .map-list {
   height: 0;
   min-height: 100%;

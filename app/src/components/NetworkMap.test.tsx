@@ -2,7 +2,10 @@
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { invoke } from "../lib/host";
 import NetworkMap from "./NetworkMap";
+
+vi.mock("../lib/host", () => ({ invoke: vi.fn() }));
 
 const to = (country?: string, scope?: string) =>
   ({ country, scope, app: "App", path: "/app", host: `${country ?? scope}.example.com` });
@@ -24,6 +27,7 @@ beforeEach(() => {
   frames = [];
   paints.mockClear();
   localStorage.clear();
+  vi.mocked(invoke).mockReset().mockResolvedValue("");
   const canvas = new Proxy(context, { get: (target, key) => Reflect.get(target, key) ?? (() => {}), set: () => true });
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(canvas as unknown as CanvasRenderingContext2D);
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(404);
@@ -50,6 +54,8 @@ function open(initial = [to("Canada"), to("Canada"), to("Japan"), to(undefined, 
   const globe = async () => {
     button("Globe").click();
     await vi.waitFor(() => expect(host.querySelector("canvas")).not.toBeNull(), { timeout: 15000 });
+    // the answer about the Windows country turns the globe once more
+    await new Promise((done) => setTimeout(done));
     flush();
   };
   const pointer = (type: string, x: number, y: number, buttons = 1) =>
@@ -178,5 +184,47 @@ it("keeps places that are not on the map in the list only", async () => {
   expect(ui.caption()).toContain("All locations");
   ui.button("This PC").click();
   expect(ui.caption()).toContain("This PC · 1 active");
+  ui.dispose();
+}, 20000);
+
+it("draws lines from the country set in Windows, from another one, or none", async () => {
+  vi.mocked(invoke).mockResolvedValue("US");
+  const ui = open();
+  await ui.globe();
+  // the borders are one stroke, and each line is another
+  const strokes = () => {
+    paints.mockClear();
+    ui.button("Reset").click();
+    flush();
+    return paints.mock.calls.length - 1;
+  };
+  const select = ui.host.querySelector("select")!;
+  const choose = (value: string) => {
+    select.value = value;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  };
+  expect(select.selectedOptions[0].textContent).toBe("United States (Windows)");
+  expect(strokes()).toBe(2);
+  // no line from a country to itself
+  choose("Canada");
+  expect(strokes()).toBe(1);
+  choose("none");
+  expect(strokes()).toBe(0);
+  ui.dispose();
+
+  const again = open();
+  await vi.waitFor(() => expect(again.host.querySelector("select")).not.toBeNull());
+  expect(again.host.querySelector("select")!.value).toBe("none");
+  again.dispose();
+}, 20000);
+
+it("draws no lines when Windows has no country set", async () => {
+  const ui = open();
+  await ui.globe();
+  expect(ui.host.querySelector("select")!.selectedOptions[0].textContent).toBe("Not set (Windows)");
+  paints.mockClear();
+  ui.button("Reset").click();
+  flush();
+  expect(paints).toHaveBeenCalledTimes(1);
   ui.dispose();
 }, 20000);

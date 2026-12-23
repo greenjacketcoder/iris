@@ -1,6 +1,6 @@
 import { createEffect, createMemo, on, onMount } from "solid-js";
 import { canvasFrames, syncCanvasSize, watchCanvasTheme } from "../lib/canvas";
-import { middle, ring, trace, type Ring, type View } from "../lib/globe";
+import { arc, center, LIFT, middle, ring, trace, traceArc, type Ring, type View } from "../lib/globe";
 import outlines from "./globe.json";
 
 const shapes = new Map(Object.entries(outlines.countries).map(([name, country]) => [name, country.map(ring)]));
@@ -8,14 +8,21 @@ const land = [...shapes.values()].flat();
 const borders = outlines.borders.map(ring);
 const START: View = { lon: 0, lat: 20, zoom: 1 };
 const TURN = 10;
+// seen from straight above their start, the lines have no curve
+const ASIDE = 40;
 const MAX_ZOOM = 4;
 // a press that moves less than this is still a click
 const DRAG_START = 4;
 const DOT = 2.5;
+// line widths in CSS pixels, for the fewest and the most connections
+const THIN = 0.75;
+const THICK = 2.5;
 
 export default function Globe(props: {
   /** connected countries, the busiest first, with how strongly to colour each in percent */
   busy: [string, number][];
+  /** the country the lines start from, if any; undefined until that is known */
+  from: string | undefined;
   /** the country shown as chosen */
   focus: string;
   selected: string;
@@ -30,6 +37,12 @@ export default function Globe(props: {
     equals: (a, b) => a.length === b.length && a.every(([name, weight], i) => name === b[i][0] && weight === b[i][1]),
   });
 
+  const lines = createMemo(() => {
+    const start = shapes.get(props.from ?? "");
+    return start ? busy().filter(([name]) => name !== props.from).map(([name, weight]) =>
+      ({ name, weight, points: arc(center(start), center(shapes.get(name)!)) })) : [];
+  });
+
   const look = (next: Partial<View>) => {
     const { lon, lat, zoom } = { ...view, ...next };
     view = {
@@ -41,12 +54,13 @@ export default function Globe(props: {
   };
   const reset = () => {
     const [first] = busy();
-    look({ ...(first ? middle(shapes.get(first[0])!) : START), zoom: 1 });
+    const { lon, lat } = first ? middle(shapes.get(first[0])!) : START;
+    look({ lon: lon + (lines().length && first[0] === props.from ? ASIDE : 0), lat, zoom: 1 });
   };
   const zoomBy = (factor: number) => look({ zoom: view.zoom * factor });
   // everything is drawn in canvas pixels, `scale` of them to a CSS pixel
   let scale = 1;
-  const radius = () => (Math.min(canvas.width, canvas.height) / 2 - 2 * scale) * view.zoom;
+  const radius = () => (Math.min(canvas.width, canvas.height) / 2 - 2 * scale) / (1 + LIFT) * view.zoom;
   const outline = (ctx: CanvasRenderingContext2D, shape: Ring[], open = false) => {
     ctx.beginPath();
     trace(ctx, shape, view, canvas.width / 2, canvas.height / 2, radius(), DOT * scale, open);
@@ -69,7 +83,7 @@ export default function Globe(props: {
       if (!syncCanvasSize(canvas, w, h, scale)) canvas.width = canvas.width;
       paintedTheme = document.documentElement.dataset.theme;
       const style = getComputedStyle(canvas);
-      const [sea, landColor, connected, chosen] = ["--recess", "--line2", "--in", "--live"]
+      const [sea, landColor, connected, chosen, line] = ["--recess", "--line2", "--in", "--live", "--out"]
         .map((name) => style.getPropertyValue(name).trim());
 
       const fill = (color: string, alpha = 1) => {
@@ -100,17 +114,28 @@ export default function Globe(props: {
       ctx.strokeStyle = sea;
       ctx.lineWidth = 0.6 * scale;
       ctx.stroke();
+      const draw = ({ name, weight, points }: { name: string; weight: number; points: number[] }) => {
+        ctx.beginPath();
+        traceArc(ctx, points, view, x, y, rim);
+        ctx.strokeStyle = name === props.focus ? chosen : line;
+        ctx.lineWidth = (THIN + (THICK - THIN) * weight / 100) * scale;
+        ctx.stroke();
+      };
+      // the chosen one last, so it is on top
+      lines().filter(({ name }) => name !== props.focus).forEach(draw);
+      lines().filter(({ name }) => name === props.focus).forEach(draw);
     };
     request = canvasFrames(canvas, paint);
     watchCanvasTheme(() => paintedTheme, request);
     // start on the busiest country, once there is one
     let aimed = false;
     createEffect(() => {
-      if (busy().length && !aimed) {
+      if (busy().length && !aimed && props.from !== undefined) {
         aimed = true;
         reset();
       }
       props.focus;
+      lines();
       request();
     });
     createEffect(on(() => props.selected, (name) => {
