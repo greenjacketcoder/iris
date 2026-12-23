@@ -21,11 +21,11 @@ use windows::Win32::NetworkManagement::WindowsFilteringPlatform::{
     FwpmGetAppIdFromFileName0, FwpmProviderAdd0, FwpmProviderDeleteByKey0, FwpmSubLayerAdd0, FwpmSubLayerDeleteByKey0,
     FwpmTransactionAbort0, FwpmTransactionBegin0, FwpmTransactionCommit0,
     FWPM_ACTION0, FWPM_CONDITION_ALE_APP_ID, FWPM_CONDITION_FLAGS, FWPM_CONDITION_IP_PROTOCOL,
-    FWPM_CONDITION_IP_REMOTE_ADDRESS, FWPM_CONDITION_IP_REMOTE_PORT, FWPM_DISPLAY_DATA0,
+    FWPM_CONDITION_IP_LOCAL_PORT, FWPM_CONDITION_IP_REMOTE_ADDRESS, FWPM_CONDITION_IP_REMOTE_PORT, FWPM_DISPLAY_DATA0,
     FWPM_FILTER0, FWPM_FILTER_CONDITION0, FWPM_FILTER_ENUM_TEMPLATE0, FWPM_FILTER_FLAG_PERSISTENT,
     FWPM_LAYER_ALE_AUTH_CONNECT_V4, FWPM_LAYER_ALE_AUTH_CONNECT_V6,
     FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4, FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6, FWPM_PROVIDER0,
-    FWPM_SUBLAYER0, FWP_ACTION_BLOCK, FWP_ACTION_PERMIT, FWP_BYTE_ARRAY16, FWP_BYTE_ARRAY16_TYPE,
+    FWPM_SUBLAYER0, FWP_ACTION_BLOCK, FWP_ACTION_PERMIT, FWP_ACTION_TYPE, FWP_BYTE_ARRAY16, FWP_BYTE_ARRAY16_TYPE,
     FWP_BYTE_BLOB, FWP_BYTE_BLOB_TYPE,
     FWP_CONDITION_FLAG_IS_LOOPBACK, FWP_CONDITION_VALUE0, FWP_FILTER_ENUM_OVERLAPPING,
     FWP_MATCH_EQUAL, FWP_MATCH_FLAGS_NONE_SET, FWP_MATCH_RANGE, FWP_RANGE0, FWP_RANGE_TYPE,
@@ -34,6 +34,7 @@ use windows::Win32::NetworkManagement::WindowsFilteringPlatform::{
     FWPM_PROVIDER_FLAG_PERSISTENT, FWPM_SUBLAYER_FLAG_PERSISTENT,
 };
 use windows::Win32::System::Rpc::RPC_C_AUTHN_WINNT;
+use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
 
 // iris's own provider + sublayer, so our filters are enumerable and removable as
 // a group and invisible to the Windows Defender Firewall UI.
@@ -73,6 +74,10 @@ const FEED_CONDITIONS_PER_FILTER: usize = 1000;
 /// existed. it has to beat the catch-all deny but lose to a real block rule, or
 /// a block could be shadowed by the app's own grandfathered permit.
 const WEIGHT_SEEDED_TRUST: u64 = 0x1000;
+/// windows' own name lookup and address renewal while ask mode is on. nobody
+/// chose these, so they beat only the catch-all: every decision the user made,
+/// the threat feeds and lockdown all come first
+const WEIGHT_NETWORK_PERMIT: u64 = 0x0800;
 /// the ask-mode catch-all, underneath every decision
 const WEIGHT_ASK_FALLBACK: u64 = 0x0100;
 
@@ -80,6 +85,45 @@ const WEIGHT_ASK_FALLBACK: u64 = 0x0100;
 const ASK_LABEL: &str = "Iris ask mode";
 const LOCKDOWN_LABEL: &str = "Iris lockdown";
 const FEED_LABEL: &str = "Iris threat feed";
+const NETWORK_LABEL: &str = "Iris ask mode network";
+
+/// one kind of traffic the windows service host keeps while ask mode is on
+struct NetworkPermit {
+    layer: GUID,
+    protocol: Protocol,
+    local: Option<u16>,
+    remote: u16,
+}
+
+const fn network_permit(layer: GUID, protocol: Protocol, local: Option<u16>, remote: u16) -> NetworkPermit {
+    NetworkPermit { layer, protocol, local, remote }
+}
+
+/// DNS needs no inbound filter, its replies belong to the outbound flow. a DHCP
+/// request is broadcast or multicast, so the server's reply matches no flow
+/// and arrives as a new inbound one
+const NETWORK_PERMITS: [NetworkPermit; 8] = [
+    network_permit(FWPM_LAYER_ALE_AUTH_CONNECT_V4, Protocol::Udp, None, 53),
+    network_permit(FWPM_LAYER_ALE_AUTH_CONNECT_V4, Protocol::Tcp, None, 53),
+    network_permit(FWPM_LAYER_ALE_AUTH_CONNECT_V6, Protocol::Udp, None, 53),
+    network_permit(FWPM_LAYER_ALE_AUTH_CONNECT_V6, Protocol::Tcp, None, 53),
+    network_permit(FWPM_LAYER_ALE_AUTH_CONNECT_V4, Protocol::Udp, Some(68), 67),
+    network_permit(FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4, Protocol::Udp, Some(68), 67),
+    network_permit(FWPM_LAYER_ALE_AUTH_CONNECT_V6, Protocol::Udp, Some(546), 547),
+    network_permit(FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6, Protocol::Udp, Some(546), 547),
+];
+
+impl NetworkPermit {
+    fn conditions(&self, app_id: *mut FWP_BYTE_BLOB) -> Vec<FWPM_FILTER_CONDITION0> {
+        let mut conditions = vec![
+            app_condition(app_id),
+            protocol_condition(self.protocol),
+            port_condition(FWPM_CONDITION_IP_REMOTE_PORT, self.remote),
+        ];
+        conditions.extend(self.local.map(|port| port_condition(FWPM_CONDITION_IP_LOCAL_PORT, port)));
+        conditions
+    }
+}
 
 /// an open WFP engine session with iris's provider + sublayer provisioned
 pub struct Wfp {
@@ -87,6 +131,9 @@ pub struct Wfp {
     /// the catch-all filters backing ask mode, empty when ask mode is off, each
     /// paired with the direction its layer represents
     ask_filters: Vec<(u64, Direction)>,
+    /// the DNS and DHCP permits that go in and out with ask mode. empty while it
+    /// is on means they failed to install and that traffic is held too
+    network_permits: Vec<u64>,
     /// the live classify-drop subscription that turns ask-mode denials into
     /// prompts and iris's other drops into log rows; present only while some
     /// iris filter can drop
@@ -137,6 +184,7 @@ impl Wfp {
             let mut wfp = Wfp {
                 engine,
                 ask_filters: Vec::new(),
+                network_permits: Vec::new(),
                 events: None,
                 denied: Some(denied),
                 denied_tx,
@@ -200,6 +248,7 @@ impl Wfp {
         unsafe {
             self.clear_filters();
             self.ask_filters.clear();
+            self.network_permits.clear();
             self.lockdown_filters.clear();
             self.feed_filters.clear();
             self.rule_blocks.clear();
@@ -236,12 +285,13 @@ impl Wfp {
         Ok(())
     }
 
-    /// take over the catch-all and threat-feed filters a previous run left in
+    /// take over the ask-mode, lockdown and threat-feed filters a previous run left in
     /// force, so switching the mode off removes them and the mode reported is
     /// the one enforced. used when the rules file is unreadable and the old
     /// filters stay on purpose, instead of a reset
     pub fn adopt_catch_alls(&mut self) {
         let (mut ask, mut lockdown, mut feed) = (Vec::new(), Vec::new(), Vec::new());
+        let mut network = Vec::new();
         unsafe {
             self.each_filter(|filter, direction| {
                 let name = if filter.displayData.name.is_null() {
@@ -254,6 +304,7 @@ impl Wfp {
                     ASK_LABEL => ask.push(adopted),
                     LOCKDOWN_LABEL => lockdown.push(adopted),
                     FEED_LABEL => feed.push(adopted),
+                    NETWORK_LABEL => network.push(filter.filterId),
                     _ => {}
                 }
             });
@@ -262,11 +313,13 @@ impl Wfp {
             ask = ask.len(),
             lockdown = lockdown.len(),
             feed = feed.len(),
+            network = network.len(),
             "kept the previous run's mode and feed filters in force"
         );
         self.ask_filters = ask;
         self.lockdown_filters = lockdown;
         self.feed_filters = feed;
+        self.network_permits = network;
         self.watch_blocks();
     }
 
@@ -280,6 +333,7 @@ impl Wfp {
             self.events = None;
             self.clear_filters();
             self.ask_filters.clear();
+            self.network_permits.clear();
             self.lockdown_filters.clear();
             self.feed_filters.clear();
             self.rule_blocks.clear();
@@ -578,16 +632,27 @@ impl Wfp {
     ///
     /// this is the piece that makes a decision arrive before the connection
     /// rather than after it.
+    ///
+    /// windows' own DNS and DHCP are permitted alongside it, in before the deny
+    /// and out after it so neither is held during the switch. if they cannot be
+    /// permitted the deny still goes in: ask mode stays closed, and says so.
     pub fn set_ask_mode(&mut self, enabled: bool) -> EngineResult<()> {
-        if enabled == self.ask_mode_active() {
-            return Ok(());
-        }
         if !enabled {
             let ids: Vec<u64> = self.ask_filters.iter().map(|(id, _)| *id).collect();
             self.remove(&ids)?;
             self.ask_filters.clear();
+            self.replace_network_permits(Vec::new());
             // only now: a deny still in place needs the prompt source live
             self.watch_blocks();
+            return Ok(());
+        }
+        // also when ask is already on: it replaces the set, so permits that
+        // failed before, or that an older run lacked, get another try
+        match unsafe { self.add_network_permits() } {
+            Ok(added) => self.replace_network_permits(added),
+            Err(error) => tracing::error!("ask mode could not permit Windows DNS and DHCP: {error}"),
+        }
+        if self.ask_mode_active() {
             return Ok(());
         }
         unsafe {
@@ -607,6 +672,7 @@ impl Wfp {
                         for (id, _) in &ids {
                             let _ = FwpmFilterDeleteById0(self.engine, *id);
                         }
+                        self.replace_network_permits(Vec::new());
                         return Err(error);
                     }
                 }
@@ -619,10 +685,59 @@ impl Wfp {
                 for (id, _) in std::mem::take(&mut self.ask_filters) {
                     let _ = FwpmFilterDeleteById0(self.engine, id);
                 }
+                self.replace_network_permits(Vec::new());
                 return Err(EngineError::Os(error));
             }
         }
         Ok(())
+    }
+
+    /// add the whole set of permits, or none of it
+    unsafe fn add_network_permits(&mut self) -> EngineResult<Vec<u64>> {
+        let path = service_host_path()?;
+        let file = wide(&path);
+        let mut app_id: *mut FWP_BYTE_BLOB = ptr::null_mut();
+        let rc = FwpmGetAppIdFromFileName0(PCWSTR(file.as_ptr()), &mut app_id);
+        if !ok(rc) || app_id.is_null() {
+            return Err(app_id_error(&path, rc));
+        }
+        let mut ids = Vec::with_capacity(NETWORK_PERMITS.len());
+        let mut result = Ok(());
+        for permit in &NETWORK_PERMITS {
+            let mut conditions = permit.conditions(app_id);
+            match self.add_filter(
+                permit.layer,
+                NETWORK_LABEL,
+                &WEIGHT_NETWORK_PERMIT,
+                FWP_ACTION_PERMIT,
+                &mut conditions,
+            ) {
+                Ok(id) => ids.push(id),
+                Err(error) => {
+                    result = Err(error);
+                    break;
+                }
+            }
+        }
+        // free the blob only after every add that referenced it has returned
+        FwpmFreeMemory0(&mut (app_id as *mut core::ffi::c_void));
+        if result.is_err() {
+            for id in &ids {
+                let _ = FwpmFilterDeleteById0(self.engine, *id);
+            }
+        }
+        result.map(|()| ids)
+    }
+
+    /// put `added` in place of the current permits. one that will not go stays
+    /// listed, so the next mode change tries again; until then it allows nothing
+    /// that ask mode off would hold
+    fn replace_network_permits(&mut self, added: Vec<u64>) {
+        let old = std::mem::replace(&mut self.network_permits, added);
+        if let Err(error) = self.remove(&old) {
+            tracing::warn!("an ask-mode DNS or DHCP permit stayed behind: {error}");
+            self.network_permits.extend(old);
+        }
     }
 
     pub fn lockdown_active(&self) -> bool {
@@ -670,7 +785,7 @@ impl Wfp {
         for direction in [Direction::Outbound, Direction::Inbound] {
             for (layer, mut conditions) in Self::layers(direction).into_iter().zip(families.clone()) {
                 for chunk in conditions.chunks_mut(FEED_CONDITIONS_PER_FILTER) {
-                    match unsafe { self.add_block(layer, FEED_LABEL, &WEIGHT_THREAT_FEED, chunk) } {
+                    match unsafe { self.add_filter(layer, FEED_LABEL, &WEIGHT_THREAT_FEED, FWP_ACTION_BLOCK, chunk) } {
                         Ok(id) => added.push((id, direction)),
                         Err(error) => {
                             for (id, _) in &added {
@@ -702,15 +817,16 @@ impl Wfp {
         label: &str,
         filter_weight: &u64,
     ) -> EngineResult<u64> {
-        self.add_block(layer, label, filter_weight, &mut [non_loopback_condition()])
+        self.add_filter(layer, label, filter_weight, FWP_ACTION_BLOCK, &mut [non_loopback_condition()])
     }
 
-    /// one persistent, app-independent block filter matching `conditions`
-    unsafe fn add_block(
+    /// one persistent filter that takes `action` on traffic matching `conditions`
+    unsafe fn add_filter(
         &mut self,
         layer: GUID,
         label: &str,
         filter_weight: &u64,
+        action: FWP_ACTION_TYPE,
         conditions: &mut [FWPM_FILTER_CONDITION0],
     ) -> EngineResult<u64> {
         let mut name = wide(label);
@@ -727,7 +843,7 @@ impl Wfp {
         filter.numFilterConditions = conditions.len() as u32;
         filter.filterCondition = conditions.as_mut_ptr();
         filter.action = FWPM_ACTION0 {
-            r#type: FWP_ACTION_BLOCK,
+            r#type: action,
             Anonymous: std::mem::zeroed(),
         };
         let mut id: u64 = 0;
@@ -775,6 +891,19 @@ fn app_id_error(path: &str, code: u32) -> EngineError {
     }
 }
 
+/// the windows service host, which runs the DNS and DHCP clients. the folder
+/// comes from the system itself: an environment variable can be changed, and
+/// would let another program take the permits
+fn service_host_path() -> EngineResult<String> {
+    let mut buffer = [0u16; 260];
+    let len = unsafe { GetSystemDirectoryW(Some(&mut buffer)) } as usize;
+    // zero is a failure, and more than the buffer is the length it wanted
+    match buffer.get(..len) {
+        Some(folder) if len > 0 => Ok(format!("{}\\svchost.exe", String::from_utf16_lossy(folder))),
+        _ => Err(EngineError::Os("could not find the Windows system folder".into())),
+    }
+}
+
 fn app_condition(app_id: *mut FWP_BYTE_BLOB) -> FWPM_FILTER_CONDITION0 {
     FWPM_FILTER_CONDITION0 {
         fieldKey: FWPM_CONDITION_ALE_APP_ID,
@@ -783,6 +912,35 @@ fn app_condition(app_id: *mut FWP_BYTE_BLOB) -> FWPM_FILTER_CONDITION0 {
             r#type: FWP_BYTE_BLOB_TYPE,
             Anonymous: windows::Win32::NetworkManagement::WindowsFilteringPlatform::FWP_CONDITION_VALUE0_0 {
                 byteBlob: app_id,
+            },
+        },
+    }
+}
+
+fn port_condition(field: GUID, port: u16) -> FWPM_FILTER_CONDITION0 {
+    FWPM_FILTER_CONDITION0 {
+        fieldKey: field,
+        matchType: FWP_MATCH_EQUAL,
+        conditionValue: FWP_CONDITION_VALUE0 {
+            r#type: FWP_UINT16,
+            Anonymous: windows::Win32::NetworkManagement::WindowsFilteringPlatform::FWP_CONDITION_VALUE0_0 {
+                uint16: port,
+            },
+        },
+    }
+}
+
+fn protocol_condition(protocol: Protocol) -> FWPM_FILTER_CONDITION0 {
+    FWPM_FILTER_CONDITION0 {
+        fieldKey: FWPM_CONDITION_IP_PROTOCOL,
+        matchType: FWP_MATCH_EQUAL,
+        conditionValue: FWP_CONDITION_VALUE0 {
+            r#type: FWP_UINT8,
+            Anonymous: windows::Win32::NetworkManagement::WindowsFilteringPlatform::FWP_CONDITION_VALUE0_0 {
+                uint8: match protocol {
+                    Protocol::Tcp => 6,
+                    Protocol::Udp => 17,
+                },
             },
         },
     }
@@ -836,14 +994,7 @@ fn scope_conditions(scope: &RuleScope, values: &mut ScopeValues) -> Vec<FWPM_FIL
     }
     if let Some(ports) = scope.ports {
         let condition = if ports.start == ports.end {
-            FWPM_FILTER_CONDITION0 {
-                fieldKey: FWPM_CONDITION_IP_REMOTE_PORT,
-                matchType: FWP_MATCH_EQUAL,
-                conditionValue: FWP_CONDITION_VALUE0 {
-                    r#type: FWP_UINT16,
-                    Anonymous: Value { uint16: ports.start },
-                },
-            }
+            port_condition(FWPM_CONDITION_IP_REMOTE_PORT, ports.start)
         } else {
             let bound = |port: u16| FWP_VALUE0 {
                 r#type: FWP_UINT16,
@@ -865,19 +1016,7 @@ fn scope_conditions(scope: &RuleScope, values: &mut ScopeValues) -> Vec<FWPM_FIL
         conditions.push(condition);
     }
     if let Some(protocol) = scope.protocol {
-        conditions.push(FWPM_FILTER_CONDITION0 {
-            fieldKey: FWPM_CONDITION_IP_PROTOCOL,
-            matchType: FWP_MATCH_EQUAL,
-            conditionValue: FWP_CONDITION_VALUE0 {
-                r#type: FWP_UINT8,
-                Anonymous: Value {
-                    uint8: match protocol {
-                        Protocol::Tcp => 6,
-                        Protocol::Udp => 17,
-                    },
-                },
-            },
-        });
+        conditions.push(protocol_condition(protocol));
     }
     conditions
 }
@@ -1101,6 +1240,78 @@ mod tests {
             assert_eq!(range.valueLow.r#type, FWP_BYTE_ARRAY16_TYPE);
             assert_eq!((*range.valueHigh.Anonymous.byteArray16).byteArray16[15], 2);
         }
+    }
+
+    #[test]
+    fn network_permits_beat_only_the_ask_mode_catch_all() {
+        const {
+            assert!(WEIGHT_NETWORK_PERMIT > WEIGHT_ASK_FALLBACK);
+            assert!(WEIGHT_NETWORK_PERMIT < WEIGHT_SEEDED_TRUST);
+            assert!(WEIGHT_NETWORK_PERMIT < WEIGHT_APP_RULE);
+            assert!(WEIGHT_NETWORK_PERMIT < WEIGHT_SCOPED_RULE);
+            assert!(WEIGHT_NETWORK_PERMIT < WEIGHT_THREAT_FEED);
+            // lockdown keeps ask mode, permits included, underneath it
+            assert!(WEIGHT_NETWORK_PERMIT < WEIGHT_LOCKDOWN);
+        }
+    }
+
+    #[test]
+    fn network_permits_are_labelled_apart_from_the_catch_alls() {
+        // adopted under a catch-all's label, a permit would count as a deny and
+        // keep the mode reported as on
+        assert!(![ASK_LABEL, LOCKDOWN_LABEL, FEED_LABEL].contains(&NETWORK_LABEL));
+    }
+
+    #[test]
+    fn network_permits_cover_dns_out_and_dhcp_both_ways() {
+        let permits: Vec<_> = NETWORK_PERMITS.iter().map(|p| (p.layer, p.protocol, p.local, p.remote)).collect();
+        assert_eq!(
+            permits,
+            [
+                (FWPM_LAYER_ALE_AUTH_CONNECT_V4, Protocol::Udp, None, 53),
+                (FWPM_LAYER_ALE_AUTH_CONNECT_V4, Protocol::Tcp, None, 53),
+                (FWPM_LAYER_ALE_AUTH_CONNECT_V6, Protocol::Udp, None, 53),
+                (FWPM_LAYER_ALE_AUTH_CONNECT_V6, Protocol::Tcp, None, 53),
+                (FWPM_LAYER_ALE_AUTH_CONNECT_V4, Protocol::Udp, Some(68), 67),
+                (FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4, Protocol::Udp, Some(68), 67),
+                (FWPM_LAYER_ALE_AUTH_CONNECT_V6, Protocol::Udp, Some(546), 547),
+                (FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6, Protocol::Udp, Some(546), 547),
+            ]
+        );
+    }
+
+    #[test]
+    fn every_network_permit_is_limited_to_one_app_protocol_and_port() {
+        // without the app condition any program could reach port 53
+        let mut blob = FWP_BYTE_BLOB::default();
+        for permit in &NETWORK_PERMITS {
+            let conditions = permit.conditions(&mut blob);
+            let find = |field: GUID| {
+                let mut found = conditions.iter().filter(|c| c.fieldKey == field);
+                let condition = found.next();
+                assert!(found.next().is_none(), "conditions on one field are ORed");
+                condition.inspect(|c| assert_eq!(c.matchType, FWP_MATCH_EQUAL))
+            };
+            let protocol = if permit.protocol == Protocol::Tcp { 6 } else { 17 };
+            unsafe {
+                let app = find(FWPM_CONDITION_ALE_APP_ID).unwrap();
+                assert_eq!(app.conditionValue.Anonymous.byteBlob, &raw mut blob);
+                let found = find(FWPM_CONDITION_IP_PROTOCOL).unwrap();
+                assert_eq!(found.conditionValue.Anonymous.uint8, protocol);
+                let remote = find(FWPM_CONDITION_IP_REMOTE_PORT).unwrap();
+                assert_eq!(remote.conditionValue.Anonymous.uint16, permit.remote);
+                let local = find(FWPM_CONDITION_IP_LOCAL_PORT).map(|c| c.conditionValue.Anonymous.uint16);
+                assert_eq!(local, permit.local);
+            }
+            assert_eq!(conditions.len(), 3 + usize::from(permit.local.is_some()));
+        }
+    }
+
+    #[test]
+    fn the_service_host_is_the_one_in_system32() {
+        let path = service_host_path().unwrap();
+        assert!(path.to_lowercase().ends_with("\\system32\\svchost.exe"), "{path}");
+        assert!(std::path::Path::new(&path).is_file(), "{path}");
     }
 
     #[test]
