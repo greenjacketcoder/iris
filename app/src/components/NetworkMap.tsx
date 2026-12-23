@@ -1,6 +1,9 @@
-import { createComputed, createEffect, createMemo, createSignal, For, Show } from "solid-js";
+import { createComputed, createEffect, createMemo, createSignal, For, lazy, Show, Suspense } from "solid-js";
 import { Key } from "@solid-primitives/keyed";
+import { persisted } from "../lib/persist";
 import world from "./world.json";
+
+const Globe = lazy(() => import("./Globe"));
 
 interface Destination {
   country?: string;
@@ -28,6 +31,7 @@ const offMap: Record<string, string> = {
 };
 
 export default function NetworkMap(props: { connections: Destination[] }) {
+  const [shape, setShape] = persisted<"flat" | "globe">("activity.map", "flat");
   const [selected, select] = createSignal("");
   const [hover, setHover] = createSignal("");
   const groups = createMemo(() => {
@@ -47,12 +51,13 @@ export default function NetworkMap(props: { connections: Destination[] }) {
   const names = createMemo(() => [...countries(), ...others()]);
   const local = () => count(thisPc) + count(localNetwork);
   const peak = createMemo(() => count(countries().find((n) => Object.hasOwn(world, n)) ?? ""));
-  const current = () => count(selected()) ? selected() : "";
+  const weight = (total: number) => Math.min(100, 45 + 55 * total / peak());
+  const current = createMemo(() => count(selected()) ? selected() : "");
   createEffect(() => {
     if (selected() && !count(selected())) select("");
     if (hover() && !count(hover())) setHover("");
   });
-  const focus = () => current() || hover();
+  const focus = createMemo(() => current() || hover());
   const toggle = (name: string) => {
     setHover("");
     select(current() === name ? "" : name);
@@ -94,23 +99,36 @@ export default function NetworkMap(props: { connections: Destination[] }) {
   return (
     <div class="network-map">
       <div class="map-plot">
-        <div class="map-caption">
-          {focus() || "All locations"} · {focus() ? count(focus()) : props.connections.length} active
-          {!focus() && local() ? ` · ${local()} local` : ""}
+        <div class="map-head">
+          <div class="map-caption">
+            {focus() || "All locations"} · {focus() ? count(focus()) : props.connections.length} active
+            {!focus() && local() ? ` · ${local()} local` : ""}
+          </div>
+          <div class="seg" role="group" aria-label="Map shape">
+            <button classList={{ on: shape() === "globe" }} aria-pressed={shape() === "globe"} onClick={() => setShape("globe")}>Globe</button>
+            <button classList={{ on: shape() !== "globe" }} aria-pressed={shape() !== "globe"} onClick={() => setShape("flat")}>Flat</button>
+          </div>
         </div>
-        <svg viewBox="0 0 2200 980" preserveAspectRatio="xMidYMid meet" aria-hidden="true" onMouseLeave={() => setHover("")}>
-          <For each={shapes}>{([name, d]) => {
-            const total = createMemo(() => count(name));
-            return <path d={d} fill-rule="evenodd"
-              classList={{ busy: !!total(), chosen: focus() === name }}
-              style={{ "--weight": total() ? (45 + 55 * total() / peak()) + "%" : "0%" }}
-              onMouseEnter={() => total() && setHover(name)}
-              onMouseLeave={() => setHover("")}
-              onClick={() => total() && toggle(name)}>
-              <title>{name} · {total()} active</title>
-            </path>;
-          }}</For>
-        </svg>
+        <Show when={shape() !== "globe"} fallback={
+          <Suspense fallback={<div class="globe">Loading globe…</div>}>
+            <Globe busy={countries().map((name) => [name, weight(count(name))])} focus={focus()} selected={current()}
+              onHover={setHover} onPick={toggle} />
+          </Suspense>
+        }>
+          <svg viewBox="0 0 2200 980" preserveAspectRatio="xMidYMid meet" aria-hidden="true" onMouseLeave={() => setHover("")}>
+            <For each={shapes}>{([name, d]) => {
+              const total = createMemo(() => count(name));
+              return <path d={d} fill-rule="evenodd"
+                classList={{ busy: !!total(), chosen: focus() === name }}
+                style={{ "--weight": total() ? weight(total()) + "%" : "0%" }}
+                onMouseEnter={() => total() && setHover(name)}
+                onMouseLeave={() => setHover("")}
+                onClick={() => total() && toggle(name)}>
+                <title>{name} · {total()} active</title>
+              </path>;
+            }}</For>
+          </svg>
+        </Show>
         <div class="map-key">Fewer <i /> More connections · Approximate locations</div>
       </div>
       <div class="map-list" ref={list} tabIndex={-1}>

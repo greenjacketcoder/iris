@@ -16,7 +16,7 @@ it("reuses only name order, preserving tie order, fresh samples, renames and sea
     app: "/fixture/" + String(i).padStart(2, "0"),
     name: i < 2 ? "00 tied" : null,
     installed: true,
-    last_seen: Date.now(),
+    last_seen: Date.now(), first_seen: 1,
   }));
   const [known, setKnown] = createSignal(seed);
   const sample: AppSample = {
@@ -103,7 +103,7 @@ it("keeps inventory, live and rule-only ties in order without leaking samples be
   const [apps, setApps] = createSignal([sample(ruled, false), sample(transient)]);
   vi.spyOn(engine, "apps").mockImplementation(apps);
   vi.spyOn(inventory, "knownApps").mockReturnValue([
-    { app: known, name: null, installed: true, last_seen: Date.now() },
+    { app: known, name: null, installed: true, last_seen: Date.now(), first_seen: 1 },
   ]);
   let blocked = ruled;
   vi.mocked(invoke).mockImplementation(async (name) => {
@@ -145,7 +145,7 @@ it("does not re-sort a quiet inventory but still crosses and reverses the inacti
   let now = cutoff - 1;
   vi.spyOn(Date, "now").mockImplementation(() => now);
   const known = {
-    app: "/inventory/editor", name: null, installed: true, last_seen: cutoff - 30 * 86_400_000,
+    app: "/inventory/editor", name: null, installed: true, last_seen: cutoff - 30 * 86_400_000, first_seen: 1,
   };
   const [apps, setApps] = createSignal<AppSample[]>([]);
   vi.spyOn(engine, "apps").mockImplementation(apps);

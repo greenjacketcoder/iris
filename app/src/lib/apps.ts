@@ -7,6 +7,7 @@ export interface KnownApp {
   app: string;
   name: string | null;
   last_seen: number;
+  first_seen: number;
   /// whether the executable is still on disk; a rule cannot be enforced without it
   installed: boolean;
 }
@@ -15,20 +16,25 @@ const [knownApps, setKnownApps] = createSignal<KnownApp[]>([]);
 export { knownApps };
 
 // built once per apps read, so a name per row is a lookup rather than a scan
-const namesByKey = createRoot(() =>
+const appsByKey = createRoot(() =>
   createMemo(() => {
-    const names = new Map<string, string | null>();
+    const byKey = new Map<string, KnownApp>();
     for (const app of knownApps()) {
       const key = pathKey(app.app);
-      if (!names.has(key)) names.set(key, app.name);
+      if (!byKey.has(key)) byKey.set(key, app);
     }
-    return names;
+    return byKey;
   }),
 );
 
 /// the name an app shows under, from its version info when the engine has seen it
 export function appName(path: string): string {
-  return namesByKey().get(pathKey(path)) ?? fileName(path);
+  return appsByKey().get(pathKey(path))?.name ?? fileName(path);
+}
+
+/// when Iris first saw the app on the network, if its inventory has been read
+export function firstSeen(path: string): number | undefined {
+  return appsByKey().get(pathKey(path))?.first_seen;
 }
 
 // A newer read supersedes the old one. Remember successful removals only

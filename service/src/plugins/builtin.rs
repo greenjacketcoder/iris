@@ -46,6 +46,8 @@ const BUNDLED_COUNTRY: &[u8] = include_bytes!(concat!(
     "/../app/src-ceri/resources/geo/dbip-country.mmdb"
 ));
 
+pub(super) const GEO_ID: &str = "iris.geo";
+
 /// labels public endpoints with their country from DB-IP Country Lite
 /// (CC-BY-4.0). All lookups are offline.
 pub struct Geo {
@@ -144,7 +146,7 @@ impl Default for Geo {
 
 impl Enricher for Geo {
     fn id(&self) -> &str {
-        "iris.geo"
+        GEO_ID
     }
 
     fn targets(&self) -> &[TargetKind] {
@@ -286,6 +288,11 @@ mod geo_tests {
         let geo = Geo::from_path(None);
         let sample = EnrichTarget::Endpoint("8.8.8.8".parse().unwrap());
         assert_eq!(geo.enrich(&sample)[0].key, "geo.country");
+        let mut registry = super::super::registry::EnrichmentRegistry::new();
+        assert_eq!(registry.country("8.8.8.8".parse().unwrap()), None);
+        registry.register(Box::new(geo));
+        assert!(registry.country("8.8.8.8".parse().unwrap()).is_some());
+        assert_eq!(registry.country("192.168.1.2".parse().unwrap()), None);
     }
 
     #[test]

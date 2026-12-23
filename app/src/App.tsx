@@ -1,11 +1,12 @@
-import { createEffect, createSignal, For, on, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { createEffect, createSignal, on, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { Key } from "@solid-primitives/keyed";
 import { invoke, listen } from "./lib/host";
 import { logUnlessOffline } from "./lib/errors";
 import { Titlebar } from "./components/Titlebar";
 import { Icon } from "./components/Icon";
 import { createTheme } from "./lib/theme";
 import { persisted } from "./lib/persist";
-import { activityExpanded, engine, initEngine, serviceOffer, setTickCadence } from "./lib/engine";
+import { activityExpanded, engine, engineTask, initEngine, serviceOffer, setEngineTask, setTickCadence } from "./lib/engine";
 import { initAlerts, refreshAlerts, unackedCount } from "./lib/alerts";
 import { initQuota } from "./lib/quota";
 import { Protect } from "./tabs/Protect";
@@ -19,6 +20,7 @@ import { Plugins } from "./tabs/Plugins";
 import { Settings } from "./tabs/Settings";
 import { PanelView } from "./components/PanelView";
 import { DrillPanel } from "./components/DrillPanel";
+import { RestoreInternet } from "./components/RestoreInternet";
 import { closeDrill } from "./lib/drill";
 import { panelPlugins, refreshPlugins } from "./lib/plugins";
 
@@ -55,12 +57,20 @@ export function App() {
       id: `panel:${p.id}`,
       label: p.name,
       icon: "plug",
-      view: () => <PanelView id={p.id} name={p.name} />,
+      view: () => <PanelView id={p.id} name={current().label} />,
     }));
     const base = TABS.slice(0, -1);
     return [...base, ...dynamic, TABS[TABS.length - 1]];
   };
   const current = () => allTabs().find((t) => t.id === tab()) ?? TABS[0];
+  // the open plugin's tab went away: stay on the tab shown instead, even if the
+  // plugin comes back, and give it the focus if that went away too
+  createEffect(() => {
+    const id = current().id;
+    if (tab() === id) return;
+    setTab(id);
+    if (document.activeElement === document.body) document.getElementById(tabId(id))?.focus();
+  });
   const moveTabFocus = (event: KeyboardEvent, id: string) => {
     const tabs = allTabs();
     const index = tabs.findIndex((t) => t.id === id);
@@ -113,7 +123,6 @@ export function App() {
 
   // offer to install the background service if the engine stays unreachable
   const [offerInstall, setOfferInstall] = createSignal(false);
-  const [installing, setInstalling] = createSignal(false);
   const [installError, setInstallError] = createSignal<string>();
   const offer = () => serviceOffer(engine.online(), engine.version(), engine.mismatch(), __APP_VERSION__);
   createEffect(() => {
@@ -169,7 +178,7 @@ export function App() {
     setResetting(false);
   };
   const installService = async () => {
-    setInstalling(true);
+    setEngineTask("install");
     setInstallError(undefined);
     try {
       await invoke("install_service");
@@ -177,7 +186,7 @@ export function App() {
     } catch (error) {
       setInstallError(String(error));
     }
-    setInstalling(false);
+    setEngineTask("");
   };
 
   return (
@@ -190,39 +199,42 @@ export function App() {
       />
 
       <nav class="bar tabs" role="tablist" aria-label="sections" aria-orientation="horizontal">
-        <For each={allTabs()}>
+        {/* keyed by id: reading the plugin list again brings new objects */}
+        <Key each={allTabs()} by="id">
           {(t) => (
             <button
-              id={tabId(t.id)}
+              id={tabId(t().id)}
               class="tab"
-              classList={{ on: tab() === t.id }}
+              classList={{ on: tab() === t().id }}
               role="tab"
-              aria-selected={tab() === t.id}
-              aria-controls={panelId(t.id)}
-              tabindex={tab() === t.id ? 0 : -1}
-              onClick={() => setTab(t.id)}
-              onKeyDown={(event) => moveTabFocus(event, t.id)}
+              aria-selected={tab() === t().id}
+              aria-controls={panelId(t().id)}
+              tabindex={tab() === t().id ? 0 : -1}
+              onClick={() => setTab(t().id)}
+              onKeyDown={(event) => moveTabFocus(event, t().id)}
             >
-              <Icon name={t.icon} class="ti" />
-              {t.label}
-              <Show when={t.id === "alerts" && unackedCount() > 0}>
+              <Icon name={t().icon} class="ti" />
+              {t().label}
+              <Show when={t().id === "alerts" && unackedCount() > 0}>
                 <span class="badge">{unackedCount()}</span>
               </Show>
             </button>
           )}
-        </For>
+        </Key>
       </nav>
 
       <Show when={offerInstall()}>
-        <div class="install-banner">
+        <div class="install-banner offer">
           <Icon name="shield" />
-          <span>
+          <span class="grow">
             {installError() ?? offer()?.message}
           </span>
-          <span class="grow" />
-          <button class="btn" onClick={installService} disabled={installing()}>
-            {installing() ? "Installing…" : "Install service"}
+          <button class="btn" onClick={installService} disabled={!!engineTask()}>
+            {engineTask() === "install" ? "Installing…" : "Install service"}
           </button>
+          <Show when={!engine.online()}>
+            <RestoreInternet startLabel="Install service" />
+          </Show>
         </div>
       </Show>
 
@@ -256,18 +268,21 @@ export function App() {
       </Show>
 
       <main class="content">
-        <Show when={current()} keyed>
-          {(t) => (
-            <div
-              id={panelId(t.id)}
-              class="view"
-              role="tabpanel"
-              aria-labelledby={tabId(t.id)}
-              tabindex={0}
-            >
-              <t.view />
-            </div>
-          )}
+        <Show when={current().id} keyed>
+          {(id) => {
+            const t = current();
+            return (
+              <div
+                id={panelId(id)}
+                class="view"
+                role="tabpanel"
+                aria-labelledby={tabId(id)}
+                tabindex={0}
+              >
+                <t.view />
+              </div>
+            );
+          }}
         </Show>
       </main>
 

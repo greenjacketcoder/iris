@@ -1,4 +1,4 @@
-use crate::model::{AdapterKind, AdapterSample, ByteCounts};
+use crate::model::{AdapterKind, AdapterSample, ByteCounts, Protocol};
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap};
 use std::net::IpAddr;
@@ -16,13 +16,14 @@ pub struct PidSample {
     pub total: ByteCounts,
 }
 
-/// bytes one app exchanged with one remote address through one local port over
+/// bytes one app exchanged with one remote address through one local TCP or UDP port over
 /// a sample window, and the per-second rate they make
 #[derive(Debug, Clone, PartialEq)]
 pub struct RemoteBytes {
     pub path: String,
     pub remote: IpAddr,
     pub local_port: u16,
+    pub protocol: Protocol,
     pub bytes: ByteCounts,
     pub rate: ByteCounts,
 }
@@ -51,8 +52,8 @@ pub struct Aggregator {
     /// lists kinds stably
     adapters: BTreeMap<AdapterKind, KindAccum>,
     /// this window's bytes per app path, then per (remote address, local
-    /// port); emptied every flush
-    remotes: HashMap<String, HashMap<(IpAddr, u16), ByteCounts>>,
+    /// port, protocol); emptied every flush
+    remotes: HashMap<String, HashMap<(IpAddr, u16, Protocol), ByteCounts>>,
     /// DNS lookups per (app path, host) since the last [`Aggregator::take_lookups`]
     lookups: HashMap<(String, String), u64>,
     /// (app path, host) pairs new to `lookups` since the last
@@ -138,12 +139,12 @@ impl Aggregator {
 
     /// attribute bytes already passed to [`Aggregator::record`] to the remote
     /// address and local port they were exchanged through
-    pub fn record_remote(&mut self, path: &str, remote: IpAddr, local_port: u16, sent: u64, recv: u64) {
+    pub fn record_remote(&mut self, path: &str, remote: IpAddr, local_port: u16, protocol: Protocol, sent: u64, recv: u64) {
         if sent == 0 && recv == 0 {
             return;
         }
         let delta = ByteCounts { sent, recv };
-        let key = (remote, local_port);
+        let key = (remote, local_port, protocol);
         if let Some(by_remote) = self.remotes.get_mut(path) {
             by_remote.entry(key).or_default().add(delta);
         } else {
@@ -234,13 +235,14 @@ impl Aggregator {
         let mut remotes = Vec::with_capacity(count);
         for (mut path, by_remote) in self.remotes.drain() {
             let mut rows = by_remote.into_iter();
-            while let Some(((remote, local_port), bytes)) = rows.next() {
+            while let Some(((remote, local_port, protocol), bytes)) = rows.next() {
                 // The last row can take the map key. A single remote needs no clone.
                 let path = if rows.len() == 0 { std::mem::take(&mut path) } else { path.clone() };
                 remotes.push(RemoteBytes {
                     path,
                     remote,
                     local_port,
+                    protocol,
                     bytes,
                     rate: ByteCounts { sent: per_sec(bytes.sent), recv: per_sec(bytes.recv) },
                 });
@@ -285,11 +287,11 @@ mod tests {
         let mut agg = Aggregator::new(t0);
         let dns: IpAddr = "1.1.1.1".parse().unwrap();
         let cdn: IpAddr = "203.0.113.5".parse().unwrap();
-        agg.record_remote("c:/x.exe", dns, 5000, 10, 20);
-        agg.record_remote("c:/x.exe", dns, 5000, 5, 0);
-        agg.record_remote("c:/x.exe", dns, 5001, 1, 1);
-        agg.record_remote("c:/x.exe", cdn, 5002, 0, 900);
-        agg.record_remote("c:/y.exe", dns, 5000, 0, 0);
+        agg.record_remote("c:/x.exe", dns, 5000, Protocol::Tcp, 10, 20);
+        agg.record_remote("c:/x.exe", dns, 5000, Protocol::Tcp, 5, 0);
+        agg.record_remote("c:/x.exe", dns, 5001, Protocol::Tcp, 1, 1);
+        agg.record_remote("c:/x.exe", cdn, 5002, Protocol::Tcp, 0, 900);
+        agg.record_remote("c:/y.exe", dns, 5000, Protocol::Tcp, 0, 0);
         let mut remotes = agg.flush(at(t0, 500)).remotes;
         remotes.sort_by_key(|r| r.bytes.total());
         assert_eq!(remotes.len(), 3);
@@ -305,8 +307,8 @@ mod tests {
         let t0 = Instant::now();
         let mut agg = Aggregator::new(t0);
         let dns: IpAddr = "1.1.1.1".parse().unwrap();
-        agg.record_remote("c:/x.exe", dns, 5000, 10, 0);
-        agg.record_remote("c:/y.exe", dns, 5000, 0, 7);
+        agg.record_remote("c:/x.exe", dns, 5000, Protocol::Tcp, 10, 0);
+        agg.record_remote("c:/y.exe", dns, 5000, Protocol::Tcp, 0, 7);
         let mut remotes = agg.flush(at(t0, 1000)).remotes;
         remotes.sort_by(|a, b| a.path.cmp(&b.path));
         assert_eq!(remotes.len(), 2);
@@ -322,11 +324,11 @@ mod tests {
         let mut agg = Aggregator::new(start);
         let remote: IpAddr = "2001:db8::1".parse().unwrap();
         for port in 5000..5003 {
-            agg.record_remote("multi.exe", remote, port, 1, 2);
-            agg.record_remote("multi.exe", remote, port, 3, 5);
+            agg.record_remote("multi.exe", remote, port, Protocol::Tcp, 1, 2);
+            agg.record_remote("multi.exe", remote, port, Protocol::Tcp, 3, 5);
         }
-        agg.record_remote("single.exe", remote, 5000, 8, 13);
-        agg.record_remote("other.exe", remote, 5000, 21, 34);
+        agg.record_remote("single.exe", remote, 5000, Protocol::Tcp, 8, 13);
+        agg.record_remote("other.exe", remote, 5000, Protocol::Tcp, 21, 34);
         let keys: Vec<_> = agg.remotes.keys().map(|path| path.as_ptr()).collect();
 
         let rows = agg.flush(at(start, 500)).remotes;
@@ -351,9 +353,9 @@ mod tests {
         let t0 = Instant::now();
         let mut agg = Aggregator::new(t0);
         let dns: IpAddr = "1.1.1.1".parse().unwrap();
-        agg.record_remote("c:/x.exe", dns, 5000, 10, 20);
+        agg.record_remote("c:/x.exe", dns, 5000, Protocol::Tcp, 10, 20);
         assert_eq!(agg.flush(at(t0, 1000)).remotes.len(), 1);
-        agg.record_remote("c:/x.exe", dns, 5000, 3, 4);
+        agg.record_remote("c:/x.exe", dns, 5000, Protocol::Tcp, 3, 4);
         let remotes = agg.flush(at(t0, 2000)).remotes;
         assert_eq!(remotes.len(), 1);
         assert_eq!(remotes[0].bytes, ByteCounts { sent: 3, recv: 4 });

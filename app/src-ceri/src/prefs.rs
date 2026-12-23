@@ -2,7 +2,7 @@
 //! so they hold from boot, before (or without) the main window ever opening
 
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -110,18 +110,35 @@ pub fn update(change: impl FnOnce(&mut HostPrefs)) {
     let Some(path) = path() else {
         return;
     };
-    let saved = path
-        .parent()
-        .map_or(Ok(()), std::fs::create_dir_all)
-        .and_then(|()| std::fs::write(&path, serde_json::to_vec(&*prefs).unwrap_or_default()));
-    if let Err(error) = saved {
+    if let Err(error) = write(&path, &prefs) {
         tracing::warn!("could not save host preferences: {error}");
     }
 }
 
+/// change a setting only if it can be saved; the error is for the settings page
+pub fn save(change: impl FnOnce(&mut HostPrefs)) -> Result<(), String> {
+    let path = path().ok_or("no settings folder was found")?;
+    save_to(&path, &mut STATE.0.lock().unwrap_or_else(|error| error.into_inner()), change)
+}
+
+fn save_to(path: &Path, prefs: &mut HostPrefs, change: impl FnOnce(&mut HostPrefs)) -> Result<(), String> {
+    let mut next = *prefs;
+    change(&mut next);
+    write(path, &next).map_err(|error| error.to_string())?;
+    *prefs = next;
+    Ok(())
+}
+
+fn write(path: &Path, prefs: &HostPrefs) -> std::io::Result<()> {
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    std::fs::write(path, serde_json::to_vec(prefs)?)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{HostPrefs, InfoCards};
+    use super::{save_to, HostPrefs, InfoCards};
 
     #[test]
     fn missing_fields_keep_their_defaults() {
@@ -129,5 +146,22 @@ mod tests {
             serde_json::from_str(r#"{"tray_graph":false,"info_cards":{"new_app":false}}"#).unwrap();
         let info_cards = InfoCards { new_app: false, ..InfoCards::default() };
         assert_eq!(prefs, HostPrefs { tray_graph: false, info_cards, ..HostPrefs::default() });
+    }
+
+    #[test]
+    fn a_setting_changes_only_once_it_is_saved() {
+        let folder = std::env::temp_dir().join(format!("iris-prefs-{}", std::process::id()));
+        let path = folder.join("host-prefs.json");
+        let mut prefs = HostPrefs::default();
+        // a file where the folder should be, so the save fails
+        std::fs::write(&folder, "").unwrap();
+        assert!(save_to(&path, &mut prefs, |prefs| prefs.tray_graph = false).is_err());
+        assert!(prefs.tray_graph);
+
+        std::fs::remove_file(&folder).unwrap();
+        save_to(&path, &mut prefs, |prefs| prefs.tray_graph = false).unwrap();
+        assert!(!prefs.tray_graph);
+        assert_eq!(serde_json::from_slice::<HostPrefs>(&std::fs::read(&path).unwrap()).unwrap(), prefs);
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 }

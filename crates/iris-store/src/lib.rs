@@ -15,6 +15,7 @@ use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::Path;
 
+mod connections;
 mod history;
 pub use history::HistorySearch;
 
@@ -196,7 +197,7 @@ CREATE TABLE IF NOT EXISTS settings (
 const HOST_USAGE_LIMIT: i64 = 500;
 
 /// bump when the schema changes; drives the migration ladder in [`Store::migrate`]
-const SCHEMA_VERSION: i64 = 14;
+const SCHEMA_VERSION: i64 = 15;
 
 const USAGE_UPSERT: &str = "INSERT INTO usage(path, bucket, sent, recv) VALUES (?1, ?2, ?3, ?4)
      ON CONFLICT(path, bucket) DO UPDATE SET sent = sent + ?3, recv = recv + ?4";
@@ -210,19 +211,18 @@ const HOST_USAGE_UPSERT: &str =
 pub struct Store {
     conn: Connection,
     unwritten: RefCell<Unwritten>,
+    connections: RefCell<connections::ConnectionLog>,
     /// per app, the last_seen and name the inventory row was last known to
     /// hold, so an online app needs no read each tick between its once-a-minute
     /// writes. dropped for an app whose row is written or deleted elsewhere
     seen: RefCell<HashMap<String, (i64, Option<String>)>>,
 }
 
-/// bytes counted into usage rows that already exist but not written yet.
-/// a row's first bytes go in with the tick that brings them, so a new app or
-/// host lands atomically with its inventory; later ticks only add to the
-/// counts here, and the counts reach SQLite once the minute ends, before a
-/// read of the usage tables (usage_bytes adds them instead), or when the
-/// store closes. a machine with steady traffic then writes each row once a
-/// minute instead of once a second
+/// bytes counted but not written yet. app and adapter counts go to SQLite in
+/// one transaction once their minute ends, together with the hosts first seen
+/// during it; a host's later counts wait until its hour ends. a read of the
+/// usage tables (except usage_bytes, which adds the counts instead) and
+/// closing the store write everything early
 #[derive(Default)]
 struct Unwritten {
     /// the minute bucket of the app and adapter rows below
@@ -231,7 +231,27 @@ struct Unwritten {
     adapters: HashMap<&'static str, (i64, i64)>,
     /// the hour bucket of the host rows below, by app then host
     hour: i64,
-    hosts: HashMap<String, HashMap<String, (i64, i64)>>,
+    hosts: HashMap<String, HashMap<String, HostCounts>>,
+}
+
+#[derive(Default)]
+struct HostCounts {
+    bytes: (i64, i64),
+    /// this hour's row is in SQLite, so only `bytes` is missing from it
+    stored: bool,
+}
+
+/// which of the held host rows a write takes
+#[derive(Clone, Copy, PartialEq)]
+enum HostRows {
+    New,
+    All,
+}
+
+impl HostCounts {
+    fn due(&self, rows: HostRows) -> bool {
+        self.bytes != (0, 0) && (rows == HostRows::All || !self.stored)
+    }
 }
 
 /// whether an online app's inventory row was written within the last-seen
@@ -252,73 +272,52 @@ fn add_bytes(counts: &mut (i64, i64), sent: u64, recv: u64) {
 }
 
 impl Unwritten {
-    fn counts(&self) -> impl Iterator<Item = &(i64, i64)> {
-        self.usage
-            .values()
-            .chain(self.adapters.values())
-            .chain(self.hosts.values().flat_map(HashMap::values))
+    fn due_hosts(&self, rows: HostRows) -> impl Iterator<Item = (&String, &String, &HostCounts)> {
+        self.hosts
+            .iter()
+            .flat_map(|(path, hosts)| hosts.iter().map(move |(host, counts)| (path, host, counts)))
+            .filter(move |(_, _, counts)| counts.due(rows))
     }
 
-    fn is_empty(&self) -> bool {
-        self.counts().all(|counts| *counts == (0, 0))
+    fn is_empty(&self, rows: HostRows) -> bool {
+        self.usage.is_empty() && self.adapters.is_empty() && self.due_hosts(rows).next().is_none()
     }
 
-    fn write(&self, conn: &Connection) -> rusqlite::Result<()> {
-        fn unwritten<K>((_, counts): &(K, &(i64, i64))) -> bool {
-            **counts != (0, 0)
-        }
-        let mut usage = self.usage.iter().filter(unwritten).peekable();
-        if usage.peek().is_some() {
+    fn write(&self, conn: &Connection, rows: HostRows) -> rusqlite::Result<()> {
+        if !self.usage.is_empty() {
             let mut statement = conn.prepare_cached(USAGE_UPSERT)?;
-            for (path, (sent, recv)) in usage {
+            for (path, (sent, recv)) in &self.usage {
                 statement.execute(params![path, self.minute, sent, recv])?;
             }
         }
-        let mut adapters = self.adapters.iter().filter(unwritten).peekable();
-        if adapters.peek().is_some() {
+        if !self.adapters.is_empty() {
             let mut statement = conn.prepare_cached(ADAPTER_USAGE_UPSERT)?;
-            for (kind, (sent, recv)) in adapters {
+            for (kind, (sent, recv)) in &self.adapters {
                 statement.execute(params![kind, self.minute, sent, recv])?;
             }
         }
-        let mut hosts = self
-            .hosts
-            .iter()
-            .flat_map(|(path, hosts)| hosts.iter().map(move |host| (path, host)))
-            .filter(|(_, host)| unwritten(host))
-            .peekable();
+        let mut hosts = self.due_hosts(rows).peekable();
         if hosts.peek().is_some() {
             let mut statement = conn.prepare_cached(HOST_USAGE_UPSERT)?;
-            for (path, (host, (sent, recv))) in hosts {
+            for (path, host, counts) in hosts {
+                let (sent, recv) = counts.bytes;
                 statement.execute(params![path, host, self.hour, sent, recv])?;
             }
         }
         Ok(())
     }
 
-    /// everything held so far is now in SQLite
-    fn written(&mut self) {
-        for counts in self
-            .usage
-            .values_mut()
-            .chain(self.adapters.values_mut())
-            .chain(self.hosts.values_mut().flat_map(HashMap::values_mut))
-        {
-            *counts = (0, 0);
-        }
-    }
-
-    /// start gathering for a new minute once the last one is written; host
-    /// rows stay known until their hour ends
-    fn roll(&mut self, minute: i64) {
-        self.written();
-        self.minute = minute;
+    /// what [`Self::write`] wrote is now in SQLite
+    fn written(&mut self, rows: HostRows) {
         self.usage.clear();
         self.adapters.clear();
-        let hour = Granularity::Hour.bucket_start(minute as u64) as i64;
-        if hour != self.hour {
-            self.hour = hour;
-            self.hosts.clear();
+        for counts in self.hosts.values_mut().flat_map(HashMap::values_mut) {
+            if counts.due(rows) {
+                *counts = HostCounts {
+                    bytes: (0, 0),
+                    stored: true,
+                };
+            }
         }
     }
 }
@@ -435,6 +434,7 @@ impl Store {
         let store = Store {
             conn,
             unwritten: RefCell::default(),
+            connections: RefCell::default(),
             seen: RefCell::default(),
         };
         store.migrate()?;
@@ -454,6 +454,7 @@ impl Store {
     /// skip the full integrity check
     pub fn close(&self) {
         self.write_unwritten();
+        self.write_connections();
         if let Some(path) = self.conn.path().filter(|path| !path.is_empty()) {
             let _ = std::fs::remove_file(running_marker(Path::new(path)));
         }
@@ -468,6 +469,7 @@ impl Store {
         let store = Store {
             conn: Connection::open_in_memory()?,
             unwritten: RefCell::default(),
+            connections: RefCell::default(),
             seen: RefCell::default(),
         };
         store.migrate()?;
@@ -571,6 +573,9 @@ impl Store {
         if version < 14 {
             self.conn.execute_batch(SCHEMA_V14_HISTORY)?;
         }
+        if version < 15 {
+            self.conn.execute_batch(connections::SCHEMA_V15_CONNECTIONS)?;
+        }
         if version < SCHEMA_VERSION {
             self.conn
                 .pragma_update(None, "user_version", SCHEMA_VERSION)?;
@@ -602,7 +607,7 @@ impl Store {
     pub fn list_apps(&self) -> Vec<KnownApp> {
         let mut statement = match self
             .conn
-            .prepare("SELECT path, name, last_seen FROM apps ORDER BY last_seen DESC")
+            .prepare("SELECT path, name, last_seen, first_seen FROM apps ORDER BY last_seen DESC")
         {
             Ok(statement) => statement,
             Err(_) => return Vec::new(),
@@ -615,6 +620,7 @@ impl Store {
                     app: AppId::from_path(&path),
                     name: row.get(1)?,
                     last_seen: row.get::<_, i64>(2)? as u64,
+                    first_seen: row.get::<_, i64>(3)? as u64,
                 })
             })
             .map(|rows| rows.flatten().collect())
@@ -694,11 +700,14 @@ impl Store {
             Ok(apps) => apps,
             Err(error) => {
                 tracing::warn!("could not record monitor tick: {error}");
-                // a failed write of the last minute's counts must not block
-                // every later tick, so they go with the failed transaction
+                // the ended minute's counts stay for the next ticks to write
+                // again, but only for a minute, so a write that keeps failing
+                // does not block every later tick
                 let unwritten = self.unwritten.get_mut();
-                if unwritten.minute != minute {
+                let next = unwritten.minute + Granularity::Minute.width_ms() as i64;
+                if minute != unwritten.minute && minute != next {
                     *unwritten = Unwritten::default();
+                    *self.connections.get_mut() = connections::ConnectionLog::default();
                 }
                 Vec::new()
             }
@@ -713,20 +722,17 @@ impl Store {
     ) -> rusqlite::Result<Vec<AppId>> {
         let unwritten = self.unwritten.get_mut();
         let ended = unwritten.minute != minute;
-        // A quiet tick can still contain idle adapters and offline processes
-        // in their grace period. None of those rows touch the database.
-        let (adapters_known, adapters_new): (Vec<&iris_core::AdapterSample>, Vec<_>) = tick
-            .adapters
-            .iter()
-            .filter(|a| a.rate_sent != 0 || a.rate_recv != 0)
-            .partition(|a| !ended && unwritten.adapters.contains_key(a.kind.as_str()));
-        let (traffic_known, traffic_new): (Vec<&iris_core::AppSample>, Vec<_>) = tick
-            .apps
-            .iter()
-            .filter(|a| a.rate_sent != 0 || a.rate_recv != 0)
-            .partition(|a| !ended && unwritten.usage.contains_key(a.app.as_str()));
+        let hour = Granularity::Hour.bucket_start(minute as u64) as i64;
+        let hosts = if hour == unwritten.hour { HostRows::New } else { HostRows::All };
+        let connections = self.connections.get_mut();
         let seen = self.seen.get_mut();
-        let stale_before = tick.at_ms.saturating_sub(LAST_SEEN_WRITE_INTERVAL_MS) as i64;
+        // refresh every online app with the minute's own write, or each keeps
+        // to the second it was first seen at and commits alone
+        let stale_before = if ended {
+            minute - 1
+        } else {
+            tick.at_ms.saturating_sub(LAST_SEEN_WRITE_INTERVAL_MS) as i64
+        };
         // an online app written within the minute, under the same name, needs
         // neither a read nor the write lock this tick
         let mut online = tick
@@ -734,42 +740,22 @@ impl Store {
             .iter()
             .filter(|a| a.online && !seen_recently(seen, a, stale_before))
             .peekable();
-        let flush = ended && !unwritten.is_empty();
+        let flush = ended && !unwritten.is_empty(hosts);
+        let flush_connections = ended && connections.is_due(hosts, tick.at_ms);
         let mut noted: Vec<(String, (i64, Option<String>))> = Vec::new();
 
         let mut fresh = Vec::new();
-        if flush || !adapters_new.is_empty() || !traffic_new.is_empty() || online.peek().is_some() {
+        if flush || flush_connections || online.peek().is_some() {
             // A tick with only online apps may read before its first write.
             // Reserve the writer up front rather than upgrading a WAL snapshot.
             let transaction = self
                 .conn
                 .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             if flush {
-                unwritten.write(&transaction)?;
+                unwritten.write(&transaction, hosts)?;
             }
-
-            if !adapters_new.is_empty() {
-                let mut statement = transaction.prepare_cached(ADAPTER_USAGE_UPSERT)?;
-                for adapter in &adapters_new {
-                    statement.execute(params![
-                        adapter.kind.as_str(),
-                        minute,
-                        adapter.rate_sent as i64,
-                        adapter.rate_recv as i64
-                    ])?;
-                }
-            }
-
-            if !traffic_new.is_empty() {
-                let mut statement = transaction.prepare_cached(USAGE_UPSERT)?;
-                for app in &traffic_new {
-                    statement.execute(params![
-                        app.app.as_str(),
-                        minute,
-                        app.rate_sent as i64,
-                        app.rate_recv as i64
-                    ])?;
-                }
+            if flush_connections {
+                connections.write(&transaction, hosts, tick.at_ms)?;
             }
 
             if online.peek().is_some() {
@@ -818,23 +804,26 @@ impl Store {
         seen.extend(noted);
 
         if ended {
-            unwritten.roll(minute);
-        }
-        for adapter in adapters_new {
-            unwritten.adapters.insert(adapter.kind.as_str(), (0, 0));
-        }
-        for adapter in adapters_known {
-            if let Some(counts) = unwritten.adapters.get_mut(adapter.kind.as_str()) {
-                add_bytes(counts, adapter.rate_sent, adapter.rate_recv);
+            connections.written(hosts, tick.at_ms);
+            unwritten.written(hosts);
+            unwritten.minute = minute;
+            if hosts == HostRows::All {
+                unwritten.hour = hour;
+                unwritten.hosts.clear();
             }
         }
-        for app in traffic_new {
-            unwritten.usage.insert(app.app.0.clone(), (0, 0));
+        // a quiet tick can still contain idle adapters and offline processes
+        // in their grace period, and none of those make a row
+        for adapter in tick.adapters.iter().filter(|a| a.rate_sent != 0 || a.rate_recv != 0) {
+            let counts = unwritten.adapters.entry(adapter.kind.as_str()).or_default();
+            add_bytes(counts, adapter.rate_sent, adapter.rate_recv);
         }
-        for app in traffic_known {
-            if let Some(counts) = unwritten.usage.get_mut(app.app.as_str()) {
-                add_bytes(counts, app.rate_sent, app.rate_recv);
-            }
+        for app in tick.apps.iter().filter(|a| a.rate_sent != 0 || a.rate_recv != 0) {
+            let counts = match unwritten.usage.get_mut(app.app.as_str()) {
+                Some(counts) => counts,
+                None => unwritten.usage.entry(app.app.0.clone()).or_default(),
+            };
+            add_bytes(counts, app.rate_sent, app.rate_recv);
         }
         Ok(fresh)
     }
@@ -845,81 +834,42 @@ impl Store {
         if self.unwritten.get_mut().hour != hour {
             self.write_unwritten();
             let unwritten = self.unwritten.get_mut();
+            // that write failed, and the next tick tries it again
+            if !unwritten.is_empty(HostRows::All) {
+                return;
+            }
             unwritten.hour = hour;
             unwritten.hosts.clear();
         }
-        let unwritten = self.unwritten.get_mut();
-        let (known, new): (Vec<&HostUsage>, Vec<_>) = rows
-            .iter()
-            .filter(|row| row.bytes.total() != 0)
-            .partition(|row| {
-                unwritten
-                    .hosts
-                    .get(row.app.as_str())
-                    .is_some_and(|hosts| hosts.contains_key(&row.host))
-            });
-        if !new.is_empty() {
-            let result = (|| -> rusqlite::Result<()> {
-                let transaction = self.conn.transaction()?;
-                {
-                    let mut statement = transaction.prepare_cached(HOST_USAGE_UPSERT)?;
-                    for row in &new {
-                        statement.execute(params![
-                            row.app.as_str(),
-                            row.host,
-                            hour,
-                            row.bytes.sent as i64,
-                            row.bytes.recv as i64
-                        ])?;
-                    }
-                }
-                transaction.commit()
-            })();
-            if let Err(error) = result {
-                tracing::warn!("could not record host usage: {error}");
-                return;
-            }
-            for row in new {
-                unwritten
-                    .hosts
-                    .entry(row.app.0.clone())
-                    .or_default()
-                    .insert(row.host.clone(), (0, 0));
-            }
-        }
-        for row in known {
-            if let Some(counts) = unwritten
-                .hosts
-                .get_mut(row.app.as_str())
-                .and_then(|hosts| hosts.get_mut(&row.host))
-            {
-                add_bytes(counts, row.bytes.sent, row.bytes.recv);
-            }
+        let hosts = &mut self.unwritten.get_mut().hosts;
+        for row in rows.iter().filter(|row| row.bytes.total() != 0) {
+            let app = match hosts.get_mut(row.app.as_str()) {
+                Some(app) => app,
+                None => hosts.entry(row.app.0.clone()).or_default(),
+            };
+            let counts = match app.get_mut(&row.host) {
+                Some(counts) => counts,
+                None => app.entry(row.host.clone()).or_default(),
+            };
+            add_bytes(&mut counts.bytes, row.bytes.sent, row.bytes.recv);
         }
     }
 
     /// write the usage counts gathered since the last write. reads call this
-    /// first, so they always see every byte recorded
+    /// first, so they always see every byte recorded. what could not be written
+    /// stays held for the next try
     pub fn write_unwritten(&self) {
         let mut unwritten = self.unwritten.borrow_mut();
-        if unwritten.is_empty() {
+        if unwritten.is_empty(HostRows::All) {
             return;
         }
         let result = self.conn.unchecked_transaction().and_then(|transaction| {
-            unwritten.write(&transaction)?;
+            unwritten.write(&transaction, HostRows::All)?;
             transaction.commit()
         });
         match result {
-            Ok(()) => unwritten.written(),
-            Err(error) => {
-                tracing::warn!("could not write usage: {error}");
-                let (minute, hour) = (unwritten.minute, unwritten.hour);
-                *unwritten = Unwritten {
-                    minute,
-                    hour,
-                    ..Unwritten::default()
-                };
-            }
+            Ok(()) => unwritten.written(HostRows::All),
+            Err(error) => tracing::warn!("could not write usage: {error}"),
         }
     }
 
@@ -1024,6 +974,30 @@ impl Store {
                 Ok(result)
             })
             .unwrap_or_default()
+    }
+
+    /// go over each app and host that exchanged data in the hours from `from_ms`
+    /// up to `to_ms`, with the bytes sent. an app's hosts come one after another.
+    /// none when the read fails. the counts still held are not written early:
+    /// an hour is complete once the tick after it is recorded
+    pub fn fold_host_traffic<T: Default>(&self, from_ms: u64, to_ms: u64, mut add: impl FnMut(&mut T, &str, &str, u64)) -> Option<T> {
+        self.conn
+            .prepare_cached(
+                // the index is named because SQLite could otherwise walk the
+                // whole table in key order to save itself this small sort
+                "SELECT path, host, SUM(sent) FROM host_usage INDEXED BY host_usage_bucket
+                 WHERE bucket >= ?1 AND bucket < ?2 GROUP BY path, host",
+            )
+            .and_then(|mut statement| {
+                let mut rows = statement.query(params![from_ms as i64, to_ms as i64])?;
+                let mut result = T::default();
+                while let Some(row) = rows.next()? {
+                    add(&mut result, row.get_ref(0)?.as_str()?, row.get_ref(1)?.as_str()?, row.get::<_, i64>(2)?.max(0) as u64);
+                }
+                Ok(result)
+            })
+            .inspect_err(|error| tracing::warn!("could not read traffic by host: {error}"))
+            .ok()
     }
 
     /// an app's remembered file fingerprint
@@ -1362,6 +1336,20 @@ impl Store {
     pub fn alerts_between(&self, from_ms: u64, to_ms: u64) -> Vec<Alert> {
         let (from, to) = (from_ms.min(i64::MAX as u64) as i64, to_ms.min(i64::MAX as u64) as i64);
         self.list_alerts_where("at_ms >= ?1 AND at_ms < ?2", [from, to], false)
+    }
+
+    /// the newest 500 alerts about suspicious DNS names, so a restart does not
+    /// raise them again
+    pub fn name_alerts(&self) -> Vec<Alert> {
+        self.watch_alerts(&["dns_long_name", "dns_random_name", "dns_flood"], 0)
+    }
+
+    /// the newest 500 watcher alerts raised for one of `reasons`, given by
+    /// their stored names, at or after `from_ms`
+    pub fn watch_alerts(&self, reasons: &[&'static str], from_ms: u64) -> Vec<Alert> {
+        let reason = |name: &&str| format!("kind LIKE '{{\"kind\":\"watch\",\"reason\":\"{name}\",%'");
+        let reasons = reasons.iter().map(reason).collect::<Vec<_>>().join(" OR ");
+        self.list_alerts_where(&format!("at_ms >= ?1 AND ({reasons})"), [from_ms as i64], false)
     }
 
     /// pending connection decisions that may be shown in the prompt surface.
@@ -1796,6 +1784,7 @@ impl Store {
 impl Drop for Store {
     fn drop(&mut self) {
         self.write_unwritten();
+        self.write_connections();
     }
 }
 
@@ -2289,6 +2278,7 @@ mod tests {
                     app: AppId::from_path("c:/offline.exe"),
                     name: Some("Now online".to_string()),
                     last_seen: 2_000,
+                    first_seen: 2_000,
                     // these paths are fixtures, so nothing is on disk for them
                     installed: false
                 },
@@ -2296,6 +2286,7 @@ mod tests {
                     app: AppId::from_path("c:/online.exe"),
                     name: Some("Online".to_string()),
                     last_seen: 1_000,
+                    first_seen: 1_000,
                     installed: false
                 }
             ]
@@ -2325,6 +2316,25 @@ mod tests {
             Vec::new(),
         ));
         assert_eq!(s.list_apps()[0].last_seen, 61_000);
+    }
+
+    #[test]
+    fn last_seen_refreshes_share_the_first_tick_of_a_minute() {
+        let mut s = Store::open_in_memory().unwrap();
+        let changed = |s: &mut Store, at, paths: &[&str]| {
+            let apps = paths.iter().map(|path| app(path, None, true, 0, 0)).collect();
+            let before = s.conn.total_changes();
+            s.record_tick(&tick(at, apps, Vec::new()));
+            s.conn.total_changes() - before
+        };
+        let both = ["c:/x.exe", "c:/y.exe"];
+        assert_eq!(changed(&mut s, 1_000, &both[..1]), 1);
+        assert_eq!(changed(&mut s, 31_000, &both), 1);
+        assert_eq!(changed(&mut s, 60_500, &both), 2);
+        assert_eq!(changed(&mut s, 61_500, &both), 0);
+        assert_eq!(changed(&mut s, 91_500, &both), 0);
+        assert_eq!(changed(&mut s, 120_200, &both), 2);
+        assert!(s.list_apps().iter().all(|known| known.last_seen == 120_200));
     }
 
     #[test]
@@ -2405,19 +2415,73 @@ mod tests {
             )
             .unwrap();
 
-        let fresh = s.record_tick(&tick(
+        s.record_tick(&tick(
             1_000,
             vec![
-                app("c:/first.exe", None, true, 10, 20),
-                app("c:/reject.exe", None, true, 30, 40),
+                app("c:/first.exe", None, false, 10, 20),
+                app("c:/reject.exe", None, false, 30, 40),
             ],
             vec![adapter(AdapterKind::Wifi, 40, 60)],
         ));
+        let next = |at| {
+            tick(
+                at,
+                vec![app("c:/next.exe", None, true, 50, 60)],
+                vec![adapter(AdapterKind::Wifi, 50, 60)],
+            )
+        };
+        let rows = |s: &Store, table: &str| -> i64 {
+            s.conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0)).unwrap()
+        };
 
-        assert!(fresh.is_empty());
-        assert!(s.usage_totals(0, 60_000).is_empty());
-        assert!(s.adapter_usage_totals(0, 60_000).is_empty());
-        assert!(s.list_apps().is_empty());
+        assert!(s.record_tick(&next(61_000)).is_empty());
+        for table in ["usage", "adapter_usage", "apps"] {
+            assert_eq!(rows(&s, table), 0, "{table}");
+        }
+
+        // still failing a minute later, the held counts go instead of blocking
+        assert!(s.record_tick(&next(119_000)).is_empty());
+        assert!(s.record_tick(&next(120_000)).is_empty());
+        assert_eq!(s.record_tick(&next(121_000)), [AppId::from_path("c:/next.exe")]);
+        assert_eq!(s.usage_bytes(None, 0, 180_000), 110);
+    }
+
+    #[test]
+    fn counts_a_failed_write_kept_are_written_once_by_the_next() {
+        use iris_core::{ByteCounts, HostUsage};
+        let mut s = Store::open_in_memory().unwrap();
+        let hour = 3_600_000;
+        let host = |recv| {
+            [HostUsage {
+                app: AppId::from_path("c:/x.exe"),
+                host: "a.example".into(),
+                bytes: ByteCounts { sent: 0, recv },
+            }]
+        };
+        let busy = |at| tick(at, vec![app("c:/x.exe", None, false, 10, 20)], vec![adapter(AdapterKind::Wifi, 1, 2)]);
+        s.record_tick(&busy(hour - 1_000));
+        s.record_host_usage(hour - 1_000, &host(5));
+        // the last table written, so every row before it has to roll back
+        s.conn
+            .execute_batch(
+                "CREATE TRIGGER reject_host BEFORE INSERT ON host_usage
+                 BEGIN SELECT RAISE(ABORT, 'rejected'); END;",
+            )
+            .unwrap();
+        s.record_tick(&busy(hour));
+        s.record_host_usage(hour, &host(7));
+        assert!(s.usage_totals(0, 2 * hour).is_empty());
+        assert_eq!(s.usage_bytes(None, 0, 2 * hour), 30);
+        s.conn.execute_batch("DROP TRIGGER reject_host").unwrap();
+
+        s.record_tick(&busy(hour + 1_000));
+        s.record_host_usage(hour + 1_000, &host(9));
+        // the ticks that met the failure lose their own bytes, as any failed tick does
+        assert_eq!(s.usage_bytes(None, 0, hour), 30);
+        assert_eq!(s.usage_bytes(None, hour, 2 * hour), 30);
+        assert_eq!(s.adapter_usage_totals(0, 2 * hour)[0].1, ByteCounts { sent: 2, recv: 4 });
+        let received = |from, to| s.host_usage(None, from, to)[0].bytes.recv;
+        assert_eq!((received(0, hour), received(hour, 2 * hour)), (5, 9));
     }
 
     #[test]
@@ -2446,14 +2510,14 @@ mod tests {
         for at in [1_000, 2_000, 3_000] {
             assert!(s.record_tick(&busy(at)).is_empty());
         }
-        assert_eq!(written(&s, "usage"), [row("c:/x.exe", 0, 10, 20)]);
-        assert_eq!(written(&s, "adapter_usage"), [row("wifi", 0, 1, 2)]);
+        assert!(written(&s, "usage").is_empty());
+        assert!(written(&s, "adapter_usage").is_empty());
 
         assert_eq!(s.usage_bytes(None, 0, 60_000), 90);
         assert_eq!(s.usage_bytes(Some(&AppId::from_path("c:/x.exe")), 0, 60_000), 90);
         assert_eq!(s.usage_bytes(Some(&AppId::from_path("c:/y.exe")), 0, 60_000), 0);
         assert_eq!(s.usage_bytes(None, 60_000, 120_000), 0);
-        assert_eq!(written(&s, "usage"), [row("c:/x.exe", 0, 10, 20)]);
+        assert!(written(&s, "usage").is_empty());
 
         assert_eq!(s.usage_totals(0, 60_000)[0].1.recv, 60);
         assert_eq!(written(&s, "usage"), [row("c:/x.exe", 0, 30, 60)]);
@@ -2468,15 +2532,17 @@ mod tests {
 
         s.record_tick(&busy(62_000));
         s.record_tick(&busy(63_000));
+        assert_eq!(written(&s, "usage"), [row("c:/x.exe", 0, 50, 100)]);
+        assert_eq!(s.usage_bytes(None, 60_000, 120_000), 60);
+        s.record_tick(&busy(121_000));
         assert_eq!(
             written(&s, "usage"),
-            [row("c:/x.exe", 0, 50, 100), row("c:/x.exe", 60_000, 10, 20)]
+            [row("c:/x.exe", 0, 50, 100), row("c:/x.exe", 60_000, 20, 40)]
         );
-        assert_eq!(s.usage_bytes(None, 60_000, 120_000), 60);
     }
 
     #[test]
-    fn host_counts_wait_for_a_read_and_a_new_hour_writes_the_last() {
+    fn a_new_host_waits_for_its_minute_and_later_counts_for_a_read_or_the_hour() {
         use iris_core::{ByteCounts, HostUsage};
         let mut s = Store::open_in_memory().unwrap();
         let app = AppId::from_path("c:/x.exe");
@@ -2495,24 +2561,26 @@ mod tests {
                 .collect()
         };
         let hour = 3_600_000;
+        let quiet = |at| tick(at, Vec::new(), Vec::new());
         s.record_host_usage(5, &[row("a.example", 10)]);
         s.record_host_usage(1_000, &[row("a.example", 20), row("b.example", 1)]);
+        assert!(written(&s).is_empty());
+        s.record_tick(&quiet(60_000));
         assert_eq!(
             written(&s),
-            [("a.example".into(), 0, 10), ("b.example".into(), 0, 1)]
+            [("a.example".into(), 0, 30), ("b.example".into(), 0, 1)]
         );
-        s.record_host_usage(2_000, &[row("a.example", 30)]);
+        s.record_host_usage(61_000, &[row("a.example", 30)]);
+        s.record_tick(&quiet(120_000));
+        assert_eq!(written(&s)[0].2, 30);
         s.record_host_usage(hour, &[row("a.example", 5)]);
         assert_eq!(
             written(&s),
-            [
-                ("a.example".into(), 0, 60),
-                ("b.example".into(), 0, 1),
-                ("a.example".into(), hour as i64, 5)
-            ]
+            [("a.example".into(), 0, 60), ("b.example".into(), 0, 1)]
         );
         s.record_host_usage(hour + 1_000, &[row("a.example", 7)]);
         assert_eq!(s.host_usage(Some(&app), hour, 2 * hour)[0].bytes.recv, 12);
+        assert_eq!(written(&s)[2], ("a.example".into(), hour as i64, 12));
     }
 
     #[test]
@@ -2628,7 +2696,7 @@ mod tests {
 
     #[test]
     fn a_version_12_history_gains_triage_with_read_alerts_resolved() {
-        let s = Store { conn: Connection::open_in_memory().unwrap(), unwritten: RefCell::default(), seen: RefCell::default() };
+        let s = Store { conn: Connection::open_in_memory().unwrap(), unwritten: RefCell::default(), connections: RefCell::default(), seen: RefCell::default() };
         s.migrate().unwrap();
         // roll back to v12's alert table, then upgrade again
         s.conn
@@ -2743,5 +2811,20 @@ mod tests {
         assert_eq!(prompts.len(), 1);
         assert_eq!(prompts[0].id, prompt.id);
     }
-}
 
+    #[test]
+    fn host_traffic_is_folded_app_by_app_over_whole_hours() {
+        use iris_core::{ByteCounts, HostUsage};
+        let mut store = Store::open_in_memory().unwrap();
+        let hour = Granularity::Hour.width_ms();
+        let row = |app: &str, host: &str, sent| HostUsage { app: AppId(app.into()), host: host.into(), bytes: ByteCounts { sent, recv: 1 } };
+        store.record_host_usage(0, &[row("b", "one.example", 5), row("a", "two.example", 7)]);
+        store.record_host_usage(hour, &[row("b", "one.example", 6), row("b", "192.0.2.1", 1), row("a", "two.example", 8)]);
+        store.record_host_usage(2 * hour, &[row("a", "late.example", 9)]);
+        let read = |from, to| {
+            store.fold_host_traffic(from, to, |rows: &mut Vec<_>, app, host, sent| rows.push(format!("{app} {host} {sent}"))).unwrap()
+        };
+        assert_eq!(read(0, 2 * hour), ["a two.example 15", "b 192.0.2.1 1", "b one.example 11"]);
+        assert_eq!(read(hour, 2 * hour), ["a two.example 8", "b 192.0.2.1 1", "b one.example 6"]);
+    }
+}

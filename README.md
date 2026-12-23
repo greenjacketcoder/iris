@@ -34,7 +34,12 @@ and keeps a history of how much each one uses. Nothing leaves your machine.
 </p>
 
 <p align="center">
-  <img src="docs/activity.png" alt="Activity showing a Node.js process, its parent, file signature and destinations" width="820"><br>
+  <img src="docs/globe-map.png" alt="Map as a globe with the United States selected and the apps and hosts connected there alongside" width="820"><br>
+  <sub>Switch the map to a globe: drag to turn it, zoom in, and select a country to see its apps and hosts.</sub>
+</p>
+
+<p align="center">
+  <img src="docs/activity.png" alt="Activity showing a Node.js process: when it was first seen, its product, script, file signature, parent and destinations" width="820"><br>
   <sub>Expand a process to see what launched it, check its embedded signature and inspect its connections.</sub>
 </p>
 
@@ -64,8 +69,13 @@ and keeps a history of how much each one uses. Nothing leaves your machine.
 </p>
 
 <p align="center">
-  <img src="docs/history.png" alt="History: a search for firefox across alerts, blocked connections and DNS lookups" width="820"><br>
+  <img src="docs/history.png" alt="History: a search for firefox across alerts, blocked connections, DNS lookups, connections and traffic" width="820"><br>
   <sub>History: search every stored alert, block and DNS lookup, and export alerts</sub>
+</p>
+
+<p align="center">
+  <img src="docs/history-connections.png" alt="History: logged connections with app, host, address, port, country, data and times" width="820"><br>
+  <sub>History, Connections: which addresses each app connected to, when, and how much data it moved</sub>
 </p>
 
 <p align="center">
@@ -79,7 +89,7 @@ and keeps a history of how much each one uses. Nothing leaves your machine.
 </p>
 
 <p align="center">
-  <img src="docs/settings-history.png" alt="Settings: history retention, database size and diagnostics with a redacted engine log" width="820"><br>
+  <img src="docs/settings-history.png" alt="Settings: history retention, database size, the connection log and diagnostics with a redacted engine log" width="820"><br>
   <sub>Settings: how long history is kept, and diagnostics for a bug report</sub>
 </p>
 
@@ -129,7 +139,7 @@ What this version adds to the original Iris, or changes from it:
   destinations, and usage compared with an earlier period.
 - **New icon**: an aperture on a dark tile.
 
-See the [0.6.1 test record](tests/validation-0.6.1.md) and the
+See the [0.7.0 test record](tests/validation-0.7.0.md) and the
 [Windows test instructions](tests/live-windows.md).
 
 ## Quick start
@@ -167,18 +177,37 @@ never cuts you off. If you want, allow or block those apps from Protect or from
 their alert. Once your usual apps (your browser, your editor, Windows services)
 have rules, switch Settings, firewall mode to **Ask**: in Ask mode any app
 without an Allow is held until you answer its card, so switching on a fresh
-install blocks everything, DNS included.
+install holds every app at first.
+
+Ask mode lets Windows itself look up names (DNS, port 53) and renew this PC's
+network address (DHCP), so you don't have to allow its service host
+(`svchost.exe`) first. This covers only the two Windows services that do that
+work, DNS Client and DHCP Client. Any other program using those ports is still
+held, even one that starts its own copy of `svchost.exe`. So is everything else
+the service host does, such as Windows Update, Remote Desktop and encrypted DNS
+(DNS over HTTPS). A block rule you made for `svchost.exe` still wins, and
+Lockdown still blocks it all. If you allow `svchost.exe` yourself, that applies
+to every copy of it and everything it does. If Iris can't set this up, it raises
+an alert and keeps trying, and DNS and DHCP stay held until it works.
+
+Because Windows looks names up on behalf of apps, an app you blocked, or have
+not answered yet, can still have names looked up through Windows. The lookup can
+leave this PC even though the app's own connections do not.
 
 **If the network does get cut off**, switch the mode back to Notify from the
-tray menu, or remove every Iris filter from an administrator PowerShell:
+tray menu. If the engine is not running, select **Restore internet** on the
+banner or in Settings, Engine, and approve the Windows prompt. You can also do
+the same from an administrator PowerShell:
 
 ```powershell
 & "C:\Program Files\Iris\engine\iris-engine.exe" --clear-firewall
 ```
 
-This also stops the engine, so nothing is blocked or recorded until it runs
-again. Your rules and mode are kept and apply again after the next restart, or
-when you run `Start-Service IrisEngine` from an administrator PowerShell.
+Both lift every Iris block and speed limit and stop the engine, so nothing is
+blocked or recorded until it runs again. Your rules and mode are kept and apply
+again after the next restart, or when you select **Install service** on the
+banner or run `Start-Service IrisEngine` from an administrator PowerShell. If
+the mode is Ask or Lockdown, blocking comes back then.
 
 ## What you get
 
@@ -198,6 +227,12 @@ when you run `Start-Service IrisEngine` from an administrator PowerShell.
   Expand an app and then a process to see its path and session totals. Iris
   checks up to three levels of parent processes on demand. Windows may hide
   protected processes, and parents that have exited may be unavailable.
+  The details also give the date Iris first saw the app, and the product name
+  and version its file states, which any file can claim. For Node, Python and
+  Java they name the script and its folder, such as `server.js in shop-api`,
+  when the process was started with a script file. Iris reads that from the
+  command line only while the details are open. It never shows the arguments,
+  and does not store, log or export any of it.
   **Check file signature** asks Windows to verify the executable on disk and
   shows the publisher when available. This offline check covers embedded
   signatures on fixed drives. It skips catalog signatures and certificate
@@ -206,8 +241,11 @@ when you run `Start-Service IrisEngine` from an administrator PowerShell.
   active connections. Unknown countries are omitted. Locations are estimates
   from the local IP database.
   Choose **Map** to see active connections by country. Select a country
-  on the map or in the list to inspect its apps and destinations. The app
-  filter applies to both views. Connections
+  on the map or in the list to inspect its apps and destinations. Choose
+  **Globe** for a globe you can drag, zoom and turn with the arrow keys, or
+  **Flat** for the whole world at once. Stronger color means more connections.
+  Neither shows where you are, because Iris does not look that up. The app
+  filter applies to every view. Connections
   that are not on the map sit under the countries: **This PC** is programs
   talking to each other, **Local network** is devices on your network or VPN,
   and **Unknown location** is internet addresses without a known country. All map data ships with Iris.
@@ -269,28 +307,60 @@ when you run `Start-Service IrisEngine` from an administrator PowerShell.
   checks in with one server like clockwork (six or more contacts 10 seconds to
   an hour apart, within 10%), or looks up DNS names with a part over 50
   characters, names that look randomly made up, or 60 different names under
-  one domain in a minute. They are guesses and say so; each check has its own
-  switch in the Threats tab, on by default. Each suspicious or threat-feed
-  alert, and its card, can isolate the app for an hour, block it, block the
+  one domain in a minute. Two more compare an app with its own past, below.
+  They are guesses and say so; each check has its own
+  switch in the Threats tab, on by default. A DNS name alert is raised once
+  per app and domain while it is in your history, also after a restart. Each
+  suspicious or threat-feed alert, and its card, can isolate the app for an hour, block it, block the
   address for every app (for a DNS alert, the addresses the name resolved
   to, since Iris filters by address), cut the live connection, or mark the
   app fine for that check. Known-bad ports and threat-feed hits can also
   isolate the app on their own, off by default; Windows, its service host and
   Iris itself are never isolated.
+- **Unusual traffic**: two of the suspicious checks learn what is usual for each
+  app from the traffic Iris already saves. One alerts when an app sends at least
+  1 GB to the internet in a day (UTC) and at least five times what it sent on
+  its busiest day in the past 6 weeks; the other when it exchanges data with at
+  least 500 internet hosts, five times its busiest day. The alert gives
+  both figures, and says when the app's file changed in the past week, since an
+  update may explain it. Iris looks once an hour, so an alert can come up to an
+  hour late, or later if the PC slept or was off; it looks back up to six days.
+  It judges an app only after two weeks of history with at least
+  seven active days, and raises each check at most once a week per app, also
+  after a restart. These alerts can isolate or block the app, or mark it
+  fine. Traffic on your own network, Windows itself and its service
+  host are left out, but a device of yours that apps reach by a public-looking
+  name, such as nas.example.com, counts as internet. An upload too small, too close to the app's own record, or
+  made by a new app is not flagged, nor are connection attempts nobody answers.
 - **Act on an alert**: first-connection, app-changed, traffic-spike and
   new-destination alerts can isolate the app for an hour or block it, straight
   from the Alerts tab. No alert offers to cut off Windows itself or its service
   host (`svchost.exe`), since that can take the whole network down.
 - **Dismiss**: clears an alert and nothing else. It blocks nothing, and Iris
-  can alert you about the same thing again. Reading or acting on an alert also
+  can alert you about the same thing again, except for a suspicious DNS name
+  that is still in your history, or unusual traffic in the past week. Reading or acting on an alert also
   dismisses it. Filter by New or Dismissed, and Reopen one to make it new again.
 - **DNS log**: which app looked up which host name, when, and how often.
 - **Search**: filter alerts, blocked connections and DNS lookups by text and
   date range.
-- **History**: one search across every stored alert, blocked connection and
-  DNS lookup, by app, path, host or address, with a date range and Load more.
-  Alerts export to CSV. History is kept 90 days by default, and the database
-  is capped at 500 MB; change both in Settings, History.
+- **History**: one search across every stored alert, blocked connection, DNS
+  lookup and connection, and the data each app exchanged with each host, by
+  app, path, host or address, with a date range and Load more. Alerts and
+  connections export to CSV. History is kept 90 days by default (traffic per
+  host, 45), and the database is capped at 500 MB; change both limits in
+  Settings, History.
+- **Connection log**: the TCP connections each app makes outside this PC, with
+  the host or address, port, direction, country, start and end time, and data.
+  It is on by default; turn it off or clear it in Settings, History. Repeated
+  connections to the same place share an entry until 10 minutes pass without
+  one. After 500 new entries in an hour, an app's further connections are only
+  counted. The log is kept to about a quarter of the database cap, and when the
+  database is full its oldest entries go before any other history. Iris checks
+  once a second, so very short connections can be missed. It follows up to 64
+  connections per process, so for a process with more, the log's data and counts
+  are partial. A connection is incoming when something on this PC listens on
+  its port. If the listener closed before Iris saw it, the connection shows as
+  outgoing.
 - **Diagnostics**: Settings shows the database size, row counts and the end of
   the engine log, and copies them for a bug report with user names, profile
   paths and host names taken out. Nothing is sent anywhere.
@@ -302,17 +372,21 @@ IP or CIDR per line (with `#` comments) in `%ProgramData%\Iris\watchlist.txt`.
 
 | Area | Status |
 |---|---|
-| Windows upgrades | Tested 0.5.0 → 0.6.0 → 0.6.1 with existing rules, settings and history. The 0.6.1 engine passed three reconnect checks with disk-backed history. |
-| Offline map | Tested country selection, app filtering, switching views, both themes and resizing on Windows. Checked the revised projection at three window widths. With the map open, the app used 125 MiB and under 1% of the CPU on the test PC. Memory grows while you switch tabs; closing Iris to the tray frees it. |
+| Windows upgrades | Tested 0.5.0 → 0.6.0 → 0.6.1 → 0.7.0 with existing rules, settings and history |
+| Offline map | Tested country selection, app filtering, switching views, both themes and resizing on Windows. Checked the revised projection at three window widths. With the map open, 0.6.1 used 125 MiB and under 1% of the CPU on the test PC. Memory grows while you switch tabs; closing Iris to the tray frees it. The globe is tested in the installed app. |
 | Firewall | Tested on Windows. Blocking and unblocking work, and a block survives a Windows restart and an upgrade while other apps stay online. |
-| Activity and Usage | Process details, signature checks, connection rankings and period comparisons tested on Windows. |
+| DNS and DHCP in Ask mode | Tested on Windows 11: name lookup and address renewal work in Ask mode while another program on the DNS port is held. Not yet run on Windows 10 |
+| Activity and Usage | Process details, signature checks, connection rankings and period comparisons tested on Windows. The new process details opened in the installed app; script names are only unit-tested |
 | Threat feeds | Tested on Windows with a controlled address: blocking, exceptions, logging and range export work, and a failed download keeps the existing blocks. Entries touching private, Tailscale, loopback or multicast space are refused |
 | Domain feeds | Tested on Windows with a controlled domain. Alert only, no blocking. URLhaus is import-only: abuse.ch exports need a personal Auth-Key since October 2026 |
-| Suspicious behaviour | Runs on live traffic. The random-looking name check can flag [ordinary host names](https://github.com/greenjacketcoder/iris/issues/47); the false-positive rate is still being observed |
+| Suspicious behaviour | Runs on live traffic. The random-looking name check stays quiet about most hyphenated and abbreviated host names. It can still flag an ordinary one, or miss a made-up one |
+| Unusual traffic | **Built, no alert seen in real use yet.** Each app needs about two weeks of history first. Tuned on simulated traffic, so real false alarms may differ |
 | Alert triage, feed lookup, range export | Tested on Windows, including isolating an app from its alert |
 | History search, retention, alert CSV, diagnostics | Search, alert CSV and diagnostics tested on Windows. Pruning is tested on a temporary database file |
+| Connection log, traffic search | Tested in the installed app. Search limits and pruning are tested on temporary database files |
 | DNS and proxy change alerts | Tested on Windows, including the proxy alert over Remote Desktop |
-| Do Not Disturb | Tested on Windows: alert cards stay hidden while it is on. Ask mode's cards are meant to show anyway, which has not been seen live yet |
+| Do Not Disturb | Tested on Windows: alert cards stay hidden while it is on. Ask mode's Allow and Block cards still show |
+| Restore internet | Tested on Windows, including right after an engine crash |
 | DNS log | Tested on Windows: lookups are matched to the app that asked, including one that exited at once |
 | Updates | Manual only: Check for updates opens the Releases page |
 
@@ -325,8 +399,10 @@ Iris never phones home.
 - **No automatic network requests.** Out of the box, neither the engine nor the
   app contacts any server: no update checks, no license checks, no online
   lookups. The one exception is a switch you turn on yourself (below).
-- **Everything stays on your machine.** Traffic history, alerts, DNS lookups
-  and rules live in a local SQLite database under `%ProgramData%\Iris`.
+- **Everything stays on your machine.** Traffic history, the connection log,
+  alerts, DNS lookups and rules live in a local SQLite database under
+  `%ProgramData%\Iris`. You can turn the connection log off, or clear it, in
+  Settings, History.
 - **Lookups are local.** Country data comes from a database bundled with the
   engine. Host names come only from the lookups Windows already made; Iris sends no
   DNS queries of its own, not even reverse lookups.
@@ -377,7 +453,7 @@ crates/iris-core          models, engine traits, aggregation, feed parsing
 crates/iris-ipc           wire protocol shared by the service and the app
 crates/iris-platform-win  ETW capture, WFP filters, connections
 crates/iris-plugin        the SDK plugin authors build against
-crates/iris-store         SQLite history, usage rollups, alerts, DNS log
+crates/iris-store         SQLite history, usage rollups, alerts, DNS and connection logs
 service                   the privileged Windows service (iris-engine)
 app                       the ceri + SolidJS desktop app
 ```
@@ -431,8 +507,8 @@ and `SHA256SUMS.txt` to `dist\`; it needs Inno Setup 6
 
 In development:
 
-- **Iris 0.7.0 for Windows**: the next version. See the
-  [0.7.0 milestone](https://github.com/greenjacketcoder/iris/milestone/2) for what is planned.
+- **Iris 0.7.1 for Windows**: the next version. See the
+  [0.7.1 milestone](https://github.com/greenjacketcoder/iris/milestone/3) for what is planned.
 - **macOS version**: a separate app, with no release date yet.
 
 Later plans are in [ROADMAP.md](ROADMAP.md).

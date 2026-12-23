@@ -1,11 +1,12 @@
-import { createEffect, createSignal, For, onMount, Show } from "solid-js";
+import { createEffect, createSignal, For, on, onMount, Show } from "solid-js";
 import { invoke } from "../lib/host";
 import { logUnlessOffline } from "../lib/errors";
 import { Icon } from "../components/Icon";
+import { RestoreInternet } from "../components/RestoreInternet";
 import { QuietLocalhost } from "./QuietLocalhost";
 import { CardTiming } from "./CardTiming";
 import { Diagnostics, HistorySettings } from "./HistorySettings";
-import { engine } from "../lib/engine";
+import { engine, engineTask, setEngineTask } from "../lib/engine";
 import { checkNow } from "../lib/updater";
 import { profileState, refreshProfiles, saveProfiles, withNetwork, type Profile } from "../lib/profiles";
 import type { FirewallMode } from "../lib/rules";
@@ -19,13 +20,14 @@ import {
   setInfoCard,
   setTrayGraph,
   trayGraph,
+  saving,
   type InfoKind,
   type RateUnits,
 } from "../lib/settings";
 
 const CARD_KINDS: { id: InfoKind; name: string; desc: string }[] = [
   { id: "new_app", name: "First-seen apps", desc: "An app reaches the network for the first time." },
-  { id: "suspicious", name: "Suspicious behaviour", desc: "A known-bad port, regular check-ins to one server, or odd DNS lookups." },
+  { id: "suspicious", name: "Suspicious behaviour", desc: "A known-bad port, regular check-ins to one server, odd DNS lookups, or traffic far above an app's usual." },
   { id: "threat", name: "Threat-feed hits", desc: "An app reached an address or looked up a name a threat feed lists." },
   { id: "dns", name: "DNS server changes", desc: "The DNS servers set on a network adapter changed." },
   { id: "proxy", name: "Proxy changes", desc: "The system or your user proxy settings changed." },
@@ -67,9 +69,10 @@ export function Settings() {
     }
   };
   const [busy, setBusy] = createSignal("");
+  const working = () => !!busy() || !!engineTask();
   const [update, setUpdate] = createSignal("");
   const [svcMsg, setSvcMsg] = createSignal("");
-  const [granted, setGranted] = createSignal(false);
+  const [granted, setGranted] = createSignal<boolean>();
   const [grantMsg, setGrantMsg] = createSignal("");
   const [mode, setMode] = createSignal<FirewallMode>();
   const [modeMsg, setModeMsg] = createSignal("");
@@ -90,7 +93,7 @@ export function Settings() {
   const [profileName, setProfileName] = createSignal("");
   const [profileMsg, setProfileMsg] = createSignal("");
   const changeProfiles = async (profiles: Profile[], manual: string | null) => {
-    if (busy()) return;
+    if (working()) return;
     setBusy("profiles");
     setProfileMsg("");
     try {
@@ -122,7 +125,7 @@ export function Settings() {
     );
 
   const chooseMode = async (next: FirewallMode) => {
-    if (next === mode() || busy()) return;
+    if (next === mode() || working()) return;
     setBusy("mode");
     setModeMsg("");
     try {
@@ -141,6 +144,8 @@ export function Settings() {
       logUnlessOffline("rule_grant", error);
     }
   };
+  // now, and again whenever the engine comes back
+  createEffect(on(engine.online, () => void readGrant()));
 
   onMount(async () => {
     try {
@@ -148,7 +153,6 @@ export function Settings() {
     } catch {
       /* non-windows or unreadable */
     }
-    void readGrant();
     void readMode();
     void refreshProfiles();
   });
@@ -168,19 +172,29 @@ export function Settings() {
     setBusy("");
   };
 
-  const toggleLogin = async () => {
-    const next = !atLogin();
-    setAtLogin(next); // optimistic
+  // the last switch that could not be saved, and why
+  const [unsaved, setUnsaved] = createSignal<{ name: string; why: string }>();
+  const flip = async (name: string, save: () => Promise<void>) => {
+    setUnsaved(undefined);
     try {
-      await invoke("set_launch_at_login", { enabled: next });
-    } catch (e) {
-      setAtLogin(!next); // revert on failure
-      setSvcMsg(String(e));
+      await save();
+    } catch (error) {
+      setUnsaved({ name, why: String(error) });
     }
   };
+  const unsavedNote = (name: string) => (
+    <Show when={unsaved()?.name === name}>
+      <span class="set-desc" role="alert">Could not save this: {unsaved()?.why}</span>
+    </Show>
+  );
+  const saveLogin = async () => {
+    const enabled = !atLogin();
+    await invoke("set_launch_at_login", { enabled });
+    setAtLogin(enabled);
+  };
 
-  const runService = async (cmd: "install_service" | "uninstall_service", label: string) => {
-    setBusy(label);
+  const runService = async (cmd: "install_service" | "uninstall_service", task: "install" | "uninstall") => {
+    setEngineTask(task);
     setSvcMsg("");
     try {
       await invoke(cmd);
@@ -188,7 +202,7 @@ export function Settings() {
     } catch (e) {
       setSvcMsg(String(e));
     }
-    setBusy("");
+    setEngineTask("");
   };
 
   const check = async () => {
@@ -229,13 +243,15 @@ export function Settings() {
           <div class="set-meta">
             <span class="set-name">Info cards</span>
             <span class="set-desc">Raise a passing card for alerts that need no answer. Allow and Block prompts appear only in Ask mode, and always show there.</span>
+            {unsavedNote("Info cards")}
           </div>
           <button
             class="rocker"
             role="switch"
             aria-checked={showNotifications()}
             aria-label="Info cards"
-            onClick={() => setShowNotifications(!showNotifications())}
+            aria-disabled={saving()}
+            onClick={() => void flip("Info cards", () => setShowNotifications(!showNotifications()))}
           >
             <span class="knob" />
           </button>
@@ -247,13 +263,15 @@ export function Settings() {
                 <div class="set-meta">
                   <span class="set-name">{kind.name}</span>
                   <span class="set-desc">{kind.desc}</span>
+                  {unsavedNote(kind.name)}
                 </div>
                 <button
                   class="rocker"
                   role="switch"
                   aria-checked={infoCards()[kind.id]}
                   aria-label={kind.name}
-                  onClick={() => setInfoCard(kind.id, !infoCards()[kind.id])}
+                  aria-disabled={saving()}
+                  onClick={() => void flip(kind.name, () => setInfoCard(kind.id, !infoCards()[kind.id]))}
                 >
                   <span class="knob" />
                 </button>
@@ -267,13 +285,15 @@ export function Settings() {
           <div class="set-meta">
             <span class="set-name">Live graph in the tray</span>
             <span class="set-desc">Draw download and upload into the tray icon; hover it for the current rates.</span>
+            {unsavedNote("Live graph in the tray")}
           </div>
           <button
             class="rocker"
             role="switch"
             aria-checked={trayGraph()}
             aria-label="Live graph in the tray"
-            onClick={() => setTrayGraph(!trayGraph())}
+            aria-disabled={saving()}
+            onClick={() => void flip("Live graph in the tray", () => setTrayGraph(!trayGraph()))}
           >
             <span class="knob" />
           </button>
@@ -406,16 +426,19 @@ export function Settings() {
             </span>
             <Show when={grantMsg()}><span class="set-desc">{grantMsg()}</span></Show>
           </div>
-          <button
-            class="rocker"
-            role="switch"
-            aria-checked={granted()}
-            aria-label="Change rules without asking"
-            disabled={busy() === "grant"}
-            onClick={() => void toggleGrant()}
-          >
-            <span class="knob" />
-          </button>
+          {/* an unread setting must not look like one that is off */}
+          <Show when={granted() !== undefined} fallback={<span class="set-status">Not available</span>}>
+            <button
+              class="rocker"
+              role="switch"
+              aria-checked={granted()}
+              aria-label="Change rules without asking"
+              disabled={busy() === "grant"}
+              onClick={() => void toggleGrant()}
+            >
+              <span class="knob" />
+            </button>
+          </Show>
         </div>
       </div>
 
@@ -467,13 +490,14 @@ export function Settings() {
           <div class="set-meta">
             <span class="set-name">Launch at login</span>
             <span class="set-desc">Start Iris in the tray when you sign in.</span>
+            {unsavedNote("Launch at login")}
           </div>
           <button
             class="rocker"
             role="switch"
             aria-checked={atLogin()}
             aria-label="Launch at login"
-            onClick={toggleLogin}
+            onClick={() => void flip("Launch at login", saveLogin)}
           >
             <span class="knob" />
           </button>
@@ -497,17 +521,18 @@ export function Settings() {
           </div>
         </div>
         <div class="set-actions">
-          <button class="btn" disabled={!!busy()} onClick={() => runService("install_service", "install")}>
-            {busy() === "install" ? "Installing…" : "Install / repair"}
+          <button class="btn" disabled={working()} onClick={() => runService("install_service", "install")}>
+            {engineTask() === "install" ? "Installing…" : "Install / repair"}
           </button>
           <button
             class="btn"
             data-variant="danger"
-            disabled={!!busy()}
+            disabled={working()}
             onClick={() => runService("uninstall_service", "uninstall")}
           >
-            {busy() === "uninstall" ? "Removing…" : "Uninstall"}
+            {engineTask() === "uninstall" ? "Removing…" : "Uninstall"}
           </button>
+          <RestoreInternet startLabel="Install / repair" />
           <Show when={svcMsg()}>
             <span class="set-msg">{svcMsg()}</span>
           </Show>

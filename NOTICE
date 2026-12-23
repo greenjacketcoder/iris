@@ -36,4 +36,6 @@ Network map
   Made with Natural Earth. Public domain, 1:50m Admin 0 Countries, v5.1.2.
   https://www.naturalearthdata.com/about/terms-of-use/
   Projected with Natural Earth I, simplified for display and matched to
-  the bundled DB-IP country names.
+  the bundled DB-IP country names. The globe uses the same
+  shapes, thinned and turned back into latitude and longitude, plus
+  Antarctica from the same data.

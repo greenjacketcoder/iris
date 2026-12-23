@@ -1,4 +1,4 @@
-import { createEffect, createSignal, onMount } from "solid-js";
+import { createEffect, createSignal, on, onMount } from "solid-js";
 import { canvasFrames, skipQuietFrame, watchCanvasTheme } from "../lib/canvas";
 
 // a sample the graph plots: sent/received bytes-per-second at a moment. the ring
@@ -9,9 +9,15 @@ export interface Sample {
   recv: number;
 }
 
+// samples stop while the window is hidden. they come every four seconds at the
+// slowest, so a longer wait than this is a gap and not a line
+const GAP_MS = 10_000;
+
 export function BandwidthGraph(props: {
   /** ring of recent samples, newest last; empty => idle */
   data?: () => Sample[];
+  /** when a point was taken, to space points by time; without it they are spaced evenly */
+  timeAt?: (index: number) => number | undefined;
   /** height in px */
   height?: number;
   /** open one point; given, the plot takes clicks and keyboard focus */
@@ -27,17 +33,30 @@ export function BandwidthGraph(props: {
   const at = (index: number | undefined) =>
     index === undefined ? undefined : Math.max(0, Math.min(count() - 1, index));
 
+  const time = (i: number) => props.timeAt?.(i) ?? i;
+  const gapBefore = (i: number) => i > 0 && time(i) - time(i - 1) > GAP_MS;
+
+  // how far along the plot a point sits, 0 to 1
+  const fraction = (index: number) => {
+    const from = time(0);
+    return (time(index) - from) / (time(count() - 1) - from);
+  };
+
   onMount(() => {
     const ctx = canvas.getContext("2d")!;
     const unchanged = skipQuietFrame(canvas);
     let paintedTheme: string | undefined;
-    const request = canvasFrames(canvas, (force) => {
+    let paintedGap = false;
+    const paint = (force: boolean) => {
       const dpr = window.devicePixelRatio || 1;
       const w = canvas.clientWidth;
       const h = canvas.clientHeight;
       const samples = props.data?.() ?? [];
       const point = at(cursor());
-      if (unchanged(samples, w, h, dpr, force || point !== paintedCursor)) return;
+      // a quiet graph with a gap is not the flat line that is safe to keep
+      const gap = samples.some((_, i) => gapBefore(i));
+      if (unchanged(samples, w, h, dpr, force || point !== paintedCursor || gap || paintedGap)) return;
+      paintedGap = gap;
       paintedCursor = point;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, w, h);
@@ -91,12 +110,20 @@ export function BandwidthGraph(props: {
       for (let i = 0; i < n; i++) {
         peak = Math.max(peak, samples[i].sent, samples[i].recv);
       }
-      const x = (i: number) => (i / (n - 1)) * w;
+      const x = (i: number) => fraction(i) * w;
       const y = (v: number) => h - (v / peak) * (h - 4) - 1;
+      const plot = (value: (s: Sample) => number) =>
+        samples.forEach((s, i) => (i && !gapBefore(i) ? ctx.lineTo(x(i), y(value(s))) : ctx.moveTo(x(i), y(value(s)))));
 
       ctx.beginPath();
       ctx.moveTo(0, h);
-      samples.forEach((s, i) => ctx.lineTo(x(i), y(s.recv)));
+      samples.forEach((s, i) => {
+        if (gapBefore(i)) {
+          ctx.lineTo(x(i - 1), h);
+          ctx.lineTo(x(i), h);
+        }
+        ctx.lineTo(x(i), y(s.recv));
+      });
       ctx.lineTo(w, h);
       ctx.closePath();
       ctx.fillStyle = steel;
@@ -106,7 +133,7 @@ export function BandwidthGraph(props: {
       ctx.strokeStyle = steel;
       ctx.lineWidth = 1.5;
       ctx.beginPath();
-      samples.forEach((s, i) => (i ? ctx.lineTo(x(i), y(s.recv)) : ctx.moveTo(x(i), y(s.recv))));
+      plot((s) => s.recv);
       ctx.stroke();
 
       // sent: a dashed line in the emphasis text color, so it never reads as received
@@ -114,7 +141,7 @@ export function BandwidthGraph(props: {
       ctx.lineWidth = 1.5;
       ctx.setLineDash([4, 3]);
       ctx.beginPath();
-      samples.forEach((s, i) => (i ? ctx.lineTo(x(i), y(s.sent)) : ctx.moveTo(x(i), y(s.sent))));
+      plot((s) => s.sent);
       ctx.stroke();
       ctx.setLineDash([]);
 
@@ -126,21 +153,30 @@ export function BandwidthGraph(props: {
         ctx.lineTo(Math.round(x(point)) + 0.5, h);
         ctx.stroke();
       }
-    });
+    };
 
+    const request = canvasFrames(canvas, paint);
     watchCanvasTheme(() => paintedTheme, request);
     createEffect(() => {
-      props.data?.();
       cursor();
       request();
     });
+    // draw new samples in the frame that shows their numbers; waiting for the
+    // next one would lay out and paint the page twice
+    createEffect(on(() => props.data?.(), () => {
+      if (!document.hidden) paint(false);
+    }, { defer: true }));
   });
 
   const pickAt = (event: MouseEvent) => {
     const n = count();
     if (n < 2) return;
-    const w = canvas.clientWidth || 1;
-    props.onPick?.(Math.round((event.offsetX / w) * (n - 1)));
+    const target = event.offsetX / (canvas.clientWidth || 1);
+    let nearest = 0;
+    for (let i = 1; i < n; i++) {
+      if (Math.abs(fraction(i) - target) < Math.abs(fraction(nearest) - target)) nearest = i;
+    }
+    props.onPick?.(nearest);
   };
   const onKey = (event: KeyboardEvent) => {
     const n = count();

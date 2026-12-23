@@ -1,4 +1,4 @@
-import { batch, createEffect, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
 import { Key } from "@solid-primitives/keyed";
 import { invoke, listen } from "../lib/host";
 import {
@@ -21,6 +21,8 @@ import { useCardTheme } from "../lib/theme";
 // keep in sync with MAX_CARDS in prompt.rs
 const MAX_CARDS = 3;
 const INFO_TIMEOUT_MS = 8_000;
+// longer once the pointer has been on a card: someone may be reading it
+const POINTER_TIMEOUT_MS = 15_000;
 // keep in sync with the card-out animation in styles.css
 const EXIT_MS = 160;
 
@@ -108,11 +110,6 @@ export function ConnectionPrompt() {
       setDecisions(next.decisions);
       setHosts(next.hosts ?? {});
       setHidden((current) => new Set(next.decisions.filter((alert) => current.has(alert.id)).map((alert) => alert.id)));
-      // a batch card that grew gets its full time again
-      for (const card of next.info) {
-        const before = info().find((shown) => shown.id === card.id);
-        if (before && before.body !== card.body && timers.has(card.id)) armTimeout(card.id);
-      }
       setInfo(next.info);
       setLoadError(next.error ?? undefined);
     } catch (reason) {
@@ -161,16 +158,6 @@ export function ConnectionPrompt() {
   const observed = new Set<HTMLElement>();
   onCleanup(() => resized?.disconnect());
 
-  const timers = new Map<number, number>();
-  const holdTimeout = (id: number) => {
-    window.clearTimeout(timers.get(id));
-    timers.delete(id);
-  };
-  const armTimeout = (id: number) => {
-    holdTimeout(id);
-    timers.set(id, window.setTimeout(() => dismissInfo(id), INFO_TIMEOUT_MS));
-  };
-
   const hide = (id: number) => setHidden((current) => new Set(current).add(id));
   const unhide = (id: number) =>
     setHidden((current) => {
@@ -186,12 +173,29 @@ export function ConnectionPrompt() {
       void invoke("set_prompt_aside", { id }).catch(() => undefined);
     });
 
-  const dismissInfo = (id: number) => {
-    holdTimeout(id);
+  const dismissInfo = (id: number) =>
     leave(`i${id}`, () => {
       setInfo((current) => current.filter((card) => card.id !== id));
       void invoke("dismiss_info_card", { id }).catch(() => undefined);
     });
+
+  // dismisses an info card once its time is up, unless the focus is on it. moving
+  // the pointer over it, the focus leaving and new text each start the time again.
+  // the page is not told when the pointer leaves the card window, so a hover must
+  // never hold a card
+  const timeOut = (section: HTMLElement, card: () => InfoCard) => {
+    let timer: number | undefined;
+    const restart = (ms: number) => {
+      window.clearInterval(timer);
+      timer = window.setInterval(() => {
+        // looked up, not tracked: a focused button that disables itself reports no focusout
+        if (!document.hasFocus() || !section.contains(document.activeElement)) dismissInfo(card().id);
+      }, ms);
+    };
+    section.addEventListener("pointermove", () => restart(POINTER_TIMEOUT_MS));
+    section.addEventListener("focusout", () => restart(INFO_TIMEOUT_MS));
+    createEffect(on(createMemo(() => card().body), () => restart(INFO_TIMEOUT_MS)));
+    onCleanup(() => window.clearInterval(timer));
   };
 
   const openAlerts = (id: number) => {
@@ -228,17 +232,8 @@ export function ConnectionPrompt() {
       disposed = true;
       for (const unlisten of unlisteners) unlisten();
       window.removeEventListener("keydown", onKey);
-      for (const timer of timers.values()) window.clearTimeout(timer);
     });
     void refresh();
-  });
-
-  createEffect(() => {
-    const shownInfo = visibleInfo();
-    for (const id of timers.keys()) {
-      if (!shownInfo.some((card) => card.id === id)) holdTimeout(id);
-    }
-    for (const card of shownInfo) if (!timers.has(card.id)) armTimeout(card.id);
   });
 
   createEffect(() => {
@@ -300,8 +295,7 @@ export function ConnectionPrompt() {
             class="connection-prompt info"
             classList={{ urgent: card().rank === "urgent", leaving: leaving().has(`i${card().id}`) }}
             role="status"
-            onPointerEnter={() => holdTimeout(card().id)}
-            onPointerLeave={() => !leaving().has(`i${card().id}`) && armTimeout(card().id)}
+            ref={(section) => timeOut(section, card)}
           >
             <header>
               <span class="prompt-mark"><Icon name={card().rank === "urgent" ? "flag" : "shield"} /></span>

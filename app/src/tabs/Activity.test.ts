@@ -176,3 +176,52 @@ it("skips filtering and counting a shared idle list but still responds to a quer
     vi.restoreAllMocks();
   }
 });
+
+it("says when the filters hide every app, and clears them", () => {
+  const stats = { online: true, connections: 1, total: { sent: 0, recv: 0 }, rate_sent: 0, rate_recv: 0, hosts: [], processes: [] };
+  const [apps, setApps] = createSignal<AppSample[]>([{ ...stats, app: "/editor", name: "Editor" }]);
+  vi.spyOn(engine, "apps").mockImplementation(apps);
+  vi.spyOn(engine, "online").mockReturnValue(true);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const dispose = render(Activity, host);
+  const title = () => host.querySelector(".empty h3")?.textContent;
+  try {
+    const search = host.querySelector<HTMLInputElement>('input[aria-label="Filter apps"]')!;
+    search.value = "browser";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    host.querySelectorAll<HTMLButtonElement>('[aria-label="status"] button')[2].click();
+    expect(title()).toBe("No apps match");
+    host.querySelector<HTMLButtonElement>(".empty button")!.click();
+    expect(host.querySelector(".app-row .name")?.textContent).toBe("Editor");
+    expect(search.value).toBe("");
+    expect(host.querySelector('[aria-label="status"] [aria-pressed="true"]')?.textContent).toBe("All");
+    expect(document.activeElement).toBe(search);
+    setApps([]);
+    expect(title()).toBe("No traffic yet");
+  } finally {
+    dispose();
+    host.remove();
+    localStorage.removeItem("activity.filter");
+    vi.restoreAllMocks();
+  }
+});
+
+it("names each app's expand button and says whether it is open", () => {
+  const stats = { online: true, connections: 1, total: { sent: 0, recv: 0 }, rate_sent: 0, rate_recv: 0, hosts: [], processes: [] };
+  vi.spyOn(engine, "apps").mockReturnValue([{ ...stats, app: "/editor", name: "Editor" }]);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const dispose = render(Activity, host);
+  try {
+    const button = host.querySelector<HTMLButtonElement>(".app-row .chev")!;
+    expect(button.getAttribute("aria-label")).toBe("Processes of Editor");
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+    button.click();
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+  } finally {
+    dispose();
+    host.remove();
+    vi.restoreAllMocks();
+  }
+});

@@ -1,13 +1,19 @@
 use crate::engine::Engine;
 use crate::server;
 use std::ffi::OsString;
+use std::os::windows::io::AsRawHandle;
 use std::sync::mpsc;
 use std::time::Duration;
+use windows::Win32::Foundation::{LocalFree, HLOCAL};
+use windows::Win32::System::Services::{
+    QueryServiceDynamicInformation, SERVICE_DYNAMIC_INFORMATION_LEVEL_START_REASON, SERVICE_START_REASON,
+    SERVICE_STATUS_HANDLE,
+};
 use windows_service::service::{
     ServiceControl, ServiceControlAccept, ServiceExitCode, ServiceState, ServiceStatus, ServiceType,
     SessionChangeReason,
 };
-use windows_service::service_control_handler::{self, ServiceControlHandlerResult};
+use windows_service::service_control_handler::{self, ServiceControlHandlerResult, ServiceStatusHandle};
 use windows_service::{define_windows_service, service_dispatcher};
 
 pub const SERVICE_NAME: &str = "IrisEngine";
@@ -81,6 +87,17 @@ fn run_service() -> anyhow::Result<()> {
         ServiceExitCode::Win32(0),
     ))?;
 
+    if !crate::install::admit_start(start_reason(status_handle)) {
+        tracing::info!("the firewall was cleared after a crash, so this automatic restart is skipped");
+        // a clean exit, so the SCM does not queue another
+        status_handle.set_service_status(status(
+            ServiceState::Stopped,
+            ServiceControlAccept::empty(),
+            ServiceExitCode::Win32(0),
+        ))?;
+        return Ok(());
+    }
+
     let initialized = (|| -> anyhow::Result<_> {
         crate::paths::ensure_data_dir()?;
         std::fs::create_dir_all(crate::paths::plugins_dir())?;
@@ -123,7 +140,7 @@ fn run_service() -> anyhow::Result<()> {
                 tracing::error!("plugin host ended: {r:?}");
                 true
             }
-            r = server::serve(engine, rules.clone(), store.clone(), enrich, panels) => {
+            r = server::serve(engine.clone(), rules.clone(), store.clone(), enrich, panels) => {
                 match r {
                     Err(e) => {
                         tracing::error!("serve loop failed: {e}");
@@ -137,11 +154,11 @@ fn run_service() -> anyhow::Result<()> {
                     }
                 }
             }
-            r = server::serve_admin(rules.clone(), store) => {
+            r = server::serve_admin(rules.clone(), store.clone()) => {
                 tracing::error!("admin serve loop ended: {r:?}");
                 true
             }
-            r = crate::watch_rules(rules.clone()) => {
+            r = crate::watch_rules(rules.clone(), store, engine) => {
                 tracing::error!("firewall watcher ended: {r:?}");
                 true
             }
@@ -178,6 +195,22 @@ fn run_service() -> anyhow::Result<()> {
         exit_code,
     ))?;
     Ok(())
+}
+
+/// why the SCM started this run, or none if it will not say
+fn start_reason(handle: ServiceStatusHandle) -> Option<u32> {
+    let mut info = std::ptr::null_mut();
+    unsafe {
+        QueryServiceDynamicInformation(
+            SERVICE_STATUS_HANDLE(handle.as_raw_handle()),
+            SERVICE_DYNAMIC_INFORMATION_LEVEL_START_REASON,
+            &mut info,
+        )
+        .ok()?;
+        let reason = info.cast::<SERVICE_START_REASON>().as_ref().map(|start| start.dwReason);
+        let _ = LocalFree(Some(HLOCAL(info)));
+        reason
+    }
 }
 
 // bridge the SCM's synchronous stop signal onto the async runtime

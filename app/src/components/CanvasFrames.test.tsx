@@ -16,9 +16,11 @@ function fixture(size: number) {
   let resize: () => void = () => {};
   const frames = new Map<number, FrameRequestCallback>();
   const draw = vi.fn();
+  const lineTo = vi.fn();
+  const moveTo = vi.fn();
   const disconnect = vi.fn();
   const gradient = { addColorStop() {} };
-  const context = new Proxy({ clearRect: draw, createLinearGradient: () => gradient }, {
+  const context = new Proxy({ clearRect: draw, lineTo, moveTo, createLinearGradient: () => gradient }, {
     get: (target, key) => Reflect.get(target, key) ?? (() => {}),
   });
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(context as unknown as CanvasRenderingContext2D);
@@ -44,7 +46,7 @@ function fixture(size: number) {
     hidden = !visible;
     document.dispatchEvent(new Event("visibilitychange"));
   };
-  return { frames, draw, flush, show, disconnect, layout: (n: number) => { size = n; resize(); } };
+  return { frames, draw, lineTo, moveTo, flush, show, disconnect, layout: (n: number) => { size = n; resize(); } };
 }
 
 it("cancels a pending graph frame and paints the latest state on return", () => {
@@ -68,7 +70,8 @@ it("cancels a pending graph frame and paints the latest state on return", () => 
     expect(ui.draw).toHaveBeenCalledTimes(3);
     expect(ui.draw).toHaveBeenLastCalledWith(0, 0, 200, 200);
     setData([]);
-    expect(ui.draw).toHaveBeenCalledTimes(4);
+    expect(ui.draw).toHaveBeenCalledTimes(5); // both charts paint with the data
+    expect(ui.frames.size).toBe(0);
   } finally {
     dispose();
   }
@@ -357,5 +360,67 @@ it("picks points by keyboard and click, and repaints a quiet graph when the curs
   } finally {
     dispose();
     host.remove();
+  }
+});
+
+it("places live points by when they were taken, for drawing and for picking", () => {
+  const ui = fixture(100);
+  const pick = vi.fn();
+  const data = () => [{ sent: 0, recv: 0 }, { sent: 0, recv: 0 }, { sent: 0, recv: 0 }];
+  const times = [1_000, 9_000, 11_000];
+  const host = document.createElement("div");
+  document.body.append(host);
+  const dispose = render(() => <BandwidthGraph data={data} timeAt={(i) => times[i]} onPick={pick} />, host);
+  try {
+    ui.flush();
+    expect(ui.lineTo).toHaveBeenCalledWith(80, 99);
+    const click = (offsetX: number) => {
+      const event = new MouseEvent("click", { bubbles: true });
+      Object.defineProperty(event, "offsetX", { value: offsetX });
+      host.querySelector(".scope")!.dispatchEvent(event);
+    };
+    click(55);
+    expect(pick).toHaveBeenLastCalledWith(1);
+    click(95);
+    expect(pick).toHaveBeenLastCalledWith(2);
+    click(30);
+    expect(pick).toHaveBeenLastCalledWith(0);
+  } finally {
+    dispose();
+    host.remove();
+  }
+});
+
+it("breaks the lines where the window was hidden, and closes up once that has scrolled away", () => {
+  const ui = fixture(100);
+  // a sample every four seconds is a slow tab, not a gap
+  let times = [0, 4_000, 8_000, 60_000, 64_000, 80_000];
+  const [data, setData] = createSignal<Sample[]>(times.map((_, i) => ({ sent: 0, recv: i < 3 ? 8 : 4 })));
+  const dispose = render(() => <BandwidthGraph data={data} timeAt={(i) => times[i]} />, document.createElement("div"));
+  const at = (calls: unknown[][], x: number) => calls.filter(([cx]) => Math.abs((cx as number) - x) < 0.01).map(([, y]) => y);
+  const heights = (recv: number) => 100 - (recv / 8) * 96 - 1;
+  try {
+    ui.flush();
+    // the fill drops to the base and runs along it across the gap
+    expect(at(ui.lineTo.mock.calls, 10)).toContain(100);
+    expect(at(ui.lineTo.mock.calls, 75)).toEqual([100, heights(4)]);
+    // both lines start again after it
+    expect(at(ui.moveTo.mock.calls, 75)).toEqual([heights(4), heights(0)]);
+    expect(at(ui.moveTo.mock.calls, 5)).toEqual([]);
+
+    // a quiet graph is flat, so it is only redrawn while a gap is on it
+    const quiet = () => times.map(() => ({ sent: 0, recv: 0 }));
+    const paints = (next: number[]) => {
+      ui.draw.mockClear();
+      times = next;
+      setData(quiet());
+      return ui.draw.mock.calls.length;
+    };
+    expect(paints([0, 30_000, 34_000])).toBe(1);
+    expect(paints([0, 30_000, 34_000, 38_000])).toBe(1);
+    expect(paints([30_000, 34_000, 38_000, 42_000])).toBe(1);
+    expect(paints([34_000, 38_000, 42_000, 46_000])).toBe(0);
+  } finally {
+    dispose();
   }
 });

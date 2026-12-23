@@ -9,8 +9,8 @@ pub enum FirewallMode {
     /// deny the connection until the user answers its prompt
     Ask,
     /// let it connect and raise the prompt afterwards. the first-run default:
-    /// a fresh install knows no apps, so ask would hold every connection on
-    /// the machine (DNS included) until each one was answered
+    /// a fresh install knows no apps, so ask would hold every app on the
+    /// machine until each one was answered
     #[default]
     Notify,
     /// deny every non-loopback connection, whatever the rules say

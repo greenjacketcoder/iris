@@ -193,6 +193,7 @@ pub enum EngineCmd {
     SearchHistory(iris_core::HistoryQuery),
     GetRetention,
     SetRetention(iris_core::Retention),
+    ClearConnectionLog,
     GetDiagnostics,
     ListAlertsBetween(u64, u64),
     GetHostHistory(String),
@@ -1035,6 +1036,7 @@ async fn session(app: &AppHandle, rx: &mut mpsc::Receiver<Command>) -> anyhow::R
                     EngineCmd::SearchHistory(query) => ClientMessage::SearchHistory { req, query },
                     EngineCmd::GetRetention => ClientMessage::GetRetention { req },
                     EngineCmd::SetRetention(retention) => ClientMessage::SetRetention { req, retention },
+                    EngineCmd::ClearConnectionLog => ClientMessage::ClearConnectionLog { req },
                     EngineCmd::GetDiagnostics => ClientMessage::GetDiagnostics { req },
                     EngineCmd::ListAlertsBetween(from_ms, to_ms) =>
                         ClientMessage::ListAlertsBetween { req, from_ms, to_ms },
@@ -1154,6 +1156,7 @@ fn set_status(app: &AppHandle, online: bool, version: Option<String>, mismatch: 
     }
     if !online {
         clear_last_tick();
+        crate::traygraph::disconnected(app);
     }
     app.emit_to("main", "engine-status", status);
 }

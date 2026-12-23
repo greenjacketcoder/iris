@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createResource, createSignal, For, lazy, onCleanup, Show, Suspense, untrack } from "solid-js";
+import { batch, createEffect, createMemo, createResource, createSignal, For, lazy, onCleanup, Show, Suspense, untrack } from "solid-js";
 import { invoke } from "../lib/host";
 import { Key } from "@solid-primitives/keyed";
 import { mountedList } from "../lib/mountedList";
@@ -11,6 +11,7 @@ import { formatGb, GB, quota, setQuota, throttleRate, type QuotaPeriod } from ".
 import { persisted } from "../lib/persist";
 import { bytes, rate, sentence } from "../lib/format";
 import { fileName } from "../lib/path";
+import { firstSeen, refreshKnownApps } from "../lib/apps";
 
 const compareName =
   typeof Intl !== "undefined" && typeof Intl.Collator === "function"
@@ -43,6 +44,7 @@ type Filter = "all" | "online" | "offline";
 // stops connecting lingers (dimmed red) before drop.
 export function Activity() {
   const [q, setQ] = createSignal("");
+  let search: HTMLInputElement | undefined;
   // default to a stable order (by name) so rows do not jump every tick; the
   // user can sort by rate when they want the busiest at the top
   const [sort, setSort] = persisted<Sort>("activity.sort", "name");
@@ -82,6 +84,13 @@ export function Activity() {
   // Quiet ticks share the same compact list. Don't re-filter, sort or
   // count it unless a row, query or display option actually changes.
   const apps = mountedList(engine.apps);
+  const clearFilters = () => {
+    batch(() => {
+      setQ("");
+      setFilter("all");
+    });
+    search?.focus();
+  };
 
   // Keep only indices into the unfiltered stream, not labels or samples.
   // If rates shuffled the input, use last tick's permutation as a sort
@@ -177,7 +186,7 @@ export function Activity() {
         <div class="actions">
           <label class="field">
             <Icon name="search" />
-            <input aria-label="Filter apps" placeholder="Filter apps" value={q()} onInput={(e) => setQ(e.currentTarget.value)} />
+            <input ref={search} aria-label="Filter apps" placeholder="Filter apps" value={q()} onInput={(e) => setQ(e.currentTarget.value)} />
           </label>
           <div class="seg" role="group" aria-label="status">
             <For each={["all", "online", "offline"] as Filter[]}>
@@ -210,11 +219,21 @@ export function Activity() {
         fallback={
           <div class="empty">
             <Icon name="activity" class="glyph" size={44} />
-            <h3>{engine.online() ? "No traffic yet" : "Waiting for the engine"}</h3>
-            <p>
-              Every app, its processes, and the endpoints they are talking to stream in here in real
-              time.
-            </p>
+            <Show
+              when={apps().length === 0}
+              fallback={
+                <>
+                  <h3>No apps match</h3>
+                  <button class="btn" onClick={clearFilters}>Clear filters</button>
+                </>
+              }
+            >
+              <h3>{engine.online() ? "No traffic yet" : "Waiting for the engine"}</h3>
+              <p>
+                Every app, its processes, and the endpoints they are talking to stream in here in real
+                time.
+              </p>
+            </Show>
           </div>
         }
       >
@@ -247,7 +266,7 @@ export function Activity() {
                       <tr class="app-row" classList={{ off: !online() }} onClick={() => toggleApp(appPath)}>
                         <td>
                           <div class="app-cell">
-                            <button class="chev" classList={{ open: expanded() }} aria-label="expand">
+                            <button class="chev" classList={{ open: expanded() }} aria-expanded={expanded()} aria-label={`Processes of ${appName()}`}>
                               <Icon name="chevron" size={12} />
                             </button>
                             <AppIcon path={appPath} />
@@ -328,7 +347,7 @@ export function Activity() {
       </Show>
 
       <Show when={sel()} keyed>
-        {(s) => <ConnDetails app={s.app} conn={s.conn} onClose={() => setSel(null)} />}
+        {(s) => <ConnDetails app={s.app} conn={s.conn} onClose={() => setSel(null)} fallbackFocus={() => search} />}
       </Show>
     </section>
   );
@@ -431,8 +450,27 @@ function ProcessDetails(props: { pid: number; path: string; total: { sent: numbe
       .catch(() => null);
     return chain ?? value ?? [];
   });
+  // null once the process is gone, empty when its script is not known
+  const [script, { refetch: refetchScript }] = createResource<string>(async (_, { value }) => {
+    const found = await invoke<string | null>("process_script", { pid: props.pid, path: props.path }).catch(() => null);
+    return found ?? value ?? "";
+  });
+  const [product] = createResource(() =>
+    invoke<{ name: string | null; version: string | null } | null>("process_product", { pid: props.pid, path: props.path })
+      .catch(() => null),
+  );
+  const productLabel = () => {
+    const { name, version } = product() ?? {};
+    const said = [name, version && `Version ${version}`].filter(Boolean).join(" · ");
+    return said ? `${said} · Stated by the file, not verified` : "No product name or version available";
+  };
+  if (firstSeen(props.path) === undefined) void refreshKnownApps();
   // Windows can give this PID to a new copy of the same app, and no tick says so.
-  const refresh = () => { if (!document.hidden) void refetch(); };
+  const refresh = () => {
+    if (document.hidden) return;
+    void refetch();
+    void refetchScript();
+  };
   const timer = setInterval(refresh, PARENTS_REFRESH_MS);
   document.addEventListener("visibilitychange", refresh);
   onCleanup(() => {
@@ -444,6 +482,13 @@ function ProcessDetails(props: { pid: number; path: string; total: { sent: numbe
       <td colSpan={8}>
         <div>{props.path}</div>
         <div>Downloaded {bytes(props.total.recv)} · Uploaded {bytes(props.total.sent)}</div>
+        <Show when={firstSeen(props.path)}>{(at) => (
+          <div>First seen by Iris {new Date(at()).toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" })}</div>
+        )}</Show>
+        <div>{product.loading ? "Reading product details…" : productLabel()}</div>
+        <Show when={script.latest}>
+          <div>Script · {script.latest} · From its command line; arguments are not shown</div>
+        </Show>
         <SignatureCheck pid={props.pid} path={props.path} />
         <Show when={parents.latest} fallback="Checking parent process…">
           <For each={parents.latest} fallback="Parent process unavailable">

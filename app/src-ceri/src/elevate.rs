@@ -10,6 +10,9 @@
 #[cfg(windows)]
 const ENGINE_RESOURCE: &str = "engine/iris-engine.exe";
 
+/// what `run_engine` answers when the UAC prompt was declined or timed out
+pub(crate) const DECLINED: &str = "Windows approval was declined";
+
 /// resolve the bundled engine, then run it elevated with `args`, blocking until
 /// it exits
 pub(crate) async fn run_engine(args: Vec<String>) -> Result<(), String> {
@@ -26,7 +29,7 @@ pub(crate) async fn run_engine(args: Vec<String>) -> Result<(), String> {
 #[cfg(windows)]
 fn elevate_and_wait(exe: &std::path::Path, args: &[String]) -> Result<(), String> {
     use windows::core::PCWSTR;
-    use windows::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
+    use windows::Win32::Foundation::{CloseHandle, ERROR_CANCELLED, WAIT_OBJECT_0};
     use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
     use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
     use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
@@ -44,8 +47,13 @@ fn elevate_and_wait(exe: &std::path::Path, args: &[String]) -> Result<(), String
         sei.lpParameters = PCWSTR(params.as_ptr());
         sei.nShow = SW_HIDE.0;
 
-        ShellExecuteExW(&mut sei)
-            .map_err(|_| "could not elevate (the prompt may have been declined)".to_string())?;
+        ShellExecuteExW(&mut sei).map_err(|error| {
+            if error.code() == ERROR_CANCELLED.to_hresult() {
+                DECLINED.to_string()
+            } else {
+                format!("could not start the engine as administrator: {error}")
+            }
+        })?;
 
         let proc = sei.hProcess;
         if proc.is_invalid() {

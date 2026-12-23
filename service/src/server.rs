@@ -645,14 +645,18 @@ async fn handle(
                     }
                     ClientMessage::SearchHistory { req, query } => {
                         let store = store.clone();
-                        // the store lock is let go between the logs, so the
+                        // the store lock is let go between the reads, so the
                         // tick and alert writers can run in the gaps
                         let page = tokio::task::spawn_blocking(move || {
                             let lock = || store.lock().unwrap_or_else(|e| e.into_inner());
                             let mut search = iris_store::HistorySearch::new(&query);
                             search.resolve_names(&lock());
                             for kind in search.kinds() {
-                                search.read(&lock(), kind);
+                                // a lock is not handed on in turn, so without a
+                                // pause this loop would mostly take it back
+                                while search.read(&lock(), kind) {
+                                    std::thread::sleep(std::time::Duration::from_millis(1));
+                                }
                             }
                             search.finish()
                         })
@@ -669,6 +673,14 @@ async fn handle(
                     ClientMessage::SetRetention { req, retention } => {
                         let result = if peer.may_manage_rules() {
                             set_retention(&store, retention).await
+                        } else {
+                            Reply::Error(NEEDS_ELEVATION.into())
+                        };
+                        reply(&mut send, req, result).await?;
+                    }
+                    ClientMessage::ClearConnectionLog { req } => {
+                        let result = if peer.may_manage_rules() {
+                            clear_connections(&store).await
                         } else {
                             Reply::Error(NEEDS_ELEVATION.into())
                         };
@@ -1155,6 +1167,10 @@ async fn handle_admin(
                 let result = set_retention(&store, retention).await;
                 reply(&mut send, req, result).await?;
             }
+            ClientMessage::ClearConnectionLog { req } => {
+                let result = clear_connections(&store).await;
+                reply(&mut send, req, result).await?;
+            }
             ClientMessage::SetCap { req, app, up_bytes_per_sec, down_bytes_per_sec } => {
                 let result = set_cap(&rules, app, up_bytes_per_sec, down_bytes_per_sec).await;
                 reply(&mut send, req, result).await?;
@@ -1322,7 +1338,7 @@ async fn set_profiles(
 /// apps switched quiet, an app newly called fine), or any change to
 /// auto-isolation, which adds rules
 fn needs_authority(current: &iris_core::Heuristics, next: &iris_core::Heuristics) -> bool {
-    let on = |h: &iris_core::Heuristics| [h.bad_port, h.beaconing, h.dns_long_label, h.dns_random, h.dns_flood];
+    let on = |h: &iris_core::Heuristics| [h.bad_port, h.beaconing, h.dns_long_label, h.dns_random, h.dns_flood, h.upload_spike, h.destination_burst];
     on(current).into_iter().zip(on(next)).any(|(was, now)| was && !now)
         || (!current.quiet_localhost && next.quiet_localhost)
         || next.fine.iter().any(|fine| !current.fine.contains(fine))
@@ -1364,13 +1380,24 @@ async fn set_retention(store: &Arc<Mutex<Store>>, retention: iris_core::Retentio
     let store = store.clone();
     tokio::task::spawn_blocking(move || match store.lock().unwrap_or_else(|error| error.into_inner()).set_retention(retention) {
         Ok(saved) => {
-            tracing::info!(days = saved.days, max_db_mb = saved.max_db_mb, "history retention changed");
+            tracing::info!(days = saved.days, max_db_mb = saved.max_db_mb, log_connections = saved.log_connections, "history settings changed");
             Reply::Retention(saved)
         }
         Err(error) => Reply::Error(format!("could not save the history settings: {error}")),
     })
     .await
     .unwrap_or_else(|_| store_unavailable())
+}
+
+async fn clear_connections(store: &Arc<Mutex<Store>>) -> Reply {
+    match read_store(store, Store::clear_connections).await {
+        Some(Ok(())) => {
+            tracing::info!("connection log cleared");
+            Reply::Ok
+        }
+        Some(Err(error)) => Reply::Error(format!("could not clear the connection log: {error}")),
+        None => store_unavailable(),
+    }
 }
 
 fn store_unavailable() -> Reply {
@@ -1445,6 +1472,7 @@ fn req_of(m: &ClientMessage) -> Option<u64> {
         | ClientMessage::GetRetention { req }
         | ClientMessage::SetRetention { req, .. }
         | ClientMessage::GetDiagnostics { req }
+        | ClientMessage::ClearConnectionLog { req }
         | ClientMessage::Ping { req } => Some(*req),
         ClientMessage::Hello { .. }
         | ClientMessage::Subscribe
@@ -1859,6 +1887,8 @@ mod tests {
         let all = Heuristics::default();
         let no_beacons = Heuristics { beaconing: false, ..Heuristics::default() };
         assert!(super::needs_authority(&all, &no_beacons));
+        assert!(super::needs_authority(&all, &Heuristics { upload_spike: false, ..Heuristics::default() }));
+        assert!(super::needs_authority(&all, &Heuristics { destination_burst: false, ..Heuristics::default() }));
         assert!(!super::needs_authority(&no_beacons, &all));
         assert!(!super::needs_authority(&all, &all));
     }

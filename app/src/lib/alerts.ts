@@ -32,7 +32,9 @@ export type AlertKind =
         | "threat_feed"
         | "threat_feed_domain"
         | "dns_changed"
-        | "proxy_changed";
+        | "proxy_changed"
+        | "upload_spike"
+        | "destination_burst";
       app: string | null;
       message: string;
       // what a suspicious or threat-feed alert flagged
@@ -97,6 +99,8 @@ const WATCH_LABEL: Record<WatchReason, string> = {
   threat_feed_domain: "Threat feed (domain)",
   dns_changed: "DNS servers changed",
   proxy_changed: "Proxy settings changed",
+  upload_spike: "Suspicious: unusual upload",
+  destination_burst: "Suspicious: unusually many destinations",
 };
 
 // what a log row shows for an alert. the heading names the app and the kind,

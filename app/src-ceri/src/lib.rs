@@ -165,6 +165,7 @@ const MAIN_COMMANDS: &[&str] = &[
     "install_service",
     "uninstall_service",
     "reset_outbound",
+    "restore_internet",
     "rule_add",
     "rule_remove",
     "rule_set_enabled",
@@ -189,11 +190,14 @@ const MAIN_COMMANDS: &[&str] = &[
     "save_download",
     "process_parents",
     "process_signature",
+    "process_product",
+    "process_script",
     "app_icon",
     "take_open_alerts",
     "search_history",
     "retention",
     "set_retention",
+    "clear_connection_log",
     "diagnostics",
 ];
 
@@ -349,6 +353,7 @@ fn commands(app: ceri::App) -> ceri::App {
             "set_retention",
             ceri::command!(|retention: iris_core::Retention| wait(rulectl::set_retention(retention))),
         )
+        .blocking_json_command("clear_connection_log", ceri::command!(|| wait(rulectl::clear_connection_log())))
         .blocking_json_command("diagnostics", ceri::command!(|| wait(ipc::diagnostics())))
         .blocking_json_command(
             "resize_connection_prompts",
@@ -507,6 +512,7 @@ fn commands(app: ceri::App) -> ceri::App {
         .blocking_json_command("install_service", ceri::command!(|| wait(svcctl::install_service())))
         .blocking_json_command("uninstall_service", ceri::command!(|| wait(svcctl::uninstall_service())))
         .blocking_json_command("reset_outbound", ceri::command!(|| wait(svcctl::reset_outbound())))
+        .blocking_json_command("restore_internet", ceri::command!(|| wait(svcctl::restore_internet())))
         .blocking_json_command(
             "rule_add",
             ceri::command!(
@@ -578,6 +584,8 @@ fn commands(app: ceri::App) -> ceri::App {
         .blocking_json_command("app_icon", ceri::command!(|path: String| icon::app_icon(path)))
         .blocking_json_command("process_parents", ceri::command!(|pid: u32, path: String| process::parents(pid, path)))
         .blocking_json_command("process_signature", ceri::command!(|pid: u32, path: String| process::signature(pid, path)))
+        .blocking_json_command("process_product", ceri::command!(|pid: u32, path: String| process::product(pid, path)))
+        .blocking_json_command("process_script", ceri::command!(|pid: u32, path: String| process::script(pid, path)))
         .blocking_json_command("open_alerts", ceri::command!(|| open_alerts(&handle())))
         .blocking_json_command(
             "take_open_alerts",

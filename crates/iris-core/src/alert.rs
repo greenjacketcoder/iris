@@ -80,6 +80,10 @@ pub enum WatchReason {
     DnsChanged,
     /// the WinHTTP proxy or the desktop user's proxy settings changed
     ProxyChanged,
+    /// suspicious: an app sent far more in a day than on any day before
+    UploadSpike,
+    /// suspicious: an app reached far more hosts in a day than on any day before
+    DestinationBurst,
 }
 
 /// the most "this is fine" answers kept; each costs a path on the elevated
@@ -104,6 +108,8 @@ pub struct Heuristics {
     pub dns_long_label: bool,
     pub dns_random: bool,
     pub dns_flood: bool,
+    pub upload_spike: bool,
+    pub destination_burst: bool,
     /// skip the first-seen alert for an app whose only connections go out to
     /// this PC's own loopback; it is not counted as seen, so its first
     /// connection anywhere else still alerts. off by default
@@ -143,6 +149,8 @@ impl Default for Heuristics {
             dns_long_label: true,
             dns_random: true,
             dns_flood: true,
+            upload_spike: true,
+            destination_burst: true,
             quiet_localhost: false,
             fine: Vec::new(),
             isolate_bad_port: false,
@@ -314,7 +322,7 @@ mod tests {
             assert!(all.isolates(check));
             assert!(!Heuristics::default().isolates(check), "off by default");
         }
-        for check in [WatchReason::Beaconing, WatchReason::DnsLongName, WatchReason::DnsRandomName, WatchReason::DnsFlood] {
+        for check in [WatchReason::Beaconing, WatchReason::DnsLongName, WatchReason::DnsRandomName, WatchReason::DnsFlood, WatchReason::UploadSpike, WatchReason::DestinationBurst] {
             assert!(!all.isolates(check));
         }
     }
@@ -329,6 +337,7 @@ mod tests {
         // a file saved before these fields reads with them off and empty
         let old: Heuristics = serde_json::from_str(r#"{"beaconing":false}"#).unwrap();
         assert!(old.fine.is_empty() && !old.isolate_bad_port && !old.isolate_threat_feed && old.bad_port);
+        assert!(old.upload_spike && old.destination_burst);
     }
 
     #[test]
@@ -361,5 +370,8 @@ mod tests {
         assert!(matches!(kind, AlertKind::Watch { reason: WatchReason::ProxyChanged, .. }));
         assert_eq!(serde_json::to_string(&kind).unwrap(), stored.replace('}', r#","detail":null}"#));
         assert_eq!(serde_json::to_string(&WatchReason::DnsChanged).unwrap(), r#""dns_changed""#);
+        // the engine finds its own earlier alerts by these names
+        assert_eq!(serde_json::to_string(&WatchReason::UploadSpike).unwrap(), r#""upload_spike""#);
+        assert_eq!(serde_json::to_string(&WatchReason::DestinationBurst).unwrap(), r#""destination_burst""#);
     }
 }

@@ -36,7 +36,7 @@ pub fn respond(rules: &mut RuleStore, kind: AlertKind, now_ms: u64) -> Option<Al
 }
 
 fn isolate_or_say_why(rules: &mut RuleStore, app: &AppId, detail: &mut Flagged, now_ms: u64) {
-    if let Some(why) = never_isolate(app, &engine_dir(), &system_root()) {
+    if let Some(why) = off_limits(app) {
         detail.not_isolated = Some(why.to_string());
         return;
     }
@@ -70,6 +70,11 @@ pub fn isolate(rules: &mut RuleStore, app: &AppId, now_ms: u64) -> anyhow::Resul
         rules.add(rule)?;
     }
     Ok(until)
+}
+
+/// [`never_isolate`] for this PC
+pub fn off_limits(app: &AppId) -> Option<&'static str> {
+    never_isolate(app, &engine_dir(), &system_root())
 }
 
 fn engine_dir() -> String {

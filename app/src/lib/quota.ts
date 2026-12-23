@@ -51,7 +51,7 @@ export const quota = {
   forApp: (path: string) => quotasByKey().get(pathKey(path)),
   fraction: () => {
     const p = plan();
-    return p ? Math.min(p.used / p.limit.bytes, 1) : 0;
+    return p ? p.used / p.limit.bytes : 0;
   },
   remaining: () => {
     const p = plan();

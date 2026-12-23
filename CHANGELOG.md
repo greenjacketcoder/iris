@@ -4,6 +4,47 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+## [0.7.0] - 2026-12-23
+
+### Added
+- Restore internet, in Settings and on the banner shown when the engine is not running, stops the engine and lifts every Iris block and speed limit after you confirm and approve the Windows prompt. Your rules and mode are kept and apply again when the engine next starts.
+- A process's details in Activity show when Iris first saw the app, and the product name and version its file states. Iris reads the file only when you open the details, and only from fixed drives.
+- For Node, Python and Java, the details name the script and its folder, such as server.js in shop-api. The arguments are never shown, and nothing from the command line is stored, logged or exported.
+- A connection log saves the TCP connections each app makes outside this PC: host or address, port, direction, country, start and end time, and data. It is on by default, stays on this PC, and follows the same retention as the rest of History. Older connections may be removed sooner, because the log uses at most about a quarter of the database size limit. Data and counts are partial for a process with more than 64 connections. Turn it off or clear it in Settings, History.
+- History also searches the connection log and the data saved for each app and host, by app, path, host or address and by date. Connections export to CSV.
+- Two more suspicious-behaviour checks compare each app with its own past: an app that sends far more to the internet in a day than on its busiest day in the past 6 weeks, and one that exchanges data with far more hosts. Each alert gives the amount seen and that busiest day, and says when the app's file changed in the past week, since an update may explain it. Iris learns an app for two weeks first, looks once an hour, and skips Windows itself and your own network, except a device apps reach by a public-looking name. They use the traffic Iris already saves, alert at most once a week per app and check, and have their own switches in Threats.
+- The map can be shown as a globe. Choose Globe above the map, then drag to turn it, scroll or use + and − to zoom, and Reset to go back to your busiest country. The arrow keys, + and − and 0 do the same. Choosing a country in the list turns the globe to it. Iris remembers the choice, and Flat stays the default. The globe has no lines from your PC, because Iris does not look up where you are.
+
+### Changed
+- A connection is shown as incoming only when something on this PC listens on its port. Iris used to compare the two port numbers, which could get torrents, games and local tools wrong. The first-connection alerts use the same direction, and the suspicious port and beaconing checks, which look only at outgoing connections, now cover the ones that were mislabelled.
+- A connection's speed in Activity no longer includes UDP traffic the app sends to the same address through the same port, as Remote Desktop does. The app's own totals are the same.
+- Declining a Windows approval prompt now says so, and other failures to start the engine as administrator give the cause. Both used to show the same message.
+- After `iris-engine --clear-firewall`, a crashed engine no longer comes back by itself seconds later and blocks again. It stays off until you start it or restart Windows, and then recovers from crashes as before. The command reports a failure if the engine did not stop.
+- The engine saves each minute of usage and last-seen times together, so it writes to the disk less often. If the engine crashes, up to the last minute of app traffic can be missing, along with sites first contacted in that minute.
+- If saving usage fails, the engine keeps the numbers and tries again for up to a minute instead of dropping them at once.
+- The engine does less work for each network event it counts. The totals it records are the same.
+- Copy address in a connection's details says whether the copy worked. You can also select the details to copy them yourself.
+- The info card, tray graph and launch at login switches move only once Iris has saved the change. If it cannot, the reason shows beside the switch.
+- Graph draws each update once instead of twice, and the charts no longer redraw over and over while the engine is down.
+
+### Fixed
+- The random-looking name check no longer flags most ordinary host names made of abbreviations and hyphens, such as backend-sync-prd. It judges each part of the name, so adding a word or a hyphen to a made-up name does not hide it.
+- Restarting the engine no longer repeats a suspicious DNS name alert that is still in your history.
+- The suspicious port and beaconing checks skip a device on your own network when Windows reports its IPv4 address in IPv6 form.
+- Switching to Ask no longer cuts off name lookup and address renewal. While Ask is on, Windows' DNS Client and DHCP Client services can do both without an Allow. Everything else is still held, including encrypted DNS, other programs using those ports, and programs that start their own svchost.exe. Your own block rules still win, and Lockdown still blocks everything. If Iris cannot set this up, it raises an alert and keeps trying. An app you blocked can still have names looked up through Windows.
+- The tray icon and its tooltip go back to normal when the engine disconnects, instead of showing the last speeds.
+- The data plan shows how far over the cap you are, such as 125% used. It used to stop at 100%.
+- If Iris cannot load usage history, Usage shows no totals instead of 0 B and offers a retry.
+- Opening a connection's details moves the keyboard focus into them, and closing them moves it back to the connection or, if it has ended, to the search box.
+- A plugin's open tab keeps the focus and its place when Iris reads the plugin list again. If the plugin goes away, Iris moves to Protect and stays there.
+- An info card stays while the keyboard focus is on it. Moving the mouse over a card keeps it for another 15 seconds to read, and it closes once the mouse has left or been still that long. A new alert no longer cuts that short.
+- Keep history for and Largest database size fill in when the engine starts while Settings is open. They used to stay empty until you opened Settings again. Change rules without asking says Not available until Iris has read it, instead of showing Off.
+- Graph says when history is loading, missing or could not be loaded, with a retry, and reads out a window that has only one recorded point. All of these used to say Waiting for traffic.
+- Activity says when the filters hide every app and offers to clear them, instead of saying No traffic yet. Screen readers hear which app an expand button belongs to and whether it is open.
+- The 5m graph covers five minutes even after you spend time on other tabs, when Iris samples less often. It could stretch to 20 minutes, and clicking a point could open the wrong minute. Time when the Iris window was hidden is left blank, because the graph takes no samples then.
+
 ## [0.6.1] - 2026-12-23
 
 This update includes the work tested in 0.6.0. The last public release was 0.5.0.
@@ -392,7 +433,8 @@ First public release.
 
 Initial tagged build.
 
-[Unreleased]: https://github.com/greenjacketcoder/iris/compare/v0.6.1...main
+[Unreleased]: https://github.com/greenjacketcoder/iris/compare/v0.7.0...main
+[0.7.0]: https://github.com/greenjacketcoder/iris/releases/tag/v0.7.0
 [0.6.1]: https://github.com/greenjacketcoder/iris/releases/tag/v0.6.1
 [0.5.0]: https://github.com/greenjacketcoder/iris/releases/tag/v0.5.0
 [0.3.0]: https://github.com/zeo/iris/compare/v0.2.5...v0.3.0

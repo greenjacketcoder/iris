@@ -332,11 +332,57 @@ it("opens the clicked bucket at the graph's own size, and plots a picked day by 
 
     host.querySelectorAll<HTMLButtonElement>(".seg button")[0].click();
     expect(yesterday.getAttribute("aria-pressed")).toBe("false");
+    vi.spyOn(engine, "ringAt").mockReturnValue(now - 9 * 60_000 + 5_000);
     pick(0);
-    const live = drill();
-    expect(live?.kind === "moment" && live.granularity).toBe("minute");
+    expect(drill()).toEqual({ kind: "moment", from: now - 9 * 60_000, to: now - 8 * 60_000, granularity: "minute" });
   } finally {
     closeDrill();
+    dispose();
+    host.remove();
+    mock.history.mockReset();
+    vi.restoreAllMocks();
+  }
+});
+
+it("says when history is loading, missing or unavailable, and retries it", async () => {
+  const hour = Promise.withResolvers<number[][]>();
+  mock.history.mockReset().mockReturnValueOnce(hour.promise).mockResolvedValueOnce([]).mockResolvedValueOnce([[0, 60, 0], [1, 0, 60]]);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const dispose = render(Graph, host);
+  const note = () => host.querySelector('[role="status"]')?.textContent;
+  try {
+    expect(note()).toBe("");
+    host.querySelectorAll<HTMLButtonElement>(".seg button")[1].click();
+    expect(note()).toBe("Loading…");
+    hour.reject("engine offline");
+    await vi.waitFor(() => expect(note()).toContain("Couldn't load this history"));
+    host.querySelector<HTMLButtonElement>(".scope-note button")!.click();
+    await vi.waitFor(() => expect(note()).toBe("No traffic recorded in this window"));
+    host.querySelectorAll<HTMLButtonElement>(".seg button")[2].click();
+    await vi.waitFor(() => expect(series()).toHaveLength(2));
+    expect(note()).toBe("");
+  } finally {
+    hour.resolve([]);
+    dispose();
+    host.remove();
+    mock.history.mockReset();
+  }
+});
+
+it("reads out a window with a single recorded point, but never the first live one", async () => {
+  const live = [{ sent: 18, recv: 24 }];
+  vi.spyOn(engine, "ring").mockReturnValue(live);
+  mock.history.mockReset().mockResolvedValue([[3_600_000, 3_600, 7_200]]);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const dispose = render(Graph, host);
+  const note = () => host.querySelector('[role="status"]')?.textContent;
+  try {
+    expect(note()).toBe("");
+    host.querySelectorAll<HTMLButtonElement>(".seg button")[2].click();
+    await vi.waitFor(() => expect(note()).toContain("2 B/s received, 1 B/s sent"));
+  } finally {
     dispose();
     host.remove();
     mock.history.mockReset();

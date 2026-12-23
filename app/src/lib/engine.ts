@@ -95,9 +95,10 @@ function endpointIp(t: EnrichTarget): string | null {
   return "Endpoint" in t ? t.Endpoint : null;
 }
 
-// how many live samples the in-memory ring keeps for the graph and sparkline
-// (300 == five minutes at one tick per second). longer ranges come from history.
+// what the in-memory ring keeps for the graph and sparkline. ticks come every
+// second or every four, so it is bounded by age too. longer ranges come from history.
 const RING = 300;
+const RING_MS = 5 * 60_000;
 
 const [online, setOnline] = createSignal(false);
 const [version, setVersion] = createSignal<string | null>(null);
@@ -108,6 +109,8 @@ const [tick, setTick] = createSignal<StatsTick | null>(null);
 const [ring, setRing] = createSignal<Sample[]>([], { equals: false });
 const QUIET = Object.freeze({ sent: 0, recv: 0 });
 let quietRun = 0;
+// when each ring sample was taken, kept apart so quiet samples can stay shared
+const ringTimes: number[] = [];
 // Most pushes have no full-map reader. Keep point lookups reactive without
 // copying every previous endpoint on every event. Once a caller takes a
 // snapshot, detach it on the next write so earlier snapshots stay stable.
@@ -130,10 +133,13 @@ function refreshHealth() {
     .catch(() => setHealth(null));
 }
 
+// the one install, uninstall or restore that is running. the banner and Settings
+// both start them, and two at once would undo each other
+export const [engineTask, setEngineTask] = createSignal<"" | "install" | "uninstall" | "restore">("");
+
 let started = false;
 let tickCadenceMs = 1000;
 let lastVisibleTick = 0;
-let lastRingAtMs = 0;
 const [activityExpanded, setActivityExpandedSignal] = createSignal(false);
 
 export { activityExpanded };
@@ -194,12 +200,13 @@ export function initEngine() {
       setHealth(null);
       setTick(null);
       quietRun = 0;
-      setRing([]);
+      // a retry reports the same outage every second or so; the charts are already empty
+      if (untrack(ring).length) setRing([]);
       setCaptureDegraded(false);
       // the reconnect's first tick must land immediately, not wait out a stale
       // cadence window measured against the pre-outage stamp
       lastVisibleTick = 0;
-      lastRingAtMs = 0;
+      ringTimes.length = 0;
     }
   });
 
@@ -216,15 +223,18 @@ export function initEngine() {
         setTick(previous && sameIdleApps(previous.apps, t.apps) ? { ...t, apps: previous.apps } : t);
         lastVisibleTick = t.at_ms;
       }
-      if (t.at_ms !== lastRingAtMs) {
-        lastRingAtMs = t.at_ms;
+      const last = ringTimes.at(-1);
+      if (t.at_ms !== last) {
+        // the clock was set back: the old times no longer line up
+        if (last !== undefined && t.at_ms < last) ringTimes.length = 0;
+        ringTimes.push(t.at_ms);
+        while (ringTimes.length > RING || t.at_ms - ringTimes[0] >= RING_MS) ringTimes.shift();
         const sample = t.total_rate_sent === 0 && t.total_rate_recv === 0
           ? QUIET : { sent: t.total_rate_sent, recv: t.total_rate_recv };
         setRing((r) => {
-          if (sample === QUIET && quietRun === RING) return r;
+          if (sample === QUIET && quietRun >= r.length && r.length === ringTimes.length) return r;
           quietRun = sample === QUIET ? quietRun + 1 : 0;
-          if (r.length < RING) return [...r, sample];
-          const next = r.slice(1);
+          const next = r.slice(r.length + 1 - ringTimes.length);
           next.push(sample);
           return next;
         });
@@ -292,6 +302,7 @@ export const engine = {
   mismatch,
   tick,
   ring,
+  ringAt: (index: number): number | undefined => ringTimes[index],
   enrichment,
   captureDegraded,
   health,

@@ -18,7 +18,7 @@ use std::sync::mpsc::{SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use iris_core::now_ms;
+use iris_core::{is_loopback, now_ms};
 
 fn target_name(target: &EnrichTarget) -> String {
     match target {
@@ -751,7 +751,8 @@ fn sample_forever(
     #[cfg(has_platform)]
     let mut tracker = Tracker::new(agg.clone(), dns.clone());
     let mut watcher = crate::watch::Watcher::default();
-    let mut suspects = crate::suspect::Suspects::default();
+    let mut suspects = crate::suspect::Suspects::remembering(&store.lock().unwrap_or_else(|e| e.into_inner()).name_alerts());
+    let mut baselines = crate::baseline::Baselines::default();
     let mut heuristics = rules.lock().unwrap_or_else(|e| e.into_inner()).heuristics();
 
     #[cfg(has_platform)]
@@ -806,6 +807,7 @@ fn sample_forever(
                 engine.publish(ServerMessage::Alert(store.insert_alert(&kind, tick.at_ms)));
             }
             store.record_host_usage(tick.at_ms, &host_usage);
+            store.record_connections(&tick, |addr| enrich.registry.country(addr));
             baseline_done = true;
             for app in &tick.apps {
                 if alerting && app.online && fresh_apps.contains(&app.app) {
@@ -826,6 +828,14 @@ fn sample_forever(
                     );
                     engine.publish(ServerMessage::Alert(alert));
                 }
+            }
+        }
+
+        // after the tick is recorded, which saves the hour that just ended
+        if alerting {
+            for kind in baselines.check(now, &store, &heuristics) {
+                let alert = store.lock().unwrap_or_else(|e| e.into_inner()).insert_alert(&kind, now);
+                engine.publish(ServerMessage::Alert(alert));
             }
         }
 
@@ -1002,15 +1012,6 @@ fn check_quotas(engine: &Engine, rules: &Mutex<RuleStore>, store: &Mutex<Store>,
     for kind in reached {
         let alert = store.insert_alert(&kind, now);
         engine.publish(ServerMessage::Alert(alert));
-    }
-}
-
-/// this PC's own loopback, IPv4-mapped forms included. LAN, link-local and
-/// multicast addresses are elsewhere, so they never count
-fn is_loopback(addr: IpAddr) -> bool {
-    match addr {
-        IpAddr::V4(v4) => v4.is_loopback(),
-        IpAddr::V6(v6) => v6.is_loopback() || v6.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback()),
     }
 }
 

@@ -52,21 +52,26 @@ const host = <T>(command: string, args?: Record<string, unknown>): Promise<T | u
   }
 };
 
-const setShowNotifications = (enabled: boolean): boolean => {
-  setNotificationsSignal(enabled);
-  void host("set_notifications_enabled", { enabled });
-  return enabled;
+// a switch moves only once the host has saved it, and rejects when it has not.
+// one save at a time: the card switches are all written together
+const [saving, setSaving] = createSignal(false);
+const save = async (command: string, args: Record<string, unknown>, apply: () => void) => {
+  if (saving()) return;
+  setSaving(true);
+  try {
+    await invoke(command, args);
+    apply();
+  } finally {
+    setSaving(false);
+  }
 };
-const setInfoCards = (cards: InfoCards) => {
-  setInfoCardsSignal(cards);
-  void host("set_info_cards", { cards });
+const setShowNotifications = (enabled: boolean) =>
+  save("set_notifications_enabled", { enabled }, () => setNotificationsSignal(enabled));
+const setInfoCard = (kind: InfoKind, enabled: boolean) => {
+  const cards = { ...infoCards(), [kind]: enabled };
+  return save("set_info_cards", { cards }, () => setInfoCardsSignal(cards));
 };
-const setInfoCard = (kind: InfoKind, enabled: boolean) => setInfoCards({ ...infoCards(), [kind]: enabled });
-const setTrayGraph = (enabled: boolean): boolean => {
-  setTrayGraphSignal(enabled);
-  void host("set_tray_graph", { enabled });
-  return enabled;
-};
+const setTrayGraph = (enabled: boolean) => save("set_tray_graph", { enabled }, () => setTrayGraphSignal(enabled));
 
 export type SnoozeSpan = "snooze-1h" | "snooze-8h" | "snooze-tomorrow" | "snooze-off";
 const snoozeCards = async (span: SnoozeSpan) => {
@@ -106,11 +111,21 @@ void host<HostPrefs | null>("host_prefs").then((prefs) => {
   } else {
     // the host has saved nothing yet: carry over what 0.1.x kept here
     const notifications = legacy("settings.notifications");
-    if (typeof notifications === "boolean") setShowNotifications(notifications);
+    if (typeof notifications === "boolean") {
+      setNotificationsSignal(notifications);
+      void host("set_notifications_enabled", { enabled: notifications });
+    }
     const cards = legacy("settings.infoCards");
-    if (cards && typeof cards === "object") setInfoCards({ ...ALL_CARDS, ...(cards as Partial<InfoCards>) });
+    if (cards && typeof cards === "object") {
+      const merged = { ...ALL_CARDS, ...(cards as Partial<InfoCards>) };
+      setInfoCardsSignal(merged);
+      void host("set_info_cards", { cards: merged });
+    }
     const graph = legacy("settings.trayGraph");
-    if (typeof graph === "boolean") setTrayGraph(graph);
+    if (typeof graph === "boolean") {
+      setTrayGraphSignal(graph);
+      void host("set_tray_graph", { enabled: graph });
+    }
   }
   try {
     for (const key of LEGACY_KEYS) localStorage.removeItem(key);
@@ -121,6 +136,7 @@ void host<HostPrefs | null>("host_prefs").then((prefs) => {
 
 
 export {
+  saving,
   rateUnits,
   setRateUnits,
   showNotifications,

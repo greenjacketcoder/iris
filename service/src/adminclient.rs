@@ -44,6 +44,7 @@ pub const FLAGS: &[&str] = &[
     "--feed-custom",
     "--heuristics-json",
     "--retention",
+    "--clear-connection-log",
     "--address-block",
 ];
 
@@ -211,9 +212,11 @@ fn build_op(args: &[String]) -> anyhow::Result<Op> {
         }
         Some("--retention") => {
             let number = |at: usize| args.get(at).and_then(|n| n.parse().ok()).context("retention: expected days and a size in MB");
-            let retention = iris_core::Retention { days: number(1)?, max_db_mb: number(2)? };
+            let log_connections = args.get(3).and_then(|on| on.parse().ok()).context("retention: expected true or false for the connection log")?;
+            let retention = iris_core::Retention { days: number(1)?, max_db_mb: number(2)?, log_connections };
             Ok(Op::Single(ClientMessage::SetRetention { req: 1, retention }))
         }
+        Some("--clear-connection-log") => Ok(Op::Single(ClientMessage::ClearConnectionLog { req: 1 })),
         _ => bail!("unknown rule command"),
     }
 }
@@ -439,15 +442,24 @@ mod tests {
     }
 
     #[test]
-    fn retention_takes_days_and_a_size() {
+    fn retention_takes_days_a_size_and_the_connection_log_switch() {
         use iris_ipc::message::ClientMessage;
-        let args = ["--retention", "30", "200"].map(String::from);
+        let args = ["--retention", "30", "200", "false"].map(String::from);
         assert!(matches!(
             build_op(&args),
-            Ok(super::Op::Single(ClientMessage::SetRetention { retention: iris_core::Retention { days: 30, max_db_mb: 200 }, .. }))
+            Ok(super::Op::Single(ClientMessage::SetRetention { retention: iris_core::Retention { days: 30, max_db_mb: 200, log_connections: false }, .. }))
         ));
-        assert!(build_op(&["--retention", "30"].map(String::from)).is_err());
-        assert!(build_op(&["--retention", "-1", "200"].map(String::from)).is_err());
+        for bad in [&["--retention", "30"][..], &["--retention", "30", "200"], &["--retention", "-1", "200", "true"]] {
+            assert!(build_op(&bad.iter().map(|arg| arg.to_string()).collect::<Vec<_>>()).is_err());
+        }
         assert!(super::FLAGS.contains(&"--retention"));
+    }
+
+    #[test]
+    fn clearing_the_connection_log_reaches_the_engine() {
+        use iris_ipc::message::ClientMessage;
+        let clear = ["--clear-connection-log".to_string()];
+        assert!(matches!(build_op(&clear), Ok(super::Op::Single(ClientMessage::ClearConnectionLog { .. }))));
+        assert!(super::FLAGS.contains(&"--clear-connection-log"));
     }
 }

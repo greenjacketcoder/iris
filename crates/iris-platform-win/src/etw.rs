@@ -6,15 +6,15 @@ use ferrisetw::provider::{EventFilter, Provider};
 use ferrisetw::schema_locator::SchemaLocator;
 use ferrisetw::trace::{TraceProperties, UserTrace};
 use ferrisetw::EventRecord;
-use iris_core::{AdapterKind, Aggregator};
+use iris_core::{AdapterKind, Aggregator, Protocol};
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use windows::core::PCWSTR;
 use windows::Win32::System::Diagnostics::Etw::{
-    ControlTraceW, CONTROLTRACE_HANDLE, EVENT_TRACE_CONTROL_STOP, EVENT_TRACE_PROPERTIES,
-    WNODE_FLAG_TRACED_GUID,
+    ControlTraceW, CONTROLTRACE_HANDLE, EVENT_RECORD, EVENT_TRACE_CONTROL_STOP,
+    EVENT_TRACE_PROPERTIES, WNODE_FLAG_TRACED_GUID,
 };
 
 // Microsoft-Windows-Kernel-Network: per-app byte counts. manifest provider, so
@@ -46,6 +46,14 @@ fn direction(event_id: u16) -> Option<Dir> {
         10 | 26 | 42 | 58 => Some(Dir::Sent),
         11 | 27 | 43 | 59 => Some(Dir::Recv),
         _ => None,
+    }
+}
+
+/// the protocol behind an event [`direction`] knows
+fn protocol(event_id: u16) -> Protocol {
+    match event_id {
+        42 | 43 | 58 | 59 => Protocol::Udp,
+        _ => Protocol::Tcp,
     }
 }
 
@@ -180,6 +188,95 @@ fn stop_stale_session(name: &str) {
     }
 }
 
+/// what the byte counts need from one send or receive
+#[derive(Debug, PartialEq)]
+struct NetEvent {
+    pid: u32,
+    size: u32,
+    /// the end expected to be local for the event's direction, then the other
+    ends: Option<(IpAddr, IpAddr)>,
+    local_port: u16,
+}
+
+fn payload(record: &EventRecord) -> &[u8] {
+    const _: () = assert!(
+        size_of::<EventRecord>() == size_of::<EVENT_RECORD>()
+            && align_of::<EventRecord>() == align_of::<EVENT_RECORD>()
+    );
+    // SAFETY: ferrisetw keeps the buffer to itself, but its record is a
+    // transparent wrapper over the EVENT_RECORD Windows handed the callback,
+    // whose UserData holds UserDataLength bytes for as long as the record lives
+    unsafe {
+        let raw = &*std::ptr::from_ref(record).cast::<EVENT_RECORD>();
+        if raw.UserData.is_null() {
+            return &[];
+        }
+        std::slice::from_raw_parts(raw.UserData.cast(), raw.UserDataLength.into())
+    }
+}
+
+/// read the packed fields every version 0 send and receive starts with: PID,
+/// size, daddr, saddr, dport, sport. the schema parser hashes, allocates and
+/// copies a name per field, too much for something that runs per packet
+fn decode(event_id: u16, version: u8, opcode: u8, payload: &[u8]) -> Option<NetEvent> {
+    fn addresses<const N: usize>(bytes: &[u8]) -> Option<(IpAddr, IpAddr, &[u8])>
+    where
+        IpAddr: From<[u8; N]>,
+    {
+        let (daddr, rest) = bytes.split_first_chunk::<N>()?;
+        let (saddr, rest) = rest.split_first_chunk::<N>()?;
+        Some((IpAddr::from(*daddr), IpAddr::from(*saddr), rest))
+    }
+
+    let (pid, rest) = payload.split_first_chunk()?;
+    let (size, rest) = rest.split_first_chunk()?;
+    // the id and opcode pairs the provider's manifest lists
+    let (daddr, saddr, rest) = match (version, event_id, opcode) {
+        (0, 10, 10) | (0, 11, 11) | (0, 42, 42) | (0, 43, 43) => addresses::<4>(rest)?,
+        (0, 26, 10) | (0, 27, 11) | (0, 58, 42) | (0, 59, 43) => addresses::<16>(rest)?,
+        _ => return None,
+    };
+    let (dport, rest) = rest.split_first_chunk()?;
+    let (sport, _) = rest.split_first_chunk()?;
+    let (ends, local_port) = match direction(event_id)? {
+        Dir::Sent => ((saddr, daddr), sport),
+        Dir::Recv => ((daddr, saddr), dport),
+    };
+    Some(NetEvent {
+        pid: u32::from_ne_bytes(*pid),
+        size: u32::from_ne_bytes(*size),
+        ends: Some(ends),
+        // the kernel stamps ports in network byte order
+        local_port: u16::from_be_bytes(*local_port),
+    })
+}
+
+/// the same fields looked up by name, for a layout [`decode`] does not know
+fn parse(record: &EventRecord, locator: &SchemaLocator, dir: Dir) -> Option<NetEvent> {
+    let schema = locator.event_schema(record).ok()?;
+    let parser = Parser::create(record, &schema);
+    let (local, other, port) = match dir {
+        Dir::Sent => ("saddr", "daddr", "sport"),
+        Dir::Recv => ("daddr", "saddr", "dport"),
+    };
+    Some(NetEvent {
+        pid: parser.try_parse("PID").ok()?,
+        size: parser.try_parse("size").ok()?,
+        ends: parser.try_parse(local).ok().zip(parser.try_parse(other).ok()),
+        local_port: parser.try_parse(port).map_or(0, u16::from_be),
+    })
+}
+
+fn read_net_event(record: &EventRecord, locator: &SchemaLocator, dir: Dir) -> Option<NetEvent> {
+    let bytes = payload(record);
+    // nothing to count, and the parser would build a slice from the null pointer
+    if bytes.is_empty() {
+        return None;
+    }
+    decode(record.event_id(), record.version(), record.opcode(), bytes)
+        .or_else(|| parse(record, locator, dir))
+}
+
 fn on_net_event(
     record: &EventRecord,
     locator: &SchemaLocator,
@@ -190,18 +287,8 @@ fn on_net_event(
     let Some(dir) = direction(record.event_id()) else {
         return;
     };
-    let Ok(schema) = locator.event_schema(record) else {
+    let Some(NetEvent { pid, size, ends, local_port }) = read_net_event(record, locator, dir) else {
         return;
-    };
-    let parser = Parser::create(record, &schema);
-
-    let pid: u32 = match parser.try_parse("PID") {
-        Ok(p) => p,
-        Err(_) => return,
-    };
-    let size: u32 = match parser.try_parse("size") {
-        Ok(s) => s,
-        Err(_) => return,
     };
     if pid == 0 || size == 0 {
         return;
@@ -212,34 +299,20 @@ fn on_net_event(
         return;
     };
 
-    // the event stamps the packet's addresses; hand the end expected to be
-    // local first, and the map falls back to the other end on a miss
-    let (kind, remote) = match (
-        parser.try_parse::<IpAddr>("saddr"),
-        parser.try_parse::<IpAddr>("daddr"),
-    ) {
-        (Ok(s), Ok(d)) => match dir {
-            Dir::Sent => (adapters.kind_for(s, d), Some(d)),
-            Dir::Recv => (adapters.kind_for(d, s), Some(s)),
-        },
-        _ => (AdapterKind::Other, None),
+    // the map falls back to the other end when the local one misses
+    let (kind, remote) = match ends {
+        Some((local, remote)) => (adapters.kind_for(local, remote), Some(remote)),
+        None => (AdapterKind::Other, None),
     };
     let (sent, recv) = match dir {
         Dir::Sent => (size as u64, 0),
         Dir::Recv => (0, size as u64),
     };
-    // the kernel stamps ports in network byte order
-    let local_port = parser
-        .try_parse::<u16>(match dir {
-            Dir::Sent => "sport",
-            Dir::Recv => "dport",
-        })
-        .map_or(0, u16::from_be);
 
     if let Ok(mut a) = agg.lock() {
         a.record(pid, &path, None, kind, sent, recv);
         if let Some(remote) = remote.filter(|remote| !remote.is_loopback()) {
-            a.record_remote(&path, remote, local_port, sent, recv);
+            a.record_remote(&path, remote, local_port, protocol(record.event_id()), sent, recv);
         }
     }
 }
@@ -431,6 +504,100 @@ mod tests {
         assert!(rows.iter().any(|(path, host, _)|
             path.to_lowercase().ends_with(r"\node.exe") && host == "www.example.org"
         ), "short-lived Node lookup not attributed");
+    }
+
+    fn with_record<T>(id: u16, version: u8, opcode: u8, payload: &[u8], read: impl FnOnce(&EventRecord) -> T) -> T {
+        let mut raw = EVENT_RECORD::default();
+        raw.EventHeader.ProviderId = windows::core::GUID::from_u128(0x7dd42a49_5329_4832_8dfd_43d979153a88);
+        raw.EventHeader.EventDescriptor.Id = id;
+        raw.EventHeader.EventDescriptor.Version = version;
+        raw.EventHeader.EventDescriptor.Opcode = opcode;
+        raw.UserData = payload.as_ptr().cast_mut().cast();
+        raw.UserDataLength = payload.len() as u16;
+        read(unsafe { &*std::ptr::from_ref(&raw).cast::<EventRecord>() })
+    }
+
+    /// every byte event's id and opcode with a payload in the manifest's layout
+    fn byte_events() -> [(u16, u8, Vec<u8>); 8] {
+        [(10, 10), (11, 11), (26, 10), (27, 11), (42, 42), (43, 43), (58, 42), (59, 43)].map(|(id, opcode)| {
+            let mut bytes = Vec::new();
+            bytes.extend(4321u32.to_ne_bytes());
+            bytes.extend(1460u32.to_ne_bytes());
+            for last in [9, 5] {
+                if matches!(id, 26 | 27 | 58 | 59) {
+                    bytes.extend([0x20, 0x01, 0x0d, 0xb8, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, last]);
+                } else {
+                    bytes.extend([203, 0, 113, last]);
+                }
+            }
+            bytes.extend(443u16.to_be_bytes());
+            bytes.extend(50123u16.to_be_bytes());
+            // startime and endtime on a TCP send, then seqnum and connid
+            bytes.extend(vec![7; if matches!(id, 10 | 26) { 16 } else { 8 }]);
+            (id, opcode, bytes)
+        })
+    }
+
+    #[test]
+    fn packed_fields_land_on_the_right_end_of_the_connection() {
+        for (id, opcode, bytes) in byte_events() {
+            let event = decode(id, 0, opcode, &bytes).unwrap();
+            assert_eq!((event.pid, event.size), (4321, 1460));
+            let (local, remote) = event.ends.unwrap();
+            let last = |ip: IpAddr| match ip {
+                IpAddr::V4(ip) => ip.octets()[3],
+                IpAddr::V6(ip) => ip.octets()[15],
+            };
+            assert_eq!(local.is_ipv6(), matches!(id, 26 | 27 | 58 | 59));
+            let sent = matches!(direction(id), Some(Dir::Sent));
+            let expected = if sent { (5, 9, 50123) } else { (9, 5, 443) };
+            assert_eq!((last(local), last(remote), event.local_port), expected, "event {id}");
+        }
+    }
+
+    // the schema comes from the provider's manifest on the machine running this
+    #[test]
+    fn reading_in_place_matches_the_schema_parser_at_every_length() {
+        let locator = SchemaLocator::default();
+        for (id, opcode, bytes) in byte_events() {
+            let dir = direction(id).unwrap();
+            // one byte in, so nothing the reader takes is aligned
+            let shifted = [&[0xff], bytes.as_slice()].concat();
+            for len in 1..=bytes.len() {
+                with_record(id, 0, opcode, &shifted[1..=len], |record| {
+                    let read = read_net_event(record, &locator, dir);
+                    let mut parsed = parse(record, &locator, dir);
+                    // the parser refuses an address the manifest leaves untyped
+                    if let (Some(parsed), Some(read)) = (&mut parsed, &read) {
+                        parsed.ends = parsed.ends.or(read.ends);
+                    }
+                    assert_eq!(read, parsed, "event {id} cut to {len} bytes");
+                    assert_eq!(read.is_some(), len >= 8, "event {id} cut to {len} bytes");
+                });
+            }
+        }
+    }
+
+    #[test]
+    fn an_unknown_layout_or_short_payload_is_not_read_in_place() {
+        for (id, opcode, bytes) in byte_events() {
+            let fields = if matches!(id, 26 | 27 | 58 | 59) { 44 } else { 20 };
+            assert!(decode(id, 0, opcode, &bytes[..fields]).is_some());
+            for len in 0..fields {
+                assert!(decode(id, 0, opcode, &bytes[..len]).is_none(), "event {id} cut to {len} bytes");
+            }
+            assert!(decode(id, 1, opcode, &bytes).is_none());
+            assert!(decode(id, 0, opcode + 1, &bytes).is_none());
+            assert!(decode(id + 2, 0, opcode, &bytes).is_none());
+        }
+        let locator = SchemaLocator::default();
+        let missing = EVENT_RECORD::default();
+        let missing = unsafe { &*std::ptr::from_ref(&missing).cast::<EventRecord>() };
+        assert!(payload(missing).is_empty());
+        assert!(read_net_event(missing, &locator, Dir::Sent).is_none());
+        let bytes = &byte_events()[0].2;
+        // no manifest describes a version 9, so there is nothing to fall back to
+        assert!(with_record(10, 9, 10, bytes, |record| read_net_event(record, &locator, Dir::Sent)).is_none());
     }
 
     #[test]

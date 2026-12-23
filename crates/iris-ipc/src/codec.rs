@@ -351,13 +351,14 @@ mod tests {
     #[test]
     fn history_retention_and_diagnostics_survive_a_binary_frame() {
         use crate::message::{Diagnostics, Reply};
-        use iris_core::{Alert, AlertKind, AlertTriage, AppId, DnsLookup, HistoryEntry, HistoryKind, HistoryPage, HistoryQuery, Retention};
+        use iris_core::{Alert, AlertKind, AlertTriage, AppId, DnsLookup, HistoryEntry, HistoryKind, HistoryPage, HistoryQuery, HostTraffic, LoggedConnection, Retention};
         let query = HistoryQuery { text: "c:\\apps".into(), kind: Some(HistoryKind::Alert), from_ms: Some(1), to_ms: None, offset: 200, limit: 50 };
         let messages = [
             ClientMessage::SearchHistory { req: 1, query },
             ClientMessage::GetRetention { req: 2 },
             ClientMessage::SetRetention { req: 3, retention: Retention::default() },
             ClientMessage::GetDiagnostics { req: 4 },
+            ClientMessage::ClearConnectionLog { req: 5 },
         ];
         for message in messages {
             let mut buffer = Vec::new();
@@ -372,9 +373,25 @@ mod tests {
             triage: AlertTriage::Resolved,
         };
         let dns = DnsLookup { app: AppId::from_path("c:\\a.exe"), host: "example.com".into(), first_ms: 1, last_ms: 2, count: 3 };
+        let bytes = iris_core::ByteCounts { sent: 1, recv: 2 };
+        let connection = LoggedConnection {
+            id: 1,
+            app: AppId::from_path("c:\\a.exe"),
+            remote: Some(iris_core::Endpoint { addr: "203.0.113.7".parse().unwrap(), port: 443, protocol: iris_core::Protocol::Tcp }),
+            host: None,
+            local_port: Some(3389),
+            direction: iris_core::Direction::Inbound,
+            country: Some("Canada".into()),
+            first_ms: 1,
+            last_ms: 2,
+            count: 3,
+            bytes,
+        };
+        let traffic = HostTraffic { app: AppId::from_path("c:\\a.exe"), host: "example.com".into(), first_ms: 1, last_ms: 2, bytes };
         let replies = [
             Reply::History(HistoryPage { entries: vec![HistoryEntry::Alert(alert), HistoryEntry::Dns(dns)], more: true }),
-            Reply::Retention(Retention { days: 30, max_db_mb: 100 }),
+            Reply::History(HistoryPage { entries: vec![HistoryEntry::Connection(connection), HistoryEntry::Traffic(traffic)], more: false }),
+            Reply::Retention(Retention { days: 30, max_db_mb: 100, log_connections: false }),
             Reply::Diagnostics(Diagnostics { db_bytes: 4096, rows: vec![("alerts".into(), 2)], log_tail: "line\n".into() }),
         ];
         for result in replies {
