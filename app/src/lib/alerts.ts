@@ -63,6 +63,8 @@ export interface Alert {
 }
 
 export const triageOf = (alert: Alert): Triage => alert.triage;
+// the engine stores two ways to be done with an alert; the UI shows one
+export const isDismissed = (alert: Alert): boolean => triageOf(alert) !== "new";
 
 // what reading an alert does to its triage: a new one counts as resolved
 const read = (alert: Alert): Alert => ({

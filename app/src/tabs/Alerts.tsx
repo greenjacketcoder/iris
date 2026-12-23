@@ -13,6 +13,7 @@ import {
   decideAlert,
   initAlerts,
   inRange,
+  isDismissed,
   listBlocked,
   listDns,
   matchesText,
@@ -31,7 +32,7 @@ import { appName, refreshKnownApps } from "../lib/apps";
 import { sentence } from "../lib/format";
 
 const FILTERS = ["all", "new apps", "blocks", "dns", "flags"] as const;
-const TRIAGE_FILTERS = ["any", "new", "resolved", "ignored"] as const;
+const TRIAGE_FILTERS = ["any", "new", "dismissed"] as const;
 
 // A refresh returns fresh objects even for notices already on screen.
 // Keep the original For key only for an exact match, never a pending prompt.
@@ -63,7 +64,12 @@ function ago(atMs: number, nowMs: number): string {
 // toasts. durable, so alerts raised while the window was closed appear on launch.
 export function Alerts() {
   const [filter, setFilter] = persisted<(typeof FILTERS)[number]>("alerts.filter", "all");
-  const [triage, setTriageFilter] = persisted<(typeof TRIAGE_FILTERS)[number]>("alerts.triage", "any");
+  const [storedTriage, setTriageFilter] = persisted<(typeof TRIAGE_FILTERS)[number] | "resolved" | "ignored">("alerts.triage", "any");
+  // a filter saved before resolved and ignored became dismissed
+  const triage = () => {
+    const t = storedTriage();
+    return t === "resolved" || t === "ignored" ? "dismissed" : t;
+  };
   // a coarse clock so relative timestamps re-derive instead of freezing at the
   // value they had when their row first rendered
   const [now, setNow] = createSignal(Date.now());
@@ -101,7 +107,7 @@ export function Alerts() {
     if (f === "new apps") a = a.filter((x) => x.kind.kind === "new_app");
     else if (f === "flags") a = a.filter((x) => x.kind.kind === "plugin" || x.kind.kind === "watch");
     const t = triage();
-    if (t !== "any") a = a.filter((x) => triageOf(x) === t);
+    if (t !== "any") a = a.filter((x) => isDismissed(x) === (t === "dismissed"));
     return searching() ? a.filter((x) => fits(alertText(x), x.at_ms)) : a;
   });
   const shown = createMemo<Alert[]>((previous) => {
@@ -177,23 +183,24 @@ export function Alerts() {
     }
   };
 
-  // new, resolved, or ignored; a pending decision is settled by answering it
+  // a pending decision is settled by answering it, not by dismissing it
   const triageButtons = (a: Alert) => (
     <Show when={!needsDecision(a)}>
       <div class="alert-triage">
         <Show
-          when={triageOf(a) === "new"}
+          when={!isDismissed(a)}
           fallback={
             <button class="alert-triage-btn" onClick={(event) => retriage(event, a.id, "new")}>
               Reopen
             </button>
           }
         >
-          <button class="alert-triage-btn" onClick={(event) => retriage(event, a.id, "resolved")}>
-            Resolve
-          </button>
-          <button class="alert-triage-btn" onClick={(event) => retriage(event, a.id, "ignored")}>
-            Ignore
+          <button
+            class="alert-triage-btn"
+            title="Only clears this alert. It blocks nothing, and Iris can alert you about this again."
+            onClick={(event) => retriage(event, a.id, "resolved")}
+          >
+            Dismiss
           </button>
         </Show>
       </div>
@@ -449,6 +456,9 @@ export function Alerts() {
                   <AppIcon path={k.app} />
                   <div class="alert-body">
                     <b>{appName(k.app)}</b> {title(a)}
+                    <Show when={!needsDecision(a)}>
+                      <AlertActions alert={a} />
+                    </Show>
                   </div>
                   <Show when={needsDecision(a)}>
                     <div class="alert-decisions">

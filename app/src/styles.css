@@ -2762,7 +2762,7 @@ html {
 .alert-triage-btn:hover {
   color: var(--text-strong);
 }
-/* response actions on a suspicious or threat-feed alert */
+/* response actions on an alert */
 .alert-actions {
   margin-top: var(--s2);
   cursor: default;

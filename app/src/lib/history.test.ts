@@ -42,7 +42,7 @@ describe("alertsCsv", () => {
     expect(alertsCsv(alerts).split("\n")).toEqual([
       "time,type,state,app,remote,message",
       '2026-01-02T03:04:05.000Z,First connection,new,"C:\\apps\\a,b.exe",203.0.113.7:443,"a,b.exe made its first network connection."',
-      "1970-01-01T00:00:00.000Z,Plugin,ignored,,,'=cmd|' /C calc'!A0",
+      "1970-01-01T00:00:00.000Z,Plugin,dismissed,,,'=cmd|' /C calc'!A0",
     ]);
   });
 });

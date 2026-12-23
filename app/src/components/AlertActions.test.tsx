@@ -16,6 +16,8 @@ function alert(reason: WatchReason, detail: Partial<Flagged>, app: string | null
   return { id: 4, at_ms: 0, acknowledged: false, triage: "new", kind: { kind: "watch", reason, app, message: "m", detail: full } };
 }
 
+const everyday = (kind: Alert["kind"]): Alert => ({ id: 4, at_ms: 0, acknowledged: false, triage: "new", kind });
+
 // solid delegates click events to the document
 function mount(a: Alert) {
   const host = document.body.appendChild(document.createElement("div"));
@@ -70,10 +72,39 @@ describe("which actions an alert offers", () => {
   });
 
   it("other alerts get no actions", () => {
-    const quota: Alert = { id: 1, at_ms: 0, acknowledged: false, triage: "new", kind: { kind: "watch", reason: "new_host", app: BOT, message: "m", detail: null } };
-    const view = mount(quota);
-    expect(view.labels()).toEqual([]);
-    view.done();
+    for (const reason of ["quota", "gateway_changed", "dns_changed", "proxy_changed", "caps_paused"] as const) {
+      const view = mount(everyday({ kind: "watch", reason, app: BOT, message: "m", detail: null }));
+      expect(view.labels()).toEqual([]);
+      view.done();
+    }
+  });
+
+  it("an everyday alert about one app offers to isolate or block it, and no check to silence", () => {
+    const kinds: Alert["kind"][] = [
+      { kind: "new_app", app: BOT, remote: { addr: "198.51.100.7", port: 443, protocol: "tcp" }, direction: "outbound" },
+      ...(["binary_changed", "traffic_spike", "new_host"] as const).map((reason) => ({ kind: "watch" as const, reason, app: BOT, message: "m", detail: null })),
+    ];
+    for (const kind of kinds) {
+      const view = mount(everyday(kind));
+      expect(view.labels()).toEqual(["Isolate app (1 hour)", "Block app"]);
+      expect(view.button("Block app").disabled).toBe(false);
+      view.done();
+    }
+  });
+
+  it("never offers to cut off Windows or its service host", () => {
+    for (const app of ["System", "C:\\Windows\\System32\\svchost.exe", "c:\\windows\\system32\\ntoskrnl.exe"]) {
+      const view = mount(everyday({ kind: "watch", reason: "new_host", app, message: "m", detail: null }));
+      for (const label of ["Isolate app (1 hour)", "Block app"]) {
+        expect(view.button(label).disabled).toBe(true);
+        expect(view.button(label).title).toContain("can cut off the internet");
+      }
+      view.done();
+    }
+    // the same name somewhere else is not Windows
+    const fake = mount(alert("suspicious_port", {}, "C:\\Users\\me\\svchost.exe"));
+    expect(fake.button("Block app").disabled).toBe(false);
+    fake.done();
   });
 
   it("an automatic isolation says so, offers Undo, and Undo removes both timed rules", async () => {
@@ -135,6 +166,12 @@ describe("what each action calls", () => {
   it("blocks the app like Protect's Block", async () => {
     await press(port, "Block app");
     expect(calls()).toContainEqual(["rule_add", { path: BOT, direction: "outbound", action: "block" }]);
+  });
+
+  it("blocks incoming connections when the alert is about one", async () => {
+    await press(everyday({ kind: "new_app", app: BOT, remote: null, direction: "inbound" }), "Block app");
+    expect(calls()).toContainEqual(["rule_add", { path: BOT, direction: "inbound", action: "block" }]);
+    expect(calls()).toContainEqual(["set_alert_triage", { id: 4, triage: "resolved" }]);
   });
 
   it("blocks the address for every app", async () => {
