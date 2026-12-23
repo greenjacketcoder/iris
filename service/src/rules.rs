@@ -4,12 +4,13 @@
 //! rules, so the JSON file is the single source of truth.
 
 use iris_core::{
-    active_profile, effective_mode, AlertKind, AppId, Direction, EngineError, FirewallMode,
+    active_profile, effective_mode, AlertKind, AppId, BlockCount, Direction, EngineError, FirewallMode,
     NetworkIdentity, PortRange, Profile, ProfileState, Quota, QuotaAction, QuotaLimit, Rule, RuleAction,
     RuleLifetime, RuleScope, StoredRule, WatchReason,
 };
 use crate::durable::{load, load_or_default, write_with_backup, Loaded};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 #[cfg(all(has_platform, not(test)))]
@@ -672,6 +673,19 @@ impl RuleStore {
         self.rules.clone()
     }
 
+    /// the drops in `by_filter`, added up per rule. lockdown, ask mode and the
+    /// threat feeds drop through filters no rule owns, so theirs fall away
+    pub fn blocks_by_rule(&self, by_filter: &HashMap<u64, BlockCount>) -> Vec<(i64, BlockCount)> {
+        self.rules
+            .iter()
+            .filter_map(|stored| {
+                let blocks = stored.filter_ids.iter().filter_map(|id| by_filter.get(id)).copied();
+                let total = blocks.reduce(|a, b| BlockCount { count: a.count + b.count, last_ms: a.last_ms.max(b.last_ms) })?;
+                Some((stored.id, total))
+            })
+            .collect()
+    }
+
     /// apply enabled rules that have no filters yet; returns how many took, or
     /// the first error after trying them all
     #[cfg(has_platform)]
@@ -1177,6 +1191,22 @@ pub(crate) mod tests {
         assert_eq!(rules.len(), 1);
         assert_eq!(rules[0].id, stored.id);
         assert!(rules[0].enabled);
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_rules_blocks_add_up_over_its_filters_and_other_filters_count_for_none() {
+        let dir = scratch("blocks-by-rule");
+        let mut store = open(&dir);
+        let block = |path: &str| Rule { action: RuleAction::Block, ..rule(path) };
+        store.add(block(r"C:\apps\quiet.exe")).unwrap();
+        let both = store.add(block(r"C:\apps\both.exe")).unwrap().id;
+        // the real firewall gives a rule one filter per ip family
+        store.rules[1].filter_ids = vec![20, 21];
+        let blocks = |count, last_ms| BlockCount { count, last_ms };
+        let by_filter = HashMap::from([(20, blocks(3, 50)), (21, blocks(2, 40)), (99, blocks(7, 60))]);
+        assert_eq!(store.blocks_by_rule(&by_filter), [(both, blocks(5, 50))]);
         drop(store);
         std::fs::remove_dir_all(&dir).unwrap();
     }
