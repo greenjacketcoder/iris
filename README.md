@@ -174,7 +174,17 @@ never cuts you off. If you want, allow or block those apps from Protect or from
 their alert. Once your usual apps (your browser, your editor, Windows services)
 have rules, switch Settings, firewall mode to **Ask**: in Ask mode any app
 without an Allow is held until you answer its card, so switching on a fresh
-install blocks everything, DNS included.
+install holds every app at first.
+
+Ask mode lets Windows itself look up names (DNS, port 53) and renew this PC's
+network address (DHCP), so you don't have to allow its service host
+(`svchost.exe`) first. This covers only the copy in the Windows System32
+folder; any other program using those ports is still held, and so is
+everything else the service host does, encrypted DNS (DNS over HTTPS)
+included. A block rule you made for it still wins, and Lockdown still blocks
+it all. Because Windows looks names up on behalf of apps, an app you blocked,
+or have not answered yet, can still have names looked up through Windows. The
+lookup can leave this PC even though the app's own connections do not.
 
 **If the network does get cut off**, switch the mode back to Notify from the
 tray menu. If the engine is not running, select **Restore internet** on the
@@ -316,6 +326,7 @@ IP or CIDR per line (with `#` comments) in `%ProgramData%\Iris\watchlist.txt`.
 | Windows upgrades | Tested 0.5.0 → 0.6.0 → 0.6.1 with existing rules, settings and history. The 0.6.1 engine passed three reconnect checks with disk-backed history. |
 | Offline map | Tested country selection, app filtering, switching views, both themes and resizing on Windows. Checked the revised projection at three window widths. With the map open, the app used 125 MiB and under 1% of the CPU on the test PC. Memory grows while you switch tabs; closing Iris to the tray frees it. |
 | Firewall | Tested on Windows. Blocking and unblocking work, and a block survives a Windows restart and an upgrade while other apps stay online. |
+| DNS and DHCP in Ask mode | **Built, not yet run on a live engine.** The filters' order, app, ports and protocols are unit-tested |
 | Activity and Usage | Process details, signature checks, connection rankings and period comparisons tested on Windows. |
 | Threat feeds | Tested on Windows with a controlled address: blocking, exceptions, logging and range export work, and a failed download keeps the existing blocks. Entries touching private, Tailscale, loopback or multicast space are refused |
 | Domain feeds | Tested on Windows with a controlled domain. Alert only, no blocking. URLhaus is import-only: abuse.ch exports need a personal Auth-Key since October 2026 |

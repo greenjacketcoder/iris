@@ -4,6 +4,33 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] — 0.7.0
+
+### Added
+- Restore internet, in Settings and on the banner shown when the engine is not running, stops the engine and lifts every Iris block and speed limit after you confirm and approve the Windows prompt. Your rules and mode are kept and apply again when the engine next starts.
+
+### Changed
+- Declining a Windows approval prompt now says so, and other failures to start the engine as administrator give the cause. Both used to show the same message.
+- `iris-engine --clear-firewall` reports a failure if the engine did not stop, because it could block again.
+- The engine saves each minute of usage and last-seen times together, so it writes to the disk less often. If the engine crashes, up to the last minute of app traffic can be missing, along with sites first contacted in that minute.
+- If saving usage fails, the engine keeps the numbers and tries again for up to a minute instead of dropping them at once.
+- The engine does less work for each network event it counts. The totals it records are the same.
+- Copy address in a connection's details says whether the copy worked. You can also select the details to copy them yourself.
+- The info card, tray graph and launch at login switches move only once Iris has saved the change. If it cannot, the reason shows beside the switch.
+- Graph draws each update once instead of twice, and the charts no longer redraw over and over while the engine is down.
+
+### Fixed
+- Switching to Ask no longer cuts off name lookup and address renewal. While Ask is on, Windows' own service host (svchost.exe in System32) can use DNS and DHCP without an Allow. Encrypted DNS and any other app using those ports are still held, your own block rules still win, and Lockdown still blocks everything. An app you blocked can still have names looked up through Windows.
+- The tray icon and its tooltip go back to normal when the engine disconnects, instead of showing the last speeds.
+- The data plan shows how far over the cap you are, such as 125% used. It used to stop at 100%.
+- If Iris cannot load usage history, Usage shows no totals instead of 0 B and offers a retry.
+- Opening a connection's details moves the keyboard focus into them, and closing them moves it back to the connection or, if it has ended, to the search box.
+- A plugin's open tab keeps the focus and its place when Iris reads the plugin list again. If the plugin goes away, Iris moves to Protect and stays there.
+- An info card no longer closes while the keyboard focus is on it. A new alert no longer restarts its countdown while the pointer is over it.
+- Graph says when history is loading, missing or could not be loaded, with a retry, and reads out a window that has only one recorded point. All of these used to say Waiting for traffic.
+- Activity says when the filters hide every app and offers to clear them, instead of saying No traffic yet. Screen readers hear which app an expand button belongs to and whether it is open.
+- The 5m graph covers five minutes even after you spend time on other tabs, when Iris samples less often. It could stretch to 20 minutes, and clicking a point could open the wrong minute.
+
 ## [0.6.1] - 2026-12-23
 
 This update includes the work tested in 0.6.0. The last public release was 0.5.0.
