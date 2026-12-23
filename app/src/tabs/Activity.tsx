@@ -367,10 +367,11 @@ function ConnectionRanks(props: { rows: ActivityRow[] }) {
       last[i][0] === name && last[i][1] === count) ? last : top;
   }, []);
   const hosts = rank((conn) => conn.host || conn.remote.addr);
-  const country = (conn: Conn) => {
-    const value = engine.annotationsFor(conn.remote.addr).find((a) => a.key === "geo.country")?.value;
+  const annotation = (conn: Conn, key: string) => {
+    const value = engine.annotationsFor(conn.remote.addr).find((a) => a.key === key)?.value;
     return value && "Text" in value ? value.Text.trim() : undefined;
   };
+  const country = (conn: Conn) => annotation(conn, "geo.country");
   const countries = rank(country);
   return (
     <>
@@ -381,7 +382,7 @@ function ConnectionRanks(props: { rows: ActivityRow[] }) {
     <Show when={!map()} fallback={
       <Suspense fallback="Loading map…">
         <NetworkMap connections={connections().map(({ conn, app }) => ({
-          country: country(conn), app: label(app), path: app.app, host: conn.host || conn.remote.addr,
+          country: country(conn), scope: annotation(conn, "net.scope"), app: label(app), path: app.app, host: conn.host || conn.remote.addr,
         }))} />
       </Suspense>
     }>
