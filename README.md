@@ -18,8 +18,6 @@ and keeps a history of how much each one uses. Nothing leaves your machine.
 
 </div>
 
-A separate **macOS version** is in development. It has no release date yet.
-
 <p align="center">
   <img src="docs/protect.png" alt="Protect: every app with its internet switch and inbound and outbound rules" width="820"><br>
   <sub>Protect: every app, its internet switch, and its inbound and outbound rules</sub>
@@ -108,6 +106,7 @@ A separate **macOS version** is in development. It has no release date yet.
 - [Plugins](#plugins)
 - [Development](#development)
 - [Requirements](#requirements)
+- [Roadmap](#roadmap)
 - [Credits and license](#credits-and-license)
 
 ## Status
@@ -442,6 +441,16 @@ and `SHA256SUMS.txt` to `dist\`; it needs Inno Setup 6
 - Use it from the PC's own screen or a Remote Desktop session: the engine
   accepts any active desktop session (see [SECURITY.md](SECURITY.md)).
 - To build: the latest stable Rust (MSVC toolchain), Node 22, pnpm 9
+
+## Roadmap
+
+In development:
+
+- **Iris 0.7.0 for Windows**: the next version. See the
+  [0.7.0 milestone](https://github.com/greenjacketcoder/iris/milestone/2) for what is planned.
+- **macOS version**: a separate app, with no release date yet.
+
+Later plans are in [ROADMAP.md](ROADMAP.md).
 
 ## Credits and license
 
