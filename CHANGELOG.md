@@ -18,6 +18,7 @@ All notable changes to this project are documented here. The format follows
 - A plugin's open tab keeps the focus and its place when Iris reads the plugin list again. If the plugin goes away, Iris moves to Protect and stays there.
 - An info card no longer closes while the keyboard focus is on it. A new alert no longer restarts its countdown while the pointer is over it.
 - Graph says when history is loading, missing or could not be loaded, with a retry, and reads out a window that has only one recorded point. All of these used to say Waiting for traffic.
+- Activity says when the filters hide every app and offers to clear them, instead of saying No traffic yet. Screen readers hear which app an expand button belongs to and whether it is open.
 
 ## [0.6.1] - 2026-12-23
 

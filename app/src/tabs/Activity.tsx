@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createResource, createSignal, For, lazy, onCleanup, Show, Suspense, untrack } from "solid-js";
+import { batch, createEffect, createMemo, createResource, createSignal, For, lazy, onCleanup, Show, Suspense, untrack } from "solid-js";
 import { invoke } from "../lib/host";
 import { Key } from "@solid-primitives/keyed";
 import { mountedList } from "../lib/mountedList";
@@ -83,6 +83,13 @@ export function Activity() {
   // Quiet ticks share the same compact list. Don't re-filter, sort or
   // count it unless a row, query or display option actually changes.
   const apps = mountedList(engine.apps);
+  const clearFilters = () => {
+    batch(() => {
+      setQ("");
+      setFilter("all");
+    });
+    search?.focus();
+  };
 
   // Keep only indices into the unfiltered stream, not labels or samples.
   // If rates shuffled the input, use last tick's permutation as a sort
@@ -211,11 +218,21 @@ export function Activity() {
         fallback={
           <div class="empty">
             <Icon name="activity" class="glyph" size={44} />
-            <h3>{engine.online() ? "No traffic yet" : "Waiting for the engine"}</h3>
-            <p>
-              Every app, its processes, and the endpoints they are talking to stream in here in real
-              time.
-            </p>
+            <Show
+              when={apps().length === 0}
+              fallback={
+                <>
+                  <h3>No apps match</h3>
+                  <button class="btn" onClick={clearFilters}>Clear filters</button>
+                </>
+              }
+            >
+              <h3>{engine.online() ? "No traffic yet" : "Waiting for the engine"}</h3>
+              <p>
+                Every app, its processes, and the endpoints they are talking to stream in here in real
+                time.
+              </p>
+            </Show>
           </div>
         }
       >
@@ -248,7 +265,7 @@ export function Activity() {
                       <tr class="app-row" classList={{ off: !online() }} onClick={() => toggleApp(appPath)}>
                         <td>
                           <div class="app-cell">
-                            <button class="chev" classList={{ open: expanded() }} aria-label="expand">
+                            <button class="chev" classList={{ open: expanded() }} aria-expanded={expanded()} aria-label={`Processes of ${appName()}`}>
                               <Icon name="chevron" size={12} />
                             </button>
                             <AppIcon path={appPath} />
