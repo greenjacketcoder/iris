@@ -5,7 +5,8 @@
 //! one is rate limited, and each can be switched off in the Threats tab.
 
 use crate::watch::registrable;
-use iris_core::{AlertKind, AppId, Direction, Flagged, Heuristics, Protocol, StatsTick, WatchReason};
+use iris_core::enrich::ip_scope;
+use iris_core::{Alert, AlertKind, AppId, Direction, Flagged, Heuristics, Protocol, StatsTick, WatchReason};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::IpAddr;
 
@@ -42,12 +43,22 @@ const RANDOM_MIN_ENTROPY: f64 = 3.0;
 /// and the share of its letters that are vowels stays under this. words sit
 /// around 0.35 to 0.45, random letters around 0.2
 const RANDOM_MAX_VOWELS: f64 = 0.3;
+/// and it has at least this many spots a readable name would not. one or two
+/// turn up in compounds and in abbreviations like "mgmt"
+const RANDOM_MIN_ODD_SPOTS: usize = 3;
+/// consonants that often meet in words, in compounds and in the abbreviations
+/// servers are named with; y counts as a vowel. about a third of all pairs
+const COMMON_PAIRS: &str = "\
+    bb bl br bs bt ch ck cl cr cs ct dd dg dl dn dr ds dw ff fl fr ft gg gh gl gn gr gs ht kb kn ks kt \
+    lb ld lf lk ll lm lp ls lt lv mb mm mn mp ms nb nc nd nf ng nh nk nl nm nn np nr ns nt nv nw pb pc \
+    pd ph pl pp pr ps pt rb rc rd rf rg rh rk rl rm rn rp rr rs rt rv rw sc sd sf sh sk sl sm sn sp sq \
+    ss st sv sw tb tc tf th tl tm tn tp tr ts tt tw wb wh wl wn wr ws xc xp xt";
 /// distinct names under one domain from one app in a minute that count as a
 /// flood. DNS tunnels make hundreds; busy pages a few dozen at most
 const FLOOD_NAMES: usize = 60;
 const FLOOD_WINDOW_MS: u64 = 60_000;
 const FLOOD_TRACKED_CAP: usize = 1024;
-/// alerts remembered as already raised this run, across all the checks
+/// alerts remembered as already raised, across all the checks
 const RAISED_CAP: usize = 4096;
 
 /// cloud, CDN and OS-vendor domains that name their hosts with random-looking
@@ -107,13 +118,7 @@ pub struct Suspects {
 /// whether `ip` is on the internet rather than this machine or the LAN. the
 /// checks skip the LAN, where printers and NAS boxes poll on fixed timers
 fn is_public(ip: &IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v4) => !(v4.is_loopback() || v4.is_private() || v4.is_link_local() || v4.is_unspecified() || v4.is_multicast() || v4.is_broadcast() || v4.octets()[0] == 100 && v4.octets()[1] & 0xc0 == 64),
-        IpAddr::V6(v6) => {
-            let first = v6.segments()[0];
-            !(v6.is_loopback() || v6.is_unspecified() || v6.is_multicast() || first & 0xfe00 == 0xfc00 || first & 0xffc0 == 0xfe80)
-        }
-    }
+    ip_scope(ip) == "Public internet"
 }
 
 fn shannon_entropy(label: &str) -> f64 {
@@ -132,9 +137,32 @@ fn shannon_entropy(label: &str) -> f64 {
         .sum()
 }
 
-/// whether a leftmost label looks generated rather than named: long, varied,
-/// few vowels, and not a hex id (hashes and ids are hex, and common)
+fn is_vowel(byte: u8) -> bool {
+    b"aeiouy".contains(&byte)
+}
+
+/// places where `part` does not read like a name: two consonants that rarely
+/// meet, or a digit between two letters
+fn odd_spots(part: &str) -> usize {
+    let consonant = |byte: u8| byte.is_ascii_alphabetic() && !is_vowel(byte);
+    let pairs = part.as_bytes().windows(2).filter(|pair| {
+        consonant(pair[0]) && consonant(pair[1]) && !COMMON_PAIRS.split(' ').any(|common| common.as_bytes() == *pair)
+    });
+    let digits = part.as_bytes().windows(3).filter(|three| {
+        three[0].is_ascii_alphabetic() && three[1].is_ascii_digit() && three[2].is_ascii_alphabetic()
+    });
+    pairs.count() + digits.count()
+}
+
+/// whether a leftmost label looks generated rather than named. its readable
+/// parts are set aside, so neither an ordinary word nor a hyphen hides the rest
 fn looks_random(label: &str) -> bool {
+    let unreadable: Vec<&str> = label.split('-').filter(|part| odd_spots(part) > 0).collect();
+    unreadable.iter().map(|part| odd_spots(part)).sum::<usize>() >= RANDOM_MIN_ODD_SPOTS && is_noise(&unreadable.concat())
+}
+
+/// long, varied, few vowels, and not a hex id (hashes and ids are hex, and common)
+fn is_noise(label: &str) -> bool {
     if label.len() < RANDOM_MIN_LEN || label.bytes().all(|b| b.is_ascii_hexdigit()) {
         return false;
     }
@@ -142,7 +170,7 @@ fn looks_random(label: &str) -> bool {
     if letters == 0 {
         return false;
     }
-    let vowels = label.bytes().filter(|b| b"aeiouy".contains(b)).count();
+    let vowels = label.bytes().filter(|&byte| is_vowel(byte)).count();
     shannon_entropy(label) >= RANDOM_MIN_ENTROPY && (vowels as f64) / (letters as f64) < RANDOM_MAX_VOWELS
 }
 
@@ -168,6 +196,16 @@ fn named(host: &str) -> Flagged {
 }
 
 impl Suspects {
+    /// pick up after a restart: what the `saved` name alerts already said is
+    /// not raised again
+    pub fn remembering(saved: &[Alert]) -> Suspects {
+        let raised = saved.iter().filter_map(|alert| {
+            let AlertKind::Watch { reason, app: Some(app), detail: Some(detail), .. } = &alert.kind else { return None };
+            Some((app.0.clone(), *reason, registrable(detail.host.as_deref()?)?.into_owned()))
+        });
+        Suspects { raised: raised.collect(), ..Suspects::default() }
+    }
+
     /// whether this is the first time `key` raises `reason`, remembering it
     fn first(&mut self, app: &str, reason: WatchReason, key: String) -> bool {
         if self.raised.len() >= RAISED_CAP {
@@ -277,7 +315,7 @@ impl Suspects {
             let leftmost = host.split('.').next().unwrap_or("");
             if on.dns_long_label {
                 if let Some(long) = host.split('.').map(str::len).filter(|&len| len > LONG_LABEL).max() {
-                    if self.first(path, WatchReason::DnsLongName, domain.clone()) {
+                    if self.first(app.as_str(), WatchReason::DnsLongName, domain.clone()) {
                         alerts.push(watch(
                             WatchReason::DnsLongName,
                             &app,
@@ -290,7 +328,7 @@ impl Suspects {
                     }
                 }
             }
-            if on.dns_random && looks_random(leftmost) && !is_intranet_probe(host) && self.first(path, WatchReason::DnsRandomName, domain.clone()) {
+            if on.dns_random && looks_random(leftmost) && !is_intranet_probe(host) && self.first(app.as_str(), WatchReason::DnsRandomName, domain.clone()) {
                 alerts.push(watch(
                     WatchReason::DnsRandomName,
                     &app,
@@ -310,7 +348,7 @@ impl Suspects {
                 if names.len() < FLOOD_NAMES {
                     names.insert(host.clone());
                 }
-                if names.len() == FLOOD_NAMES && self.first(path, WatchReason::DnsFlood, domain.clone()) {
+                if names.len() == FLOOD_NAMES && self.first(app.as_str(), WatchReason::DnsFlood, domain.clone()) {
                     alerts.push(watch(
                         WatchReason::DnsFlood,
                         &app,
@@ -500,11 +538,83 @@ mod tests {
         ] {
             assert!(Suspects::default().observe_lookups(&lookups(&[benign]), 0, &ALL).is_empty(), "{benign}");
         }
+        for ordinary in ORDINARY_LABELS.split_whitespace() {
+            assert!(!looks_random(ordinary), "{ordinary}");
+        }
         for dga in ["xjwqkzpvbrtnmhgf.com", "qwhkzrtplmnbvcx.net", "kq3v9zjx7wp2rtnb.biz", "plmzdtrkqwvb.ru"] {
             let found = reasons(&Suspects::default().observe_lookups(&lookups(&[dga]), 0, &ALL));
             assert_eq!(found, [WatchReason::DnsRandomName], "{dga}");
         }
         assert!(Suspects::default().observe_lookups(&lookups(&["xjwqkzpvbrtnmhgf.com"]), 0, &Heuristics { dns_random: false, ..ALL }).is_empty());
+    }
+
+    /// invented names of the kinds companies give their servers
+    const ORDINARY_LABELS: &str = "
+        backend-sync-prd download-cdn-first static-assets-prd licensing-frontend-prd prd-cdn-static-01
+        dev-db-cluster-02 mgmt-gateway-prd smtp-relay-out k8s-ingress-prd-01 grpc-backend-svc img-resize-cdn-prd
+        cfg-mgmt-prd-01 stg-orders-rw-01 dc1-prd-hst-vm04 mfg-plc-hist-srv fw-mgmt-ctrl-plane pkg-mirror-dl-cdn
+        bckup-srvr-prd-01 ntwrk-mntr-prd-02 checkout-payments-prd search-index-shard-7 print-spooler-hq
+        switch-mgmt-vlan20 ldap-srv-hq-01 vdi-brkr-prd-01 sftp-drop-prd-02 branch-vpn-krakow webrtc-turn-prd-04
+        syslog-fwd-dmz-01 cctv-nvr-lobby-02 dc02-prd-krb-kdc desktop-7fk2lmp4 laptop-k3v9q2xz schnellstart-cdn
+        backendsyncprd graphicsdrivers trackingpixels nachrichtendienst thirdpartyscripts downloadsprd";
+
+    /// 16-letter labels as a generator would make them, the same on every run
+    fn generated(count: usize) -> Vec<String> {
+        let mut state = 0x2545_f491_4f6c_dd1du64;
+        let mut letter = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            char::from(b'a' + (state >> 32) as u8 % 26)
+        };
+        (0..count).map(|_| (0..16).map(|_| letter()).collect()).collect()
+    }
+
+    #[test]
+    fn a_hyphen_or_a_word_does_not_hide_a_generated_name() {
+        let names = generated(1_000);
+        let share = |disguise: &dyn Fn(&str) -> String| {
+            names.iter().filter(|name| looks_random(&disguise(name))).count() as f64 / names.len() as f64
+        };
+        let plain = share(&|name| name.to_string());
+        assert!(plain > 0.65, "{plain}");
+        for (how, disguised) in [
+            ("a hyphen", share(&|name| format!("{}-{}", &name[..8], &name[8..]))),
+            ("a word", share(&|name| format!("update-{name}"))),
+            ("words around it", share(&|name| format!("secure-audio-{name}-queue"))),
+            ("a word and a hyphen", share(&|name| format!("media-{}-{}", &name[..6], &name[6..]))),
+        ] {
+            assert!(disguised > plain - 0.08, "{how}: {disguised} against {plain}");
+        }
+    }
+
+    #[test]
+    fn a_name_alert_saved_before_a_restart_is_not_raised_again() {
+        let store = iris_store::Store::open_in_memory().unwrap();
+        let long = format!("{}.t.example.net", "a".repeat(51));
+        let flood: Vec<String> = (0..FLOOD_NAMES).map(|n| format!("q{n}.t.example.org")).collect();
+        let mut hosts = vec!["xjwqkzpvbrtnmhgf.example.com", &long];
+        hosts.extend(flood.iter().map(String::as_str));
+        let raised = Suspects::default().observe_lookups(&lookups(&hosts), 0, &ALL);
+        assert_eq!(reasons(&raised), [WatchReason::DnsRandomName, WatchReason::DnsLongName, WatchReason::DnsFlood]);
+        for kind in &raised {
+            store.insert_alert(kind, 0);
+        }
+
+        let mut restarted = Suspects::remembering(&store.name_alerts());
+        assert!(restarted.observe_lookups(&lookups(&hosts), 0, &ALL).is_empty());
+        let other = reasons(&restarted.observe_lookups(&lookups(&["xjwqkzpvbrtnmhgf.example.edu"]), 0, &ALL));
+        assert_eq!(other, [WatchReason::DnsRandomName], "another domain still alerts");
+        let elsewhere = [(r"C:\Apps\other.exe".to_string(), hosts[0].to_string())];
+        assert_eq!(reasons(&restarted.observe_lookups(&elsewhere, 0, &ALL)), [WatchReason::DnsRandomName], "so does another app");
+    }
+
+    #[test]
+    fn an_ipv4_address_written_as_ipv6_is_judged_as_ipv4() {
+        let lan = tick(0, &[("::ffff:192.168.1.5", 4444, 50000)]);
+        assert!(Suspects::default().observe_tick(&lan, &ALL).is_empty());
+        let internet = tick(0, &[("::ffff:198.51.100.7", 4444, 50000)]);
+        assert_eq!(reasons(&Suspects::default().observe_tick(&internet, &ALL)), [WatchReason::SuspiciousPort]);
     }
 
     #[test]

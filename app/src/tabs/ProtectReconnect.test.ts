@@ -22,7 +22,7 @@ it("refreshes Protect on reconnect without replacing edits or accepting older re
     if (label === "delayed") await old.promise;
     const app = "/fixture-" + label;
     const rule = { app, direction: "outbound", action: "block" };
-    if (name === "list_apps") return [{ app, name: "App " + label, installed: true, last_seen: Date.now() }];
+    if (name === "list_apps") return [{ app, name: "App " + label, installed: true, last_seen: Date.now(), first_seen: 1 }];
     if (name === "list_rules") return [{ id: 1, rule, enabled: true, filter_ids: [1] }];
     return [{ id: 2, source: "fixture", rule, reason: "Proposal " + label, state: "pending" }];
   });

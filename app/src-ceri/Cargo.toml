@@ -37,6 +37,7 @@ tracing-subscriber = { workspace = true }
 [target.'cfg(windows)'.dependencies]
 png = "0.18"
 windows = { version = "0.101", features = [
+    "Wdk_System_Threading",
     "Win32_Foundation",
     "Win32_Security_WinTrust",
     "Win32_Security_Cryptography_Catalog",

@@ -599,7 +599,7 @@ impl Store {
     pub fn list_apps(&self) -> Vec<KnownApp> {
         let mut statement = match self
             .conn
-            .prepare("SELECT path, name, last_seen FROM apps ORDER BY last_seen DESC")
+            .prepare("SELECT path, name, last_seen, first_seen FROM apps ORDER BY last_seen DESC")
         {
             Ok(statement) => statement,
             Err(_) => return Vec::new(),
@@ -612,6 +612,7 @@ impl Store {
                     app: AppId::from_path(&path),
                     name: row.get(1)?,
                     last_seen: row.get::<_, i64>(2)? as u64,
+                    first_seen: row.get::<_, i64>(3)? as u64,
                 })
             })
             .map(|rows| rows.flatten().collect())
@@ -1296,6 +1297,13 @@ impl Store {
     pub fn alerts_between(&self, from_ms: u64, to_ms: u64) -> Vec<Alert> {
         let (from, to) = (from_ms.min(i64::MAX as u64) as i64, to_ms.min(i64::MAX as u64) as i64);
         self.list_alerts_where("at_ms >= ?1 AND at_ms < ?2", [from, to], false)
+    }
+
+    /// the newest 500 alerts about suspicious DNS names, so a restart does not
+    /// raise them again
+    pub fn name_alerts(&self) -> Vec<Alert> {
+        let reason = |name| format!("kind LIKE '{{\"kind\":\"watch\",\"reason\":\"{name}\",%'");
+        self.list_alerts_where(&["dns_long_name", "dns_random_name", "dns_flood"].map(reason).join(" OR "), [], false)
     }
 
     /// pending connection decisions that may be shown in the prompt surface.
@@ -2223,6 +2231,7 @@ mod tests {
                     app: AppId::from_path("c:/offline.exe"),
                     name: Some("Now online".to_string()),
                     last_seen: 2_000,
+                    first_seen: 2_000,
                     // these paths are fixtures, so nothing is on disk for them
                     installed: false
                 },
@@ -2230,6 +2239,7 @@ mod tests {
                     app: AppId::from_path("c:/online.exe"),
                     name: Some("Online".to_string()),
                     last_seen: 1_000,
+                    first_seen: 1_000,
                     installed: false
                 }
             ]

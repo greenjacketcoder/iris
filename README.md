@@ -212,6 +212,12 @@ the mode is Ask or Lockdown, blocking comes back then.
   Expand an app and then a process to see its path and session totals. Iris
   checks up to three levels of parent processes on demand. Windows may hide
   protected processes, and parents that have exited may be unavailable.
+  The details also give the date Iris first saw the app, and the product name
+  and version its file states, which any file can claim. For Node, Python and
+  Java they name the script and its folder, such as `server.js in shop-api`,
+  when the process was started with a script file. Iris reads that from the
+  command line only while the details are open. It never shows the arguments,
+  and does not store, log or export any of it.
   **Check file signature** asks Windows to verify the executable on disk and
   shows the publisher when available. This offline check covers embedded
   signatures on fixed drives. It skips catalog signatures and certificate
@@ -284,8 +290,9 @@ the mode is Ask or Lockdown, blocking comes back then.
   an hour apart, within 10%), or looks up DNS names with a part over 50
   characters, names that look randomly made up, or 60 different names under
   one domain in a minute. They are guesses and say so; each check has its own
-  switch in the Threats tab, on by default. Each suspicious or threat-feed
-  alert, and its card, can isolate the app for an hour, block it, block the
+  switch in the Threats tab, on by default. A DNS name alert is raised once
+  per app and domain while it is in your history, also after a restart. Each
+  suspicious or threat-feed alert, and its card, can isolate the app for an hour, block it, block the
   address for every app (for a DNS alert, the addresses the name resolved
   to, since Iris filters by address), cut the live connection, or mark the
   app fine for that check. Known-bad ports and threat-feed hits can also
@@ -296,7 +303,8 @@ the mode is Ask or Lockdown, blocking comes back then.
   from the Alerts tab. No alert offers to cut off Windows itself or its service
   host (`svchost.exe`), since that can take the whole network down.
 - **Dismiss**: clears an alert and nothing else. It blocks nothing, and Iris
-  can alert you about the same thing again. Reading or acting on an alert also
+  can alert you about the same thing again, except for a suspicious DNS name
+  that is still in your history. Reading or acting on an alert also
   dismisses it. Filter by New or Dismissed, and Reopen one to make it new again.
 - **DNS log**: which app looked up which host name, when, and how often.
 - **Search**: filter alerts, blocked connections and DNS lookups by text and
@@ -320,10 +328,10 @@ IP or CIDR per line (with `#` comments) in `%ProgramData%\Iris\watchlist.txt`.
 | Offline map | Tested country selection, app filtering, switching views, both themes and resizing on Windows. Checked the revised projection at three window widths. With the map open, the app used 125 MiB and under 1% of the CPU on the test PC. Memory grows while you switch tabs; closing Iris to the tray frees it. |
 | Firewall | Tested on Windows. Blocking and unblocking work, and a block survives a Windows restart and an upgrade while other apps stay online. |
 | DNS and DHCP in Ask mode | **Built, not yet run on a live engine.** The filters' order, app, ports and protocols are unit-tested |
-| Activity and Usage | Process details, signature checks, connection rankings and period comparisons tested on Windows. |
+| Activity and Usage | Process details, signature checks, connection rankings and period comparisons tested on Windows. First-seen dates, product details and script names are **built, not yet checked on an installed copy** |
 | Threat feeds | Tested on Windows with a controlled address: blocking, exceptions, logging and range export work, and a failed download keeps the existing blocks. Entries touching private, Tailscale, loopback or multicast space are refused |
 | Domain feeds | Tested on Windows with a controlled domain. Alert only, no blocking. URLhaus is import-only: abuse.ch exports need a personal Auth-Key since October 2026 |
-| Suspicious behaviour | Runs on live traffic. The random-looking name check can flag [ordinary host names](https://github.com/greenjacketcoder/iris/issues/47); the false-positive rate is still being observed |
+| Suspicious behaviour | Runs on live traffic. The random-looking name check stays quiet about most hyphenated and abbreviated host names. It can still flag an ordinary one, or miss a made-up one |
 | Alert triage, feed lookup, range export | Tested on Windows, including isolating an app from its alert |
 | History search, retention, alert CSV, diagnostics | Search, alert CSV and diagnostics tested on Windows. Pruning is tested on a temporary database file |
 | DNS and proxy change alerts | Tested on Windows, including the proxy alert over Remote Desktop |

@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 - Restore internet, in Settings and on the banner shown when the engine is not running, stops the engine and lifts every Iris block and speed limit after you confirm and approve the Windows prompt. Your rules and mode are kept and apply again when the engine next starts.
+- A process's details in Activity show when Iris first saw the app, and the product name and version its file states. Iris reads the file only when you open the details, and only from fixed drives.
+- For Node, Python and Java, the details name the script and its folder, such as server.js in shop-api. The arguments are never shown, and nothing from the command line is stored, logged or exported.
 
 ### Changed
 - Declining a Windows approval prompt now says so, and other failures to start the engine as administrator give the cause. Both used to show the same message.
@@ -20,6 +22,9 @@ All notable changes to this project are documented here. The format follows
 - Graph draws each update once instead of twice, and the charts no longer redraw over and over while the engine is down.
 
 ### Fixed
+- The random-looking name check no longer flags most ordinary host names made of abbreviations and hyphens, such as backend-sync-prd. It judges each part of the name, so adding a word or a hyphen to a made-up name does not hide it.
+- Restarting the engine no longer repeats a suspicious DNS name alert that is still in your history.
+- The suspicious port and beaconing checks skip a device on your own network when Windows reports its IPv4 address in IPv6 form.
 - Switching to Ask no longer cuts off name lookup and address renewal. While Ask is on, Windows' own service host (svchost.exe in System32) can use DNS and DHCP without an Allow. Encrypted DNS and any other app using those ports are still held, your own block rules still win, and Lockdown still blocks everything. An app you blocked can still have names looked up through Windows.
 - The tray icon and its tooltip go back to normal when the engine disconnects, instead of showing the last speeds.
 - The data plan shows how far over the cap you are, such as 125% used. It used to stop at 100%.
