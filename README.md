@@ -227,8 +227,11 @@ the mode is Ask or Lockdown, blocking comes back then.
   active connections. Unknown countries are omitted. Locations are estimates
   from the local IP database.
   Choose **Map** to see active connections by country. Select a country
-  on the map or in the list to inspect its apps and destinations. The app
-  filter applies to both views. Connections
+  on the map or in the list to inspect its apps and destinations. Choose
+  **Globe** for a globe you can drag, zoom and turn with the arrow keys, or
+  **Flat** for the whole world at once. Stronger colour means more connections.
+  Neither shows where you are, because Iris does not look that up. The app
+  filter applies to every view. Connections
   that are not on the map sit under the countries: **This PC** is programs
   talking to each other, **Local network** is devices on your network or VPN,
   and **Unknown location** is internet addresses without a known country. All map data ships with Iris.
@@ -324,7 +327,7 @@ IP or CIDR per line (with `#` comments) in `%ProgramData%\Iris\watchlist.txt`.
 | Area | Status |
 |---|---|
 | Windows upgrades | Tested 0.5.0 → 0.6.0 → 0.6.1 with existing rules, settings and history. The 0.6.1 engine passed three reconnect checks with disk-backed history. |
-| Offline map | Tested country selection, app filtering, switching views, both themes and resizing on Windows. Checked the revised projection at three window widths. With the map open, the app used 125 MiB and under 1% of the CPU on the test PC. Memory grows while you switch tabs; closing Iris to the tray frees it. |
+| Offline map | Tested country selection, app filtering, switching views, both themes and resizing on Windows. Checked the revised projection at three window widths. With the map open, the app used 125 MiB and under 1% of the CPU on the test PC. Memory grows while you switch tabs; closing Iris to the tray frees it. The globe is tested in a browser with sample data, not yet in the Windows app. |
 | Firewall | Tested on Windows. Blocking and unblocking work, and a block survives a Windows restart and an upgrade while other apps stay online. |
 | DNS and DHCP in Ask mode | **Built, not yet run on a live engine.** The filters' order, app, ports and protocols are unit-tested |
 | Activity and Usage | Process details, signature checks, connection rankings and period comparisons tested on Windows. |

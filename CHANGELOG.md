@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 - Restore internet, in Settings and on the banner shown when the engine is not running, stops the engine and lifts every Iris block and speed limit after you confirm and approve the Windows prompt. Your rules and mode are kept and apply again when the engine next starts.
+- The map can be shown as a globe. Choose Globe above the map, then drag to turn it, scroll or use + and − to zoom, and Reset to go back to your busiest country. The arrow keys, + and − and 0 do the same. Choosing a country in the list turns the globe to it. Iris remembers the choice, and Flat stays the default. The globe has no lines from your PC, because Iris does not look up where you are.
 
 ### Changed
 - Declining a Windows approval prompt now says so, and other failures to start the engine as administrator give the cause. Both used to show the same message.
