@@ -7,7 +7,7 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased] — 0.7.0
 
 ### Fixed
-- Switching to Ask no longer cuts off name lookup and address renewal. While Ask is on, Windows' own service host (svchost.exe in System32) can use DNS and DHCP without an Allow. Any other app using those ports is still held, your own block rules still win, and Lockdown still blocks everything. An app you blocked can still have names looked up through Windows.
+- Switching to Ask no longer cuts off name lookup and address renewal. While Ask is on, Windows' own service host (svchost.exe in System32) can use DNS and DHCP without an Allow. Encrypted DNS and any other app using those ports are still held, your own block rules still win, and Lockdown still blocks everything. An app you blocked can still have names looked up through Windows.
 
 ## [Unreleased] — 0.6.1
 
