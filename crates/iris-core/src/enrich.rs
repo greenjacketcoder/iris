@@ -160,13 +160,16 @@ impl IpSet {
 /// human-readable network scope of an address (loopback, the LAN, the public
 /// internet, ...). pure logic, kept here so it is unit-testable without a host.
 pub fn ip_scope(ip: &IpAddr) -> &'static str {
-    match ip {
+    // a dual-stack socket reports 127.0.0.1 as ::ffff:127.0.0.1
+    match ip.to_canonical() {
         IpAddr::V4(v4) => {
+            // 100.64.0.0/10: VPNs such as Tailscale, and carrier NAT
+            let shared = v4.octets()[0] == 100 && v4.octets()[1] & 0xc0 == 64;
             if v4.is_loopback() {
                 "Loopback"
-            } else if v4.is_private() {
+            } else if v4.is_private() || shared {
                 "Private network"
-            } else if v4.is_link_local() {
+            } else if v4.is_link_local() || v4.is_broadcast() {
                 "Link-local"
             } else if v4.is_multicast() {
                 "Multicast"
@@ -206,6 +209,12 @@ mod tests {
         assert_eq!(ip_scope(&"192.168.1.4".parse().unwrap()), "Private network");
         assert_eq!(ip_scope(&"10.0.0.9".parse().unwrap()), "Private network");
         assert_eq!(ip_scope(&"8.8.8.8".parse().unwrap()), "Public internet");
+        assert_eq!(ip_scope(&"::ffff:127.0.0.1".parse().unwrap()), "Loopback");
+        assert_eq!(ip_scope(&"::ffff:8.8.8.8".parse().unwrap()), "Public internet");
+        assert_eq!(ip_scope(&"100.64.0.1".parse().unwrap()), "Private network");
+        assert_eq!(ip_scope(&"100.63.0.1".parse().unwrap()), "Public internet");
+        assert_eq!(ip_scope(&"100.128.0.1".parse().unwrap()), "Public internet");
+        assert_eq!(ip_scope(&"255.255.255.255".parse().unwrap()), "Link-local");
         assert_eq!(ip_scope(&"::1".parse().unwrap()), "Loopback");
         assert_eq!(ip_scope(&"fe80::1".parse().unwrap()), "Link-local");
         assert_eq!(ip_scope(&"fc00::1".parse().unwrap()), "Private network");

@@ -212,8 +212,10 @@ when you run `Start-Service IrisEngine` from an administrator PowerShell.
   from the local IP database.
   Choose **Map** to see active connections by country. Select a country
   on the map or in the list to inspect its apps and destinations. The app
-  filter applies to both views. Connections without a known country appear
-  under **Unknown location** in the map list. All map data ships with Iris.
+  filter applies to both views. Connections
+  that are not on the map sit under the countries: **This PC** is programs
+  talking to each other, **Local network** is devices on your network or VPN,
+  and **Unknown location** is internet addresses without a known country. All map data ships with Iris.
 - **Graph**: bandwidth over time, total and per app, with a live split by
   adapter (Ethernet, Wi-Fi, VPN). Click a point, or focus the graph and press
   Enter, to see which apps were active then, the hosts they talked to and any

@@ -4,6 +4,7 @@ import world from "./world.json";
 
 interface Destination {
   country?: string;
+  scope?: string;
   app: string;
   path: string;
   host: string;
@@ -11,6 +12,20 @@ interface Destination {
 
 const shapes = Object.entries(world);
 const unknown = "Unknown location";
+const thisPc = "This PC";
+const localNetwork = "Local network";
+const localScopes: Record<string, string> = {
+  Loopback: thisPc,
+  "Private network": localNetwork,
+  "Link-local": localNetwork,
+  Multicast: localNetwork,
+};
+// places with no country, in the order the list shows them
+const offMap: Record<string, string> = {
+  [thisPc]: "Programs on this PC talking to each other",
+  [localNetwork]: "Devices on your network or VPN",
+  [unknown]: "Internet addresses with no known country",
+};
 
 export default function NetworkMap(props: { connections: Destination[] }) {
   const [selected, select] = createSignal("");
@@ -18,7 +33,7 @@ export default function NetworkMap(props: { connections: Destination[] }) {
   const groups = createMemo(() => {
     const countries = new Map<string, Destination[]>();
     for (const item of props.connections) {
-      const name = item.country && item.country !== "Undefined" ? item.country : unknown;
+      const name = item.country && item.country !== "Undefined" ? item.country : localScopes[item.scope ?? ""] ?? unknown;
       const group = countries.get(name);
       if (group) group.push(item);
       else countries.set(name, [item]);
@@ -26,8 +41,12 @@ export default function NetworkMap(props: { connections: Destination[] }) {
     return countries;
   });
   const count = (name: string) => groups().get(name)?.length ?? 0;
-  const names = createMemo(() => [...groups().keys()].sort((a, b) => count(b) - count(a) || a.localeCompare(b)));
-  const peak = createMemo(() => count(names().find((n) => n !== unknown && Object.hasOwn(world, n)) ?? ""));
+  const countries = createMemo(() => [...groups().keys()].filter((name) => !(name in offMap))
+    .sort((a, b) => count(b) - count(a) || a.localeCompare(b)));
+  const others = createMemo(() => Object.keys(offMap).filter(count));
+  const names = createMemo(() => [...countries(), ...others()]);
+  const local = () => count(thisPc) + count(localNetwork);
+  const peak = createMemo(() => count(countries().find((n) => Object.hasOwn(world, n)) ?? ""));
   const current = () => count(selected()) ? selected() : "";
   createEffect(() => {
     if (selected() && !count(selected())) select("");
@@ -67,11 +86,17 @@ export default function NetworkMap(props: { connections: Destination[] }) {
     }
     return country;
   }, "");
+  const place = (name: string) => (
+    <button onClick={() => toggle(name)} onMouseEnter={() => setHover(name)} onMouseLeave={() => setHover("")}>
+      <span>{name}<Show when={offMap[name]}><small>{offMap[name]}</small></Show></span><strong>{count(name)}</strong>
+    </button>
+  );
   return (
     <div class="network-map">
       <div class="map-plot">
         <div class="map-caption">
           {focus() || "All locations"} · {focus() ? count(focus()) : props.connections.length} active
+          {!focus() && local() ? ` · ${local()} local` : ""}
         </div>
         <svg viewBox="0 0 2200 980" preserveAspectRatio="xMidYMid meet" aria-hidden="true" onMouseLeave={() => setHover("")}>
           <For each={shapes}>{([name, d]) => {
@@ -90,12 +115,11 @@ export default function NetworkMap(props: { connections: Destination[] }) {
       </div>
       <div class="map-list" ref={list} tabIndex={-1}>
         <Show when={current()} fallback={
-          <For each={names()} fallback={<div>No active connections</div>}>
-            {(name) => <button onClick={() => toggle(name)}
-              onMouseEnter={() => setHover(name)} onMouseLeave={() => setHover("")}>
-              <span>{name}</span><strong>{count(name)}</strong>
-            </button>}
-          </For>
+          <Show when={names().length} fallback={<div>No active connections</div>}>
+            <For each={countries()}>{place}</For>
+            <Show when={others().length}><div class="map-section">Not on the map</div></Show>
+            <For each={others()}>{place}</For>
+          </Show>
         }>
           <button class="map-back" onClick={() => select("")}>← All locations</button>
           <Key each={details()} by={(row) => row.path + "\0" + row.host}>{(row) =>

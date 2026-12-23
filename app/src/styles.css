@@ -1333,6 +1333,7 @@ html {
 .map-list button:hover, .map-list button:focus-visible { background: var(--key-hover); }
 .map-list strong { font-family: var(--mono); }
 .map-list small { display: block; color: var(--muted); }
+.map-list .map-section { color: var(--muted); font-size: var(--fz-sm); background: var(--recess); }
 .activity-ranks .sub {
   justify-content: space-between;
   overflow-wrap: anywhere;

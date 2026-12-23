@@ -334,6 +334,28 @@ describe("live process details and map", () => {
     expect(rows()[0].querySelector("strong")!.textContent).toBe("2");
   });
 
+  it("lists local connections apart from the countries", async () => {
+    const scopes: Record<string, string> = {
+      "127.0.0.1": "Loopback", "192.168.1.9": "Private network", "224.0.0.251": "Multicast", "198.51.100.7": "Public internet",
+    };
+    vi.spyOn(engine, "annotationsFor").mockImplementation((ip) => scopes[ip]
+      ? [{ key: "net.scope", label: "Network", value: { Text: scopes[ip] }, severity: "info" as const }]
+      : country(ip));
+    setApps(app([
+      conn("127.0.0.1", 1), conn("127.0.0.1", 2), conn("127.0.0.1", 3),
+      conn("192.168.1.9", 4), conn("224.0.0.251", 5), conn("198.51.100.7", 6), conn("192.0.2.1", 7),
+    ]));
+    await openMap();
+    const listed = [...root.querySelectorAll(".map-list > *")].map((el) =>
+      [(el.querySelector("span") ?? el).firstChild!.textContent, el.querySelector("strong")?.textContent]);
+    expect(listed).toEqual([
+      ["Canada", "1"], ["Not on the map", undefined], ["This PC", "3"], ["Local network", "2"], ["Unknown location", "1"],
+    ]);
+    expect(root.querySelector(".map-caption")!.textContent).toBe("All locations · 7 active · 5 local");
+    row("This PC").click();
+    expect(root.querySelector(".map-caption")!.textContent).toBe("This PC · 3 active");
+  });
+
   it("asks for a country again after a failed or skipped lookup", async () => {
     let calls = 0;
     vi.mocked(invoke).mockImplementation(async (name) => {
