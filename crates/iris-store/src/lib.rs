@@ -599,7 +599,7 @@ impl Store {
     pub fn list_apps(&self) -> Vec<KnownApp> {
         let mut statement = match self
             .conn
-            .prepare("SELECT path, name, last_seen FROM apps ORDER BY last_seen DESC")
+            .prepare("SELECT path, name, last_seen, first_seen FROM apps ORDER BY last_seen DESC")
         {
             Ok(statement) => statement,
             Err(_) => return Vec::new(),
@@ -612,6 +612,7 @@ impl Store {
                     app: AppId::from_path(&path),
                     name: row.get(1)?,
                     last_seen: row.get::<_, i64>(2)? as u64,
+                    first_seen: row.get::<_, i64>(3)? as u64,
                 })
             })
             .map(|rows| rows.flatten().collect())
@@ -2230,6 +2231,7 @@ mod tests {
                     app: AppId::from_path("c:/offline.exe"),
                     name: Some("Now online".to_string()),
                     last_seen: 2_000,
+                    first_seen: 2_000,
                     // these paths are fixtures, so nothing is on disk for them
                     installed: false
                 },
@@ -2237,6 +2239,7 @@ mod tests {
                     app: AppId::from_path("c:/online.exe"),
                     name: Some("Online".to_string()),
                     last_seen: 1_000,
+                    first_seen: 1_000,
                     installed: false
                 }
             ]

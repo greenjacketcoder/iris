@@ -11,6 +11,7 @@ import { formatGb, GB, quota, setQuota, throttleRate, type QuotaPeriod } from ".
 import { persisted } from "../lib/persist";
 import { bytes, rate, sentence } from "../lib/format";
 import { fileName } from "../lib/path";
+import { firstSeen, refreshKnownApps } from "../lib/apps";
 
 const compareName =
   typeof Intl !== "undefined" && typeof Intl.Collator === "function"
@@ -449,8 +450,27 @@ function ProcessDetails(props: { pid: number; path: string; total: { sent: numbe
       .catch(() => null);
     return chain ?? value ?? [];
   });
+  // null once the process is gone, empty when its script is not known
+  const [script, { refetch: refetchScript }] = createResource<string>(async (_, { value }) => {
+    const found = await invoke<string | null>("process_script", { pid: props.pid, path: props.path }).catch(() => null);
+    return found ?? value ?? "";
+  });
+  const [product] = createResource(() =>
+    invoke<{ name: string | null; version: string | null } | null>("process_product", { pid: props.pid, path: props.path })
+      .catch(() => null),
+  );
+  const productLabel = () => {
+    const { name, version } = product() ?? {};
+    const said = [name, version && `Version ${version}`].filter(Boolean).join(" · ");
+    return said ? `${said} · Stated by the file, not verified` : "No product name or version available";
+  };
+  if (firstSeen(props.path) === undefined) void refreshKnownApps();
   // Windows can give this PID to a new copy of the same app, and no tick says so.
-  const refresh = () => { if (!document.hidden) void refetch(); };
+  const refresh = () => {
+    if (document.hidden) return;
+    void refetch();
+    void refetchScript();
+  };
   const timer = setInterval(refresh, PARENTS_REFRESH_MS);
   document.addEventListener("visibilitychange", refresh);
   onCleanup(() => {
@@ -462,6 +482,13 @@ function ProcessDetails(props: { pid: number; path: string; total: { sent: numbe
       <td colSpan={8}>
         <div>{props.path}</div>
         <div>Downloaded {bytes(props.total.recv)} · Uploaded {bytes(props.total.sent)}</div>
+        <Show when={firstSeen(props.path)}>{(at) => (
+          <div>First seen by Iris {new Date(at()).toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" })}</div>
+        )}</Show>
+        <div>{product.loading ? "Reading product details…" : productLabel()}</div>
+        <Show when={script.latest}>
+          <div>Script · {script.latest} · From its command line; arguments are not shown</div>
+        </Show>
         <SignatureCheck pid={props.pid} path={props.path} />
         <Show when={parents.latest} fallback="Checking parent process…">
           <For each={parents.latest} fallback="Parent process unavailable">

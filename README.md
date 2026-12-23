@@ -219,6 +219,12 @@ the mode is Ask or Lockdown, blocking comes back then.
   Expand an app and then a process to see its path and session totals. Iris
   checks up to three levels of parent processes on demand. Windows may hide
   protected processes, and parents that have exited may be unavailable.
+  The details also give the date Iris first saw the app, and the product name
+  and version its file states, which any file can claim. For Node, Python and
+  Java they name the script and its folder, such as `server.js in shop-api`,
+  when the process was started with a script file. Iris reads that from the
+  command line only while the details are open. It never shows the arguments,
+  and does not store, log or export any of it.
   **Check file signature** asks Windows to verify the executable on disk and
   shows the publisher when available. This offline check covers embedded
   signatures on fixed drives. It skips catalog signatures and certificate
@@ -329,7 +335,7 @@ IP or CIDR per line (with `#` comments) in `%ProgramData%\Iris\watchlist.txt`.
 | Offline map | Tested country selection, app filtering, switching views, both themes and resizing on Windows. Checked the revised projection at three window widths. With the map open, the app used 125 MiB and under 1% of the CPU on the test PC. Memory grows while you switch tabs; closing Iris to the tray frees it. |
 | Firewall | Tested on Windows. Blocking and unblocking work, and a block survives a Windows restart and an upgrade while other apps stay online. |
 | DNS and DHCP in Ask mode | **Built, not yet run on a live engine.** The filters' order, app, ports and protocols are unit-tested |
-| Activity and Usage | Process details, signature checks, connection rankings and period comparisons tested on Windows. |
+| Activity and Usage | Process details, signature checks, connection rankings and period comparisons tested on Windows. First-seen dates, product details and script names are **built, not yet checked on an installed copy** |
 | Threat feeds | Tested on Windows with a controlled address: blocking, exceptions, logging and range export work, and a failed download keeps the existing blocks. Entries touching private, Tailscale, loopback or multicast space are refused |
 | Domain feeds | Tested on Windows with a controlled domain. Alert only, no blocking. URLhaus is import-only: abuse.ch exports need a personal Auth-Key since October 2026 |
 | Suspicious behaviour | Runs on live traffic. The random-looking name check stays quiet about most hyphenated and abbreviated host names. It can still flag an ordinary one, or miss a made-up one |

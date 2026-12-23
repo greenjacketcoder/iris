@@ -5,7 +5,7 @@ import { proposals, refreshProposals, upsertProposal, type RuleProposal } from "
 
 vi.mock("./host", () => ({ invoke: vi.fn() }));
 
-const app = (path: string) => ({ app: path, name: null, installed: true, last_seen: 100 });
+const app = (path: string) => ({ app: path, name: null, installed: true, last_seen: 100, first_seen: 1 });
 const proposal = (id: number, reason: string): RuleProposal => ({
   id, source: "fixture", reason, at_ms: 10, state: "pending",
   rule: { app: "/sample", direction: "outbound", action: "block", label: null },

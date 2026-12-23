@@ -47,6 +47,54 @@ it("shows parent details on demand even without an open socket", async () => {
   }
 });
 
+describe("what an app is", () => {
+  const stats = { online: true, rate_sent: 0, rate_recv: 0, total: { sent: 0, recv: 0 } };
+  const show = async (answers: Record<string, unknown>, check: (text: string) => void) => {
+    vi.spyOn(engine, "apps").mockReturnValue([{
+      ...stats, app: "c:\\tools\\node.exe", connections: 0, name: null, hosts: [],
+      processes: [{ ...stats, pid: 34, service: null, conns: [] }],
+    }]);
+    vi.mocked(invoke).mockImplementation(async (name) => answers[name] ?? null);
+    const host = document.createElement("div");
+    document.body.append(host);
+    const dispose = render(Activity, host);
+    try {
+      host.querySelector<HTMLElement>(".app-row")!.click();
+      const asked = vi.mocked(invoke).mock.calls.map(([name]) => name);
+      expect(asked.filter((name) => name === "list_apps" || name.startsWith("process_"))).toEqual([]);
+      host.querySelector<HTMLElement>(".proc-row")!.click();
+      await vi.waitFor(() => check(host.querySelector(".process-details")!.textContent!));
+    } finally {
+      dispose();
+      host.remove();
+      vi.restoreAllMocks();
+      vi.clearAllMocks();
+    }
+  };
+
+  it("says nothing about a script or date it does not know", () => show({
+    list_apps: [], process_product: { name: null, version: null }, process_script: "",
+  }, (text) => {
+    expect(text).toContain("No product name or version available");
+    expect(text).not.toContain("First seen");
+    expect(text).not.toContain("Script");
+  }));
+
+  it("shows its first-seen date, product and script once opened", () => {
+    const first_seen = new Date(2026, 2, 4, 15).getTime();
+    return show({
+      list_apps: [{ app: "C:\\Tools\\node.exe", name: null, last_seen: Date.now(), first_seen, installed: true }],
+      process_product: { name: "Example Runtime", version: "4.2.1" },
+      process_script: "server.js in shop-api",
+    }, (text) => {
+      const day = new Date(first_seen).toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" });
+      expect(text).toContain(`First seen by Iris ${day}`);
+      expect(text).toContain("Example Runtime · Version 4.2.1 · Stated by the file, not verified");
+      expect(text).toContain("Script · server.js in shop-api · From its command line; arguments are not shown");
+    });
+  });
+});
+
 it("keeps direction icons stable but inspects the latest connection", async () => {
   const first: Conn = {
     remote: { addr: "2001:db8::1", port: 443, protocol: "tcp" },
@@ -144,7 +192,7 @@ it("keeps direction icons stable but inspects the latest connection", async () =
     expect(vi.mocked(invoke).mock.calls.filter(([name]) => name === "process_parents"))
       .toEqual([["process_parents", { pid: 42, path: "/fixture" }]]);
     expect(host.querySelector(".process-details")?.textContent).toContain("Downloaded 500 B");
-    expect(vi.mocked(invoke).mock.calls.every(([name]) => ["app_icon", "host_prefs", "process_parents"].includes(name))).toBe(true);
+    expect(vi.mocked(invoke).mock.calls.every(([name]) => ["app_icon", "host_prefs", "list_apps", "process_parents", "process_product", "process_script"].includes(name))).toBe(true);
     vi.spyOn(engine, "annotationsFor").mockReturnValue([
       { key: "geo.country", label: "Country", value: { Text: "Canada" }, severity: "info" },
     ]);
@@ -251,13 +299,15 @@ describe("live process details and map", () => {
   it("drops the old parent when the PID was reused behind a hidden window or between ticks", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     let parent: string | null = "/old.exe";
+    let script = "first.js in a";
     let calls = 0;
     vi.mocked(invoke).mockImplementation(async (name) =>
-      name === "process_parents" ? (calls++, parent && [{ pid: 12, path: parent }]) : null);
+      name === "process_script" ? parent && script : name === "process_parents" ? (calls++, parent && [{ pid: 12, path: parent }]) : null);
     setApps(app([conn("192.0.2.1")]));
     await openProcess("Parent · /old.exe");
 
     parent = "/second.exe";
+    script = "second.js in b";
     const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
     vi.advanceTimersByTime(60_000);
     expect(calls).toBe(1);
@@ -265,6 +315,8 @@ describe("live process details and map", () => {
     document.dispatchEvent(new Event("visibilitychange"));
     await vi.waitFor(() => expect(root.textContent).toContain("Parent · /second.exe"));
     expect(root.textContent).not.toContain("/old.exe");
+    await vi.waitFor(() => expect(root.textContent).toContain("second.js in b"));
+    expect(root.textContent).not.toContain("first.js");
 
     parent = "/third.exe";
     vi.advanceTimersByTime(10_000);
@@ -276,6 +328,7 @@ describe("live process details and map", () => {
     await new Promise((resolve) => setTimeout(resolve));
     expect(calls).toBe(4);
     expect(root.textContent).toContain("Parent · /third.exe");
+    expect(root.textContent).toContain("second.js in b");
 
     root.querySelector<HTMLElement>(".proc-row")!.click();
     const before = calls;

@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 - Restore internet, in Settings and on the banner shown when the engine is not running, stops the engine and lifts every Iris block and speed limit after you confirm and approve the Windows prompt. Your rules and mode are kept and apply again when the engine next starts.
+- A process's details in Activity show when Iris first saw the app, and the product name and version its file states. Iris reads the file only when you open the details, and only from fixed drives.
+- For Node, Python and Java, the details name the script and its folder, such as server.js in shop-api. The arguments are never shown, and nothing from the command line is stored, logged or exported.
 
 ### Changed
 - Declining a Windows approval prompt now says so, and other failures to start the engine as administrator give the cause. Both used to show the same message.
