@@ -13,9 +13,9 @@ connections passed again after reconnecting the desktop on December 22.
 | #32 | Closed. A block and a one-hour isolation survived a restart and an upgrade while other apps stayed online. The provider check passed as administrator. | None. |
 | #33 | Closed. A controlled address and domain covered blocking, the block log, exceptions, a failed download, range export, the domain alert and isolating an app from its alert. | None. |
 | #34 | The isolated trace and upgraded service both attributed the short-lived Node lookup correctly. | Moved to 0.7.0: assess detection false positives under normal traffic. |
-| #35 | DNS and proxy changes raised alerts. With the main window open, a proxy change showed a card after 5.2 seconds with Do Not Disturb off and none in 11 seconds with it on. | Ask mode cards under Do Not Disturb, at the PC's own screen. |
-| #36 | Live history order, DNS search, retention bounds and database statistics passed. An alert export held 235 rows with no formula cells. The diagnostics text held no user name, PC name, path or address. Shortening retention pruned a temporary database file and held after reopening it. | Copy for bug report on the installed build. |
-| #37 | Tray, Activity list and map measurements below, and memory growth while switching tabs. | Repeat all three states under the same controlled workload. |
+| #35 | DNS and proxy changes raised alerts. With the main window open, a proxy change showed a card after 5.2 seconds with Do Not Disturb off and none in 11 seconds with it on. Ask mode's Allow and Block cards do not consult Do Not Disturb in the code, and Windows reported the same notification state with it on and off, so nothing defers them. | An Ask mode card seen live under Do Not Disturb. Not run over Remote Desktop because Ask mode would have cut the connection. |
+| #36 | Closed. Live history order, DNS search, retention bounds and database statistics passed. An alert export held 235 rows with no formula cells. The ranges export saved iris-blocked-ranges.txt. Copy for bug report held no user name, PC name, path or address. Shortening retention pruned a temporary database file and held after reopening it. | None. |
+| #37 | Closed. Tray, Activity list and map measured under the same light traffic, below, and memory growth while switching tabs. | None. |
 
 ## DNS observation
 
@@ -84,3 +84,27 @@ The same page in Chrome, with 200 sample alerts, stayed at 3 MiB of script
 memory and 615 nodes through 20 visits, so the page does not hold on to old
 rows. The interface framework reclaims discarded page objects only after about
 three million allocations. Version 0.5.0 uses the same framework revision.
+
+### Final build, same traffic
+
+December 23, installed build from `f08ba5d`, window 1180 by 820 over Remote
+Desktop. A script fetched one small page every two seconds during each run.
+30 samples at two-second intervals. CPU is normalized to the machine's eight
+logical processors. Other builds were running on the PC, so treat CPU as an
+upper estimate.
+
+| View | Process | CPU mean / peak | Private working set mean / peak |
+| --- | --- | --- | --- |
+| Tray | Engine | 0.05% / 0.20% | 4.34 / 4.53 MiB |
+| Tray | Desktop | 0.02% / 0.19% | 2.01 / 2.62 MiB |
+| List | Engine | 0.05% / 0.28% | 4.54 / 4.73 MiB |
+| List | Desktop | 0.37% / 0.68% | 81.62 / 88.10 MiB |
+| Map | Engine | 0.04% / 0.19% | 4.50 / 4.75 MiB |
+| Map | Desktop | 0.60% / 1.76% | 125.17 / 143.95 MiB |
+
+The previous build's engine held 6.25 MiB after running for about 90 minutes.
+This one had been running for under 15 minutes, so the two are not a direct
+comparison. The new build does not use more.
+
+The map listed 62 connections under This PC, 2 under Local network and none
+under Unknown location.

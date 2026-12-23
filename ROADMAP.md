@@ -15,8 +15,6 @@ open in the [0.6.1 milestone](https://github.com/greenjacketcoder/iris/milestone
 | Check | What to verify |
 | --- | --- |
 | [Notifications](https://github.com/greenjacketcoder/iris/issues/35) | DNS and proxy changes trigger the expected alerts. Do Not Disturb preserves time-sensitive decisions. |
-| [History](https://github.com/greenjacketcoder/iris/issues/36) | Search, pruning, CSV export and diagnostics work on disposable data. |
-| [Map performance](https://github.com/greenjacketcoder/iris/issues/37) | Compare CPU and memory with the window closed, the list visible and the map open under the same traffic. |
 
 Use the [Windows test instructions](tests/live-windows.md) for repeatable checks.
 Record the build, Windows version and results in each issue. Keep private
