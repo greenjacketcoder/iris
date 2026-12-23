@@ -12,7 +12,7 @@ connections passed again after reconnecting the desktop on December 22.
 | --- | --- | --- |
 | #32 | Closed. A block and a one-hour isolation survived a restart and an upgrade while other apps stayed online. The provider check passed as administrator. | None. |
 | #33 | Closed. A controlled address and domain covered blocking, the block log, exceptions, a failed download, range export, the domain alert and isolating an app from its alert. | None. |
-| #34 | The isolated trace and upgraded service both attributed the short-lived Node lookup correctly. | Assess detection false positives under normal traffic. |
+| #34 | The isolated trace and upgraded service both attributed the short-lived Node lookup correctly. | Moved to 0.7.0: assess detection false positives under normal traffic. |
 | #35 | DNS and proxy changes raised alerts. With the main window open, a proxy change showed a card after 5.2 seconds with Do Not Disturb off and none in 11 seconds with it on. | Ask mode cards under Do Not Disturb, at the PC's own screen. |
 | #36 | Live history order, DNS search, retention bounds and database statistics passed. An alert export held 235 rows with no formula cells. The diagnostics text held no user name, PC name, path or address. Shortening retention pruned a temporary database file and held after reopening it. | Copy for bug report on the installed build. |
 | #37 | Tray, Activity list and map measurements below, and memory growth while switching tabs. | Repeat all three states under the same controlled workload. |
