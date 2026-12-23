@@ -37,12 +37,16 @@ const AGED: [Prunable; 4] = [
 
 const CONNECTIONS: Prunable = Prunable { table: "connections", time: "last_ms", keep: "0" };
 
-/// what one connection row takes in the database, measured with its index
-const CONNECTION_BYTES: u64 = 180;
+/// what one connection row takes in the database beside its text, with its
+/// index and some room, since 70 was measured
+const CONNECTION_FIXED_BYTES: f64 = 80.0;
 
 /// the connection log may fill at most this fraction of the size cap, so a
 /// flood of connections cannot push the other logs out
 const CONNECTION_SHARE: u64 = 4;
+
+/// rows a text search looks through before it lets go of the store
+const SEARCH_CHUNK: i64 = 20_000;
 
 /// usage rollups keep their own fixed window, but give way too when the
 /// database is over its size cap
@@ -89,9 +93,9 @@ fn traffic_row(r: &rusqlite::Row) -> rusqlite::Result<HostTraffic> {
 }
 
 /// one history search, run a step at a time: the app names first, then each
-/// log. a caller that keeps the store behind a lock can let go of it between
-/// steps, so a slow search never holds up the engine's writers for its whole
-/// length
+/// log, a text search a stretch of time at a time. a caller that keeps the
+/// store behind a lock can let go of it between steps, so a slow search never
+/// holds up the engine's writers for its whole length
 pub struct HistorySearch {
     kind: Option<HistoryKind>,
     offset: usize,
@@ -106,6 +110,10 @@ pub struct HistorySearch {
     /// the same paths as they appear inside the alert log's JSON
     named_json: String,
     entries: Vec<HistoryEntry>,
+    /// the log being read: only rows from before this time are left, and this
+    /// many matches are still wanted
+    before: i64,
+    left: i64,
 }
 
 impl HistorySearch {
@@ -114,6 +122,8 @@ impl HistorySearch {
     pub fn new(query: &HistoryQuery) -> HistorySearch {
         let limit = query.limit.clamp(1, HISTORY_PAGE_MAX) as usize;
         let offset = query.offset.min(HISTORY_OFFSET_MAX) as usize;
+        // each log gives its newest matches; merged, the page is a slice of those
+        let wanted = (offset + limit + 1) as i64;
         let text: String = query.text.trim().chars().take(HISTORY_TEXT_MAX).collect();
         let (plain, json) = if text.is_empty() {
             (String::new(), String::new())
@@ -126,14 +136,14 @@ impl HistorySearch {
             limit,
             from: query.from_ms.unwrap_or(0).min(i64::MAX as u64) as i64,
             to: query.to_ms.unwrap_or(i64::MAX as u64).min(i64::MAX as u64) as i64,
-            // each log gives its newest `wanted` matches; merged, the page is
-            // a slice of those
-            wanted: (offset + limit + 1) as i64,
+            wanted,
             plain,
             json,
             named: "[]".into(),
             named_json: "[]".into(),
             entries: Vec::new(),
+            before: i64::MAX,
+            left: wanted,
         }
     }
 
@@ -165,15 +175,16 @@ impl HistorySearch {
         }
     }
 
-    /// add one log's newest matches
-    pub fn read(&mut self, store: &Store, kind: HistoryKind) {
+    /// add one log's newest matches, or some of them: true while there is more
+    /// of it to read
+    pub fn read(&mut self, store: &Store, kind: HistoryKind) -> bool {
         type Map = fn(&rusqlite::Row) -> Option<HistoryEntry>;
         let (sql, text, named, map): (&str, &str, &str, Map) = match kind {
             // an app's display name lives in the inventory; match it by the
             // app's JSON-escaped path inside the alert
             HistoryKind::Alert => (
                 "SELECT id, at_ms, kind, acknowledged, triage FROM alerts
-                 WHERE at_ms >= ?1 AND at_ms < ?2
+                 WHERE at_ms >= ?6 AND at_ms < ?7
                  AND (?3 = '' OR kind LIKE ?3 ESCAPE '\\'
                       OR EXISTS (SELECT 1 FROM json_each(?4) WHERE instr(alerts.kind, json_each.value) > 0))
                  ORDER BY at_ms DESC, id DESC LIMIT ?5",
@@ -183,7 +194,7 @@ impl HistorySearch {
             ),
             HistoryKind::Blocked => (
                 "SELECT path, addr, port, protocol, direction, first_ms, last_ms, count FROM blocked
-                 WHERE last_ms >= ?1 AND last_ms < ?2
+                 WHERE last_ms >= ?6 AND last_ms < ?7
                  AND (?3 = '' OR path LIKE ?3 ESCAPE '\\' OR addr LIKE ?3 ESCAPE '\\'
                       OR path IN (SELECT value FROM json_each(?4)))
                  ORDER BY last_ms DESC LIMIT ?5",
@@ -193,7 +204,7 @@ impl HistorySearch {
             ),
             HistoryKind::Dns => (
                 "SELECT path, host, first_ms, last_ms, count FROM dns_lookups
-                 WHERE last_ms >= ?1 AND last_ms < ?2
+                 WHERE last_ms >= ?6 AND last_ms < ?7
                  AND (?3 = '' OR path LIKE ?3 ESCAPE '\\' OR host LIKE ?3 ESCAPE '\\'
                       OR path IN (SELECT value FROM json_each(?4)))
                  ORDER BY last_ms DESC LIMIT ?5",
@@ -205,7 +216,7 @@ impl HistorySearch {
             HistoryKind::Connection => (
                 "SELECT id, path, host, addr, port, local_port, protocol, direction, country,
                         first_ms, last_ms, count, sent, recv FROM connections
-                 WHERE last_ms >= ?1 AND first_ms < ?2
+                 WHERE last_ms >= ?6 AND last_ms < ?7 AND first_ms < ?2
                  AND (?3 = '' OR path LIKE ?3 ESCAPE '\\' OR host LIKE ?3 ESCAPE '\\' OR addr LIKE ?3 ESCAPE '\\'
                       OR path IN (SELECT value FROM json_each(?4)))
                  ORDER BY last_ms DESC, id DESC LIMIT ?5",
@@ -222,7 +233,7 @@ impl HistorySearch {
                         (SELECT SUM(sent) FROM host_usage WHERE path = last.path AND host = last.host AND bucket >= ?1 AND bucket < ?2),
                         (SELECT SUM(recv) FROM host_usage WHERE path = last.path AND host = last.host AND bucket >= ?1 AND bucket < ?2)
                  FROM host_usage AS last
-                 WHERE bucket >= ?1 AND bucket < ?2
+                 WHERE bucket >= ?6 AND bucket < ?7
                  AND (?3 = '' OR path LIKE ?3 ESCAPE '\\' OR host LIKE ?3 ESCAPE '\\'
                       OR path IN (SELECT value FROM json_each(?4)))
                  AND NOT EXISTS (SELECT 1 FROM host_usage
@@ -233,29 +244,51 @@ impl HistorySearch {
                 |row| traffic_row(row).ok().map(HistoryEntry::Traffic),
             ),
         };
-        // what is held in memory is part of the history too
+        let (table, time) = match kind {
+            HistoryKind::Alert => ("alerts", "at_ms"),
+            HistoryKind::Blocked => ("blocked", "last_ms"),
+            HistoryKind::Dns => ("dns_lookups", "last_ms"),
+            HistoryKind::Connection => ("connections", "last_ms"),
+            HistoryKind::Traffic => ("host_usage", "bucket"),
+        };
         let mut from = self.from;
-        match kind {
-            HistoryKind::Connection => store.write_connections(),
-            HistoryKind::Traffic => {
-                store.write_unwritten();
-                // a window that starts mid-hour still counts that hour's bucket
-                from = Granularity::Hour.bucket_start(from as u64) as i64;
-            }
-            _ => {}
+        if kind == HistoryKind::Traffic {
+            // a window that starts mid-hour still counts that hour's bucket
+            from = Granularity::Hour.bucket_start(from as u64) as i64;
         }
+        if self.before == i64::MAX {
+            // what is held in memory is part of the history too
+            match kind {
+                HistoryKind::Connection => store.write_connections(),
+                HistoryKind::Traffic => store.write_unwritten(),
+                _ => {}
+            }
+        }
+        // only text can leave a long log with few matches; without it, a full
+        // page ends the read
+        let since = if text.is_empty() { None } else { store.time_before(table, time, self.before, SEARCH_CHUNK) };
+        let since = since.unwrap_or(i64::MIN);
+        // a connection that ended after the last day was still open on it
+        let until = if kind == HistoryKind::Connection { self.before } else { self.before.min(self.to) };
         let rows = store.conn.prepare_cached(sql).and_then(|mut statement| {
-            let mut rows = statement.query(params![from, self.to, text, named, self.wanted])?;
+            let mut rows = statement.query(params![from, self.to, text, named, self.left, since.max(from), until])?;
             let mut found = Vec::new();
             while let Some(row) = rows.next()? {
                 found.extend(map(row));
             }
             Ok(found)
         });
+        let failed = rows.is_err();
         match rows {
-            Ok(rows) => self.entries.extend(rows),
+            Ok(rows) => {
+                self.left -= rows.len() as i64;
+                self.entries.extend(rows);
+            }
             Err(error) => tracing::warn!("could not search history: {error}"),
         }
+        let more = !failed && self.left > 0 && since > from;
+        (self.before, self.left) = if more { (since, self.left) } else { (i64::MAX, self.wanted) };
+        more
     }
 
     /// the page: the logs merged newest first
@@ -273,7 +306,7 @@ impl Store {
         let mut search = HistorySearch::new(query);
         search.resolve_names(self);
         for kind in search.kinds() {
-            search.read(self, kind);
+            while search.read(self, kind) {}
         }
         search.finish()
     }
@@ -347,21 +380,20 @@ impl Store {
         for log in &AGED {
             more |= self.delete_batch(log, cutoff) == PRUNE_BATCH as usize;
         }
-        if self.count(CONNECTIONS.table) * CONNECTION_BYTES > max_bytes / CONNECTION_SHARE {
+        if self.connection_bytes() > max_bytes / CONNECTION_SHARE {
             more |= self.delete_batch(&CONNECTIONS, i64::MAX) > 0;
         }
         if more || self.used_bytes() <= max_bytes {
             return more;
         }
-        // over the cap: the oldest usage, DNS and connection rows go first, and the
-        // security logs (alerts, blocked) only once those are gone, until a
-        // step frees nothing
+        // over the cap: the oldest connections go first, then usage and DNS
+        // rows, and the security logs (alerts, blocked) only once those are
+        // gone, until a step frees nothing
         self.write_unwritten();
-        let (security, expendable) = AGED.split_at(2);
-        let trim = |logs: &mut dyn Iterator<Item = &Prunable>| {
-            logs.fold(0, |deleted, log| deleted + self.delete_batch(log, i64::MAX)) > 0
-        };
-        trim(&mut ROLLUPS.iter().chain(expendable)) || trim(&mut security.iter())
+        let [alerts, blocked, dns, connections] = &AGED;
+        let [usage, host_usage, adapter_usage] = &ROLLUPS;
+        let trim = |logs: &[&Prunable]| logs.iter().fold(0, |deleted, log| deleted + self.delete_batch(log, i64::MAX)) > 0;
+        trim(&[connections]) || trim(&[usage, host_usage, adapter_usage, dns]) || trim(&[alerts, blocked])
     }
 
     fn delete_batch(&self, log: &Prunable, before: i64) -> usize {
@@ -385,6 +417,30 @@ impl Store {
     fn count(&self, table: &str) -> u64 {
         let rows = self.conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| row.get::<_, i64>(0));
         rows.unwrap_or(0).max(0) as u64
+    }
+
+    /// the time of the row `rows` before `before`, newest first; none when fewer
+    /// are left
+    fn time_before(&self, table: &str, time: &str, before: i64, rows: i64) -> Option<i64> {
+        let sql = format!("SELECT {time} FROM {table} WHERE {time} < ?1 ORDER BY {time} DESC LIMIT 1 OFFSET ?2");
+        let found = self.conn.prepare_cached(&sql).and_then(|mut statement| statement.query_row([before, rows], |row| row.get(0)).optional());
+        found.unwrap_or(None)
+    }
+
+    /// about how much of the database the connection log fills: its rows times
+    /// the size of a thousand of them, picked evenly since paths and names vary
+    fn connection_bytes(&self) -> u64 {
+        let text = self.conn.query_row(
+            "WITH RECURSIVE span(low, high) AS (SELECT (SELECT MIN(id) FROM connections), (SELECT MAX(id) FROM connections)),
+                 pick(id) AS (SELECT low FROM span UNION ALL
+                              SELECT id + (high - low) / 1000 + 1 FROM pick, span WHERE id + (high - low) / 1000 + 1 <= high)
+             SELECT AVG(LENGTH(CAST(path || COALESCE(host, '') || addr || protocol || direction || COALESCE(country, '') AS BLOB)))
+             FROM pick JOIN connections USING (id)",
+            [],
+            |row| row.get::<_, Option<f64>>(0),
+        );
+        let text = text.ok().flatten().unwrap_or(0.0);
+        (self.count(CONNECTIONS.table) as f64 * (text + CONNECTION_FIXED_BYTES)) as u64
     }
 
     /// the database's size and its row count per table, for a bug report
@@ -481,7 +537,7 @@ mod tests {
         search.resolve_names(&store);
         assert_eq!(search.named, r#"["c:\\apps\\b.exe"]"#);
         for kind in search.kinds() {
-            search.read(&store, kind);
+            while search.read(&store, kind) {}
         }
         assert_eq!(times(&search.finish()), [30, 20, 10]);
         assert_eq!(times(&store.search_history(&query("beta"))), [30, 20, 10]);
@@ -543,6 +599,59 @@ mod tests {
         assert!(store.list_alerts(false).is_empty());
     }
 
+    fn fill_connections(store: &Store, path: &str, rows: u64, at: u64) {
+        store
+            .conn
+            .execute(
+                "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
+                 INSERT INTO connections SELECT i, ?2, 'host' || i || '.example.com', '203.0.113.7', 443,
+                 NULL, 'tcp', 'outbound', 'Canada', ?3 + i, ?3 + i, 1, 1, 1 FROM n",
+                params![rows as i64, path, at as i64],
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn over_the_size_cap_the_connection_log_gives_way_before_usage_and_dns() {
+        let mut store = Store::open_in_memory().unwrap();
+        let now = 200 * DAY_MS;
+        for n in 0..5_000 {
+            store.record_dns(&[("c:\\a.exe".into(), format!("host{n}.example.com"), 1)], now - 30 * DAY_MS);
+        }
+        store.add_usage("c:\\a.exe", now - 30 * DAY_MS, 1, 1);
+        // nearly full without the log, and the log well under its own share
+        let cap = store.used_bytes() + 50_000;
+        fill_connections(&store, "c:\\a.exe", 1_000, now - DAY_MS);
+        assert!(store.used_bytes() > cap && store.connection_bytes() < cap / CONNECTION_SHARE);
+        while store.prune_step(now, 90, cap) {}
+        assert!(store.used_bytes() <= cap);
+        assert_eq!((store.count("dns_lookups"), store.usage_bytes(None, 0, now)), (5_000, 2));
+    }
+
+    #[test]
+    fn a_text_search_reads_a_long_log_in_stretches_and_misses_nothing() {
+        let store = Store::open_in_memory().unwrap();
+        let rows = 2 * SEARCH_CHUNK as u64 + 100;
+        fill_connections(&store, "c:\\a.exe", rows, 0);
+        let find = |text: &str, limit, offset| HistoryQuery { kind: Some(HistoryKind::Connection), limit, offset, ..query(text) };
+        let mut search = HistorySearch::new(&find("host7.example", 50, 0));
+        let mut reads = 1;
+        while search.read(&store, HistoryKind::Connection) {
+            reads += 1;
+        }
+        assert_eq!((reads, times(&search.finish())), (3, vec![7]));
+        // a match on both sides of a stretch's end, and a page across one
+        let edge = rows - SEARCH_CHUNK as u64;
+        assert_eq!(times(&store.search_history(&find(&format!("host{edge}.example"), 50, 0))), [edge]);
+        let page = store.search_history(&find("example.com", 4, SEARCH_CHUNK as u32 - 2));
+        assert_eq!((times(&page), page.more), (vec![edge + 2, edge + 1, edge, edge - 1], true));
+        // full pages stop early, and every log starts at its own top
+        let mut search = HistorySearch::new(&find("example.com", 50, 0));
+        assert!(!search.read(&store, HistoryKind::Connection));
+        assert!(!search.read(&store, HistoryKind::Connection));
+        assert_eq!(search.entries[0].at_ms(), rows);
+    }
+
     #[test]
     fn a_flood_of_connections_is_cut_to_its_share_and_pushes_nothing_else_out() {
         let mut store = Store::open_in_memory().unwrap();
@@ -551,19 +660,13 @@ mod tests {
         store.insert_alert(&new_app("c:\\a.exe"), old);
         store.record_dns(&[("c:\\a.exe".into(), "old.example".into(), 1)], old);
         store.add_usage("c:\\a.exe", old, 1, 1);
-        store
-            .conn
-            .execute(
-                "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 30000)
-                 INSERT INTO connections SELECT i, 'c:\\program files\\example\\example.exe', 'host' || i || '.example.com', '203.0.113.7', 443,
-                 NULL, 'tcp', 'outbound', 'Canada', ?1 + i, ?1 + i, 1, 1, 1 FROM n",
-                [(now - DAY_MS) as i64],
-            )
-            .unwrap();
+        let empty = store.used_bytes();
+        // a Store app's path and long host names, well past an ordinary row
+        fill_connections(&store, &format!("c:\\program files\\windowsapps\\{}\\example.exe", "x".repeat(140)), 30_000, now - DAY_MS);
         let cap = 8 * 1024 * 1024;
         while store.prune_step(now, 90, cap) {}
-        let left = store.count("connections");
-        assert!((1..=cap / CONNECTION_SHARE / CONNECTION_BYTES).contains(&left), "{left}");
+        let (left, share) = (store.used_bytes() - empty, cap / CONNECTION_SHARE);
+        assert!((share * 3 / 4..=share).contains(&left), "{left} of {share}");
         assert_eq!((store.list_alerts(false).len(), store.list_dns(10).len()), (1, 1));
         assert_eq!(store.usage_bytes(None, 0, now), 2);
         // the newest stay, and age still applies
@@ -715,4 +818,3 @@ mod tests {
         assert!(store.stats().1[0].1 < 10_000);
     }
 }
-

@@ -6,6 +6,7 @@ import { refreshKnownApps } from "../lib/apps";
 import { revealItemInDir } from "../lib/host";
 import {
   connectionSummary,
+  entryKey,
   exportAlerts,
   exportConnections,
   searchHistory,
@@ -46,15 +47,20 @@ export function History() {
   const filter = (): HistoryFilter => ({ text: text(), kind: kind(), from: from(), to: to() });
   // a newer search wins over a slower older one
   let generation = 0;
+  // rows the engine sent, repeats included, which is where the next page starts
+  let loaded = 0;
 
   const load = async (append: boolean) => {
     const mine = ++generation;
     setLoading(true);
     setError("");
     try {
-      const page = await searchHistory(filter(), append ? entries().length : 0);
+      const page = await searchHistory(filter(), append ? loaded : 0);
       if (mine !== generation) return;
-      setEntries((current) => (append ? current.concat(page.entries) : page.entries));
+      loaded = (append ? loaded : 0) + page.entries.length;
+      const shown = new Set(append ? entries().map(entryKey) : []);
+      const fresh = page.entries.filter((entry) => !shown.has(entryKey(entry)));
+      setEntries((current) => (append ? current.concat(fresh) : fresh));
       setMore(page.more);
     } catch (reason) {
       if (mine === generation) setError(String(reason));

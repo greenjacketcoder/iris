@@ -320,9 +320,13 @@ the mode is Ask or Lockdown, blocking comes back then.
   It is on by default; turn it off or clear it in Settings, History. Repeated
   connections to the same place share an entry until 10 minutes pass without
   one. After 500 new entries in an hour, an app's further connections are only
-  counted. The log can fill at most a quarter of the database cap. Iris checks
-  once a second and lists up to 64 connections per process, so very short ones
-  can be missed.
+  counted. The log is kept to about a quarter of the database cap, and when the
+  database is full its oldest entries go before any other history. Iris checks
+  once a second, so very short connections can be missed. It follows up to 64
+  connections per process, so for a process with more, the log's data and counts
+  are partial. A connection is incoming when something on this PC listens on
+  its port. If the listener closed before Iris saw it, the connection shows as
+  outgoing.
 - **Diagnostics**: Settings shows the database size, row counts and the end of
   the engine log, and copies them for a bug report with user names, profile
   paths and host names taken out. Nothing is sent anywhere.

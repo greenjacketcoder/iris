@@ -26,9 +26,11 @@ it("lists connections and traffic, loads more, and exports the connections it sh
   vi.mocked(invoke).mockImplementation(async (name: string, args?: unknown) => {
     if (name === "save_download") return "C:\\Downloads\\iris-connections.csv";
     if (name !== "search_history") return undefined;
+    // the connection was used again, so it comes back on the second page too
+    const again = { connection: { ...connection.connection, count: 2 } };
     const { offset, kind } = (args as { query: { offset: number; kind: string | null } }).query;
     if (kind) return { entries: [connection], more: false };
-    return offset === 0 ? { entries: [connection], more: true } : { entries: [traffic], more: false };
+    return offset === 0 ? { entries: [connection], more: true } : { entries: [again, traffic], more: true };
   });
   document.body.append(host);
   dispose = render(History, host);
@@ -40,6 +42,12 @@ it("lists connections and traffic, loads more, and exports the connections it sh
   button("Load more").click();
   await vi.waitFor(() => expect(texts()).toHaveLength(2));
   expect(texts()[1]).toContain("Sent 1.0 KiB to cdn.example.com and received 2.0 KiB");
+  button("Load more").click();
+  await vi.waitFor(() =>
+    expect(vi.mocked(invoke)).toHaveBeenLastCalledWith("search_history", { query: expect.objectContaining({ offset: 3 }) }),
+  );
+  await vi.waitFor(() => expect(button("Load more")).toBeDefined());
+  expect(texts()).toHaveLength(2);
 
   expect(button("Export alerts")).toBeDefined();
   button("Connections").click();

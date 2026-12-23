@@ -13,9 +13,8 @@
 use super::{direction_name, protocol_name, HostRows, Store};
 use iris_core::{is_loopback, AppId, ByteCounts, Conn, ConnState, Direction, Endpoint, Granularity, LoggedConnection, Protocol, StatsTick};
 use rusqlite::{params, Connection};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::net::IpAddr;
-use std::sync::Arc;
 
 const GAP_MS: u64 = 10 * 60_000;
 const ROWS_PER_APP_HOUR: u32 = 500;
@@ -57,28 +56,17 @@ struct SocketId {
 }
 
 struct Socket {
-    row: Arc<RowKey>,
+    row: i64,
     seen_ms: u64,
 }
 
-#[derive(PartialEq, Eq, Hash)]
-struct RowKey {
+struct Row {
     app: AppId,
     direction: Direction,
-    /// none for the row that counts what is past the hourly limit
-    place: Option<Place>,
-}
-
-#[derive(PartialEq, Eq, Hash)]
-struct Place {
-    addr: IpAddr,
-    host: Option<String>,
-    /// the port that names the service: the far one going out, this PC's coming in
-    port: u16,
-}
-
-struct Row {
-    id: i64,
+    /// the address and the port that names the service: the far one going out,
+    /// this PC's coming in. none for the row that counts what is past the
+    /// hourly limit
+    place: Option<(IpAddr, u16)>,
     /// the name, which can arrive a moment after the connection opens
     host: Option<String>,
     remote_port: u16,
@@ -93,6 +81,15 @@ struct Row {
 }
 
 impl Row {
+    /// whether one more connection belongs on this row. different names on one
+    /// address (a shared server) are different places; a missing name is not
+    fn takes(&self, app: &AppId, conn: &Conn, place: Option<(IpAddr, u16)>) -> bool {
+        self.place == place
+            && self.direction == conn.direction
+            && self.app == *app
+            && (self.host.is_none() || conn.host.is_none() || self.host == conn.host)
+    }
+
     fn idle(&self, now: u64) -> bool {
         now.saturating_sub(self.last_ms) >= GAP_MS
     }
@@ -109,7 +106,8 @@ pub(super) struct ConnectionLog {
     /// the next row's id; 0 until the last one saved has been read
     next_id: i64,
     open: HashMap<SocketId, Socket>,
-    rows: HashMap<Arc<RowKey>, Row>,
+    /// the rows held, by id
+    rows: BTreeMap<i64, Row>,
     hour: u64,
     /// rows each app started this hour
     started: HashMap<AppId, u32>,
@@ -122,17 +120,16 @@ impl ConnectionLog {
 
     pub(super) fn write(&self, conn: &Connection, rows: HostRows, now: u64) -> rusqlite::Result<()> {
         let mut statement = conn.prepare_cached(UPSERT)?;
-        for (key, row) in self.rows.iter().filter(|(_, row)| row.due(rows, now)) {
-            let place = key.place.as_ref();
+        for (id, row) in self.rows.iter().filter(|(_, row)| row.due(rows, now)) {
             statement.execute(params![
-                row.id,
-                key.app.as_str(),
+                id,
+                row.app.as_str(),
                 row.host,
-                place.map_or_else(String::new, |place| place.addr.to_string()),
+                row.place.map_or_else(String::new, |(addr, _)| addr.to_string()),
                 row.remote_port,
-                place.filter(|_| key.direction == Direction::Inbound).map(|place| place.port),
+                row.place.filter(|_| row.direction == Direction::Inbound).map(|(_, port)| port),
                 protocol_name(row.protocol),
-                direction_name(key.direction),
+                direction_name(row.direction),
                 row.country,
                 row.first_ms as i64,
                 row.last_ms as i64,
@@ -175,17 +172,17 @@ impl ConnectionLog {
                         remote_port: conn.remote.port,
                         local_port: conn.local_port,
                     };
-                    let known = self.open.get(&id).map(|socket| socket.row.clone()).filter(|key| self.rows.contains_key(key));
-                    let key = match known {
-                        Some(key) => key,
+                    let known = self.open.get(&id).map(|socket| socket.row).filter(|row| self.rows.contains_key(row));
+                    let row_id = match known {
+                        Some(row) => row,
                         // an attempt nothing answered is not a connection
                         None if conn.state == ConnState::Active || conn.rate_recv > 0 => self.start(&app.app, conn, now, &country),
                         None => continue,
                     };
-                    if let Some(row) = self.rows.get_mut(&key) {
+                    if let Some(row) = self.rows.get_mut(&row_id) {
                         row.last_ms = row.last_ms.max(now);
                         row.changed = true;
-                        if row.host.is_none() && key.place.is_some() {
+                        if row.host.is_none() && row.place.is_some() {
                             row.host.clone_from(&conn.host);
                         }
                         let pair = (conn.remote.addr, conn.local_port);
@@ -194,7 +191,7 @@ impl ConnectionLog {
                             row.bytes.add(ByteCounts { sent: conn.rate_sent, recv: conn.rate_recv });
                         }
                     }
-                    self.open.insert(id, Socket { row: key, seen_ms: now });
+                    self.open.insert(id, Socket { row: row_id, seen_ms: now });
                 }
             }
         }
@@ -202,46 +199,42 @@ impl ConnectionLog {
     }
 
     /// count a new connection on its row, starting the row if none is held
-    fn start(&mut self, app: &AppId, conn: &Conn, now: u64, country: impl Fn(IpAddr) -> Option<String>) -> Arc<RowKey> {
+    fn start(&mut self, app: &AppId, conn: &Conn, now: u64, country: impl Fn(IpAddr) -> Option<String>) -> i64 {
         let port = match conn.direction {
             Direction::Outbound => conn.remote.port,
             Direction::Inbound => conn.local_port,
         };
-        let place = Place { addr: conn.remote.addr, host: conn.host.clone(), port };
-        let mut key = RowKey { app: app.clone(), direction: conn.direction, place: Some(place) };
-        if !self.rows.contains_key(&key) {
+        let held = |rows: &BTreeMap<i64, Row>, place| rows.iter().rev().find(|(_, row)| row.takes(app, conn, place)).map(|(id, _)| *id);
+        let mut place = Some((conn.remote.addr, port));
+        let mut found = held(&self.rows, place);
+        if found.is_none() {
             let started = self.started.entry(app.clone()).or_default();
             if *started < ROWS_PER_APP_HOUR {
                 *started += 1;
             } else {
-                key.place = None;
+                place = None;
+                found = held(&self.rows, None);
             }
         }
-        let key = match self.rows.get_key_value(&key) {
-            Some((held, _)) => held.clone(),
-            None => Arc::new(key),
-        };
-        let next_id = &mut self.next_id;
-        let row = self.rows.entry(key.clone()).or_insert_with(|| {
-            let id = *next_id;
-            *next_id += 1;
-            let listed = key.place.is_some();
-            Row {
-                id,
-                host: None,
-                remote_port: if listed { conn.remote.port } else { 0 },
-                protocol: conn.remote.protocol,
-                country: listed.then(|| country(conn.remote.addr)).flatten(),
-                first_ms: now,
-                last_ms: now,
-                count: 0,
-                bytes: ByteCounts::default(),
-                stored: false,
-                changed: true,
-            }
+        let id = found.unwrap_or(self.next_id);
+        self.next_id = self.next_id.max(id + 1);
+        let row = self.rows.entry(id).or_insert_with(|| Row {
+            app: app.clone(),
+            direction: conn.direction,
+            place,
+            host: None,
+            remote_port: place.map_or(0, |_| conn.remote.port),
+            protocol: conn.remote.protocol,
+            country: place.and_then(|(addr, _)| country(addr)),
+            first_ms: now,
+            last_ms: now,
+            count: 0,
+            bytes: ByteCounts::default(),
+            stored: false,
+            changed: true,
         });
         row.count += 1;
-        key
+        id
     }
 }
 
@@ -430,6 +423,19 @@ mod tests {
         let rows = logged(&store);
         assert_eq!(rows.len(), 5);
         assert_eq!((rows[0].first_ms, rows[0].count), (25 * MINUTE + 1_000, 1));
+    }
+
+    #[test]
+    fn a_name_learned_late_shares_the_row_but_two_names_on_one_address_do_not() {
+        let mut store = Store::open_in_memory().unwrap();
+        let named = |host: Option<&str>, local_port| Conn { host: host.map(Into::into), ..conn("203.0.113.7", 443, local_port) };
+        at(&mut store, 1_000, vec![named(None, 50_000)]);
+        at(&mut store, 2_000, vec![named(Some("a.example.com"), 50_000), named(Some("a.example.com"), 50_001)]);
+        // the name can also be missing later on
+        at(&mut store, 3_000, vec![named(None, 50_002)]);
+        at(&mut store, 4_000, vec![named(Some("b.example.com"), 50_003)]);
+        let rows: Vec<_> = logged(&store).into_iter().map(|row| (row.host.unwrap(), row.count)).collect();
+        assert_eq!(rows, [("b.example.com".to_string(), 1), ("a.example.com".to_string(), 3)]);
     }
 
     #[test]

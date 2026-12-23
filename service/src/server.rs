@@ -645,14 +645,18 @@ async fn handle(
                     }
                     ClientMessage::SearchHistory { req, query } => {
                         let store = store.clone();
-                        // the store lock is let go between the logs, so the
+                        // the store lock is let go between the reads, so the
                         // tick and alert writers can run in the gaps
                         let page = tokio::task::spawn_blocking(move || {
                             let lock = || store.lock().unwrap_or_else(|e| e.into_inner());
                             let mut search = iris_store::HistorySearch::new(&query);
                             search.resolve_names(&lock());
                             for kind in search.kinds() {
-                                search.read(&lock(), kind);
+                                // a lock is not handed on in turn, so without a
+                                // pause this loop would mostly take it back
+                                while search.read(&lock(), kind) {
+                                    std::thread::sleep(std::time::Duration::from_millis(1));
+                                }
                             }
                             search.finish()
                         })
