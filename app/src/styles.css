@@ -470,6 +470,9 @@ html {
   color: var(--text);
   animation: fade-in var(--t-slow) var(--ease);
 }
+.install-banner.offer {
+  flex-wrap: wrap;
+}
 .install-banner svg {
   width: 16px;
   height: 16px;
@@ -1493,6 +1496,13 @@ html {
 }
 .set-row + .set-row.set-warning {
   border-top: 1px solid var(--danger-line);
+}
+/* restore internet: the question and its outcome sit on their own line under the buttons */
+.set-row.sub.set-warning.restore {
+  margin: 0;
+}
+.restore {
+  flex: 1 0 100%;
 }
 .set-row.set-warning .set-desc {
   color: var(--text);

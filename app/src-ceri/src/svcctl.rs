@@ -22,6 +22,41 @@ pub async fn reset_outbound() -> Result<(), String> {
     crate::elevate::run_engine(vec!["--reset-outbound".into()]).await
 }
 
+/// stop the engine and lift every iris block and cap; the service, rules and
+/// mode stay, so its next start enforces them again. never touches the engine
+/// connection, which is down when this is needed
+pub async fn restore_internet() -> Result<(), String> {
+    crate::elevate::run_engine(vec!["--clear-firewall".into()]).await.map_err(restore_failure)
+}
+
+/// the user may be offline and stuck, so say what state they are left in
+fn restore_failure(error: String) -> String {
+    if error == crate::elevate::DECLINED {
+        return format!("{error}, so nothing was changed.");
+    }
+    format!("Iris could not finish lifting its blocks, so some may still apply. Try again. Details: {error}.")
+}
+
 pub async fn uninstall_service() -> Result<(), String> {
     crate::elevate::run_engine(vec!["--uninstall".into()]).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::restore_failure;
+
+    #[test]
+    fn a_declined_restore_says_nothing_changed() {
+        assert_eq!(
+            restore_failure(crate::elevate::DECLINED.into()),
+            "Windows approval was declined, so nothing was changed."
+        );
+    }
+
+    #[test]
+    fn a_failed_restore_says_blocks_may_remain_and_why() {
+        let message = restore_failure("the engine reported failure (exit code 1)".into());
+        assert!(message.contains("some may still apply"), "{message}");
+        assert!(message.contains("exit code 1"), "{message}");
+    }
 }

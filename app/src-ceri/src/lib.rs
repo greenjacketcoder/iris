@@ -165,6 +165,7 @@ const MAIN_COMMANDS: &[&str] = &[
     "install_service",
     "uninstall_service",
     "reset_outbound",
+    "restore_internet",
     "rule_add",
     "rule_remove",
     "rule_set_enabled",
@@ -507,6 +508,7 @@ fn commands(app: ceri::App) -> ceri::App {
         .blocking_json_command("install_service", ceri::command!(|| wait(svcctl::install_service())))
         .blocking_json_command("uninstall_service", ceri::command!(|| wait(svcctl::uninstall_service())))
         .blocking_json_command("reset_outbound", ceri::command!(|| wait(svcctl::reset_outbound())))
+        .blocking_json_command("restore_internet", ceri::command!(|| wait(svcctl::restore_internet())))
         .blocking_json_command(
             "rule_add",
             ceri::command!(

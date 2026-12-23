@@ -177,15 +177,19 @@ without an Allow is held until you answer its card, so switching on a fresh
 install blocks everything, DNS included.
 
 **If the network does get cut off**, switch the mode back to Notify from the
-tray menu, or remove every Iris filter from an administrator PowerShell:
+tray menu. If the engine is not running, select **Restore internet** on the
+banner or in Settings, Engine, and approve the Windows prompt. You can also do
+the same from an administrator PowerShell:
 
 ```powershell
 & "C:\Program Files\Iris\engine\iris-engine.exe" --clear-firewall
 ```
 
-This also stops the engine, so nothing is blocked or recorded until it runs
-again. Your rules and mode are kept and apply again after the next restart, or
-when you run `Start-Service IrisEngine` from an administrator PowerShell.
+Both lift every Iris block and speed limit and stop the engine, so nothing is
+blocked or recorded until it runs again. Your rules and mode are kept and apply
+again after the next restart, or when you select **Install service** on the
+banner or run `Start-Service IrisEngine` from an administrator PowerShell. If
+the mode is Ask or Lockdown, blocking comes back then.
 
 ## What you get
 

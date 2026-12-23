@@ -2,6 +2,7 @@ import { createEffect, createSignal, For, onMount, Show } from "solid-js";
 import { invoke } from "../lib/host";
 import { logUnlessOffline } from "../lib/errors";
 import { Icon } from "../components/Icon";
+import { RestoreInternet } from "../components/RestoreInternet";
 import { QuietLocalhost } from "./QuietLocalhost";
 import { CardTiming } from "./CardTiming";
 import { Diagnostics, HistorySettings } from "./HistorySettings";
@@ -508,6 +509,7 @@ export function Settings() {
           >
             {busy() === "uninstall" ? "Removing…" : "Uninstall"}
           </button>
+          <RestoreInternet startLabel="Install / repair" />
           <Show when={svcMsg()}>
             <span class="set-msg">{svcMsg()}</span>
           </Show>

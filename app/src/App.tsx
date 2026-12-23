@@ -19,6 +19,7 @@ import { Plugins } from "./tabs/Plugins";
 import { Settings } from "./tabs/Settings";
 import { PanelView } from "./components/PanelView";
 import { DrillPanel } from "./components/DrillPanel";
+import { RestoreInternet } from "./components/RestoreInternet";
 import { closeDrill } from "./lib/drill";
 import { panelPlugins, refreshPlugins } from "./lib/plugins";
 
@@ -214,15 +215,17 @@ export function App() {
       </nav>
 
       <Show when={offerInstall()}>
-        <div class="install-banner">
+        <div class="install-banner offer">
           <Icon name="shield" />
-          <span>
+          <span class="grow">
             {installError() ?? offer()?.message}
           </span>
-          <span class="grow" />
           <button class="btn" onClick={installService} disabled={installing()}>
             {installing() ? "Installing…" : "Install service"}
           </button>
+          <Show when={!engine.online()}>
+            <RestoreInternet startLabel="Install service" />
+          </Show>
         </div>
       </Show>
 
