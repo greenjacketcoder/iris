@@ -18,7 +18,7 @@ All notable changes to this project are documented here. The format follows
 - A connection is shown as incoming only when something on this PC listens on its port. Iris used to compare the two port numbers, which could get torrents, games and local tools wrong. The first-connection alerts use the same direction, and the suspicious port and beaconing checks, which look only at outgoing connections, now cover the ones that were mislabelled.
 - A connection's speed in Activity no longer includes UDP traffic the app sends to the same address through the same port, as Remote Desktop does. The app's own totals are the same.
 - Declining a Windows approval prompt now says so, and other failures to start the engine as administrator give the cause. Both used to show the same message.
-- `iris-engine --clear-firewall` reports a failure if the engine did not stop, because it could block again.
+- After `iris-engine --clear-firewall`, a crashed engine no longer comes back by itself seconds later and blocks again. It stays off until you start it or restart Windows, and then recovers from crashes as before. The command reports a failure if the engine did not stop.
 - The engine saves each minute of usage and last-seen times together, so it writes to the disk less often. If the engine crashes, up to the last minute of app traffic can be missing, along with sites first contacted in that minute.
 - If saving usage fails, the engine keeps the numbers and tries again for up to a minute instead of dropping them at once.
 - The engine does less work for each network event it counts. The totals it records are the same.
