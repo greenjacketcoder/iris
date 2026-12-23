@@ -86,7 +86,8 @@ export function Usage() {
   onMount(() => void refreshKnownApps());
   const [span, setSpan] = persisted<Span>("usage.span", "day");
   const [compare, setCompare] = createSignal(false);
-  const period = createMemo(() => ({ span: span(), online: engine.online(), now: Date.now() }));
+  const [retries, setRetries] = createSignal(0);
+  const period = createMemo(() => ({ span: span(), online: engine.online(), retries: retries(), now: Date.now() }));
 
   // key on the engine's online state too, so history loads once the service
   // connects even if this tab was opened during startup
@@ -278,7 +279,7 @@ export function Usage() {
           {(direction) => (
             <div class="tile">
               <div class="k">{direction === down ? "Downloaded" : "Uploaded"}</div>
-              <div class="v">{bytes(direction().total)}</div>
+              <div class="v">{totals.loading || loadError() ? "–" : bytes(direction().total)}</div>
               <Show when={direction().leader}>
                 {(leader) => <div class="sub leader" title={leader().app}>{direction().share}% · {appName(leader().app)}</div>}
               </Show>
@@ -325,6 +326,9 @@ export function Usage() {
                 ? "The engine couldn't return usage history. It may be offline, or the history store is unavailable."
                 : `Iris keeps a rolling record of how much each app sends and receives. This ${span()}'s totals show up here once traffic is recorded.`}
             </p>
+            <Show when={loadError() && !totals.loading}>
+              <button class="btn" onClick={() => setRetries((n) => n + 1)}>Retry</button>
+            </Show>
           </div>
         }
       >

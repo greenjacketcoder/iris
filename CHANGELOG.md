@@ -11,6 +11,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 - The data plan shows how far over the cap you are, such as 125% used. It used to stop at 100%.
+- If Iris cannot load usage history, Usage shows no totals instead of 0 B and offers a retry.
 
 ## [0.6.1] - 2026-12-23
 
