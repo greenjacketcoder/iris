@@ -5,7 +5,7 @@
 //! that stops connecting enters a grace window (shown red) before it is dropped.
 
 use iris_core::{
-    Aggregator, AppId, AppSample, ByteCounts, Conn, FirewallMode, Flushed, HostUsage, ProcSample, StatsTick,
+    Aggregator, AppId, AppSample, ByteCounts, Conn, FirewallMode, Flushed, HostUsage, ProcSample, Protocol, StatsTick,
 };
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -107,7 +107,9 @@ impl Tracker {
     }
 
     /// Apply rates to the tick's owned sockets before building the host and
-    /// app summaries, so the rate index can be freed first.
+    /// app summaries, so the rate index can be freed first. every listed
+    /// socket is TCP, so UDP through the same port (as in Remote Desktop) is
+    /// not its traffic.
     fn apply_rates(sockets: &mut Snapshot<&str>, remotes: &[iris_core::RemoteBytes]) {
         if remotes.is_empty() || sockets.is_empty() {
             return;
@@ -118,6 +120,7 @@ impl Tracker {
         let rates = (remotes.len() > 4).then(|| {
             remotes
                 .iter()
+                .filter(|r| r.protocol == Protocol::Tcp)
                 .map(|r| ((r.remote, r.local_port), r.rate))
                 .collect::<HashMap<_, _>>()
         });
@@ -127,7 +130,7 @@ impl Tracker {
             } else {
                 remotes
                     .iter()
-                    .rfind(|r| r.local_port == conn.local_port && r.remote == conn.remote.addr)
+                    .rfind(|r| r.protocol == Protocol::Tcp && r.local_port == conn.local_port && r.remote == conn.remote.addr)
                     .map(|r| r.rate)
             };
             if let Some(rate) = rate {
@@ -337,7 +340,7 @@ struct AppAcc {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use iris_core::{ConnState, Direction, Endpoint, Protocol};
+    use iris_core::{ConnState, Direction, Endpoint};
 
     #[test]
     fn socket_rates_use_the_last_address_and_local_port_match() {
@@ -353,18 +356,25 @@ mod tests {
             rate_recv: 13,
         };
         // Exercise both the small scan and indexed lookup on the same keys.
-        for count in [0, 1, 4, 5] {
+        for count in [0, 1, 3, 4, 5] {
             let conns = vec![socket(addr, 51000), socket(other, 51000), socket(addr, 51001)];
             let mut sockets = Snapshot::from([(7, ("fixture", conns))]);
-            let rows: Vec<_> = (0..count)
+            let mut rows: Vec<_> = (0..count)
                 .map(|i| iris_core::RemoteBytes {
                     path: format!("app-{i}"),
                     remote: addr,
                     local_port: 51000,
+                    protocol: Protocol::Tcp,
                     bytes: ByteCounts::default(),
                     rate: ByteCounts { sent: i + 1, recv: i + 2 },
                 })
                 .collect();
+            // UDP through the same port to the same address is another flow
+            rows.extend(rows.last().cloned().map(|row| iris_core::RemoteBytes {
+                protocol: Protocol::Udp,
+                rate: ByteCounts { sent: 900, recv: 900 },
+                ..row
+            }));
             Tracker::apply_rates(&mut sockets, &rows);
             let actual: Vec<_> = sockets[&7].1.iter().map(|c| (c.rate_sent, c.rate_recv)).collect();
             let matched = if count == 0 { (11, 13) } else { (count, count + 1) };
@@ -469,7 +479,7 @@ mod tests {
             (8, ("fixture".to_owned(), vec![conn(64, Some("a.example"))])),
         ]);
         let addr = snapshot[&8].1[0].remote.addr;
-        lock_agg(&agg).record_remote("fixture", addr, 51064, 13, 17);
+        lock_agg(&agg).record_remote("fixture", addr, 51064, Protocol::Tcp, 13, 17);
         let busy = tracker.tick_from_snapshot(0, snapshot);
         let usage = tracker.take_host_usage();
         assert_eq!(usage.len(), 1);
@@ -492,7 +502,7 @@ mod tests {
         for n in [4usize, 5] {
             for (i, &id) in [3u8, 3, 5, 65, 66][..n].iter().enumerate() {
                 let addr = std::net::Ipv4Addr::new(192, 0, 2, id).into();
-                lock_agg(&agg).record_remote("fixture", addr, 52000 + i as u16, 1, 2);
+                lock_agg(&agg).record_remote("fixture", addr, 52000 + i as u16, Protocol::Tcp, 1, 2);
             }
             tracker.tick_from_snapshot(2_000 + n as u64, Snapshot::new());
             let mut rows = tracker.take_host_usage();
@@ -506,7 +516,7 @@ mod tests {
         }
 
         // A consumer that skips a tick must not receive stale usage later.
-        lock_agg(&agg).record_remote("fixture", addr, 51064, 13, 17);
+        lock_agg(&agg).record_remote("fixture", addr, 51064, Protocol::Tcp, 13, 17);
         tracker.tick_from_snapshot(3_000, Snapshot::new());
         let expired = tracker.tick_from_snapshot(4_001, Snapshot::new());
         assert!(tracker.take_host_usage().is_empty());

@@ -10,8 +10,11 @@ All notable changes to this project are documented here. The format follows
 - Restore internet, in Settings and on the banner shown when the engine is not running, stops the engine and lifts every Iris block and speed limit after you confirm and approve the Windows prompt. Your rules and mode are kept and apply again when the engine next starts.
 - A process's details in Activity show when Iris first saw the app, and the product name and version its file states. Iris reads the file only when you open the details, and only from fixed drives.
 - For Node, Python and Java, the details name the script and its folder, such as server.js in shop-api. The arguments are never shown, and nothing from the command line is stored, logged or exported.
+- A connection log saves the TCP connections each app makes outside this PC: host or address, port, direction, country, start and end time, and data. It is on by default, stays on this PC, and follows the same retention and database size limits as the rest of History. Turn it off or clear it in Settings, History.
+- History also searches the connection log and the data saved for each app and host, by app, path, host or address and by date. Connections export to CSV.
 
 ### Changed
+- A connection's speed in Activity no longer includes UDP traffic the app sends to the same address through the same port, as Remote Desktop does. The app's own totals are the same.
 - Declining a Windows approval prompt now says so, and other failures to start the engine as administrator give the cause. Both used to show the same message.
 - `iris-engine --clear-firewall` reports a failure if the engine did not stop, because it could block again.
 - The engine saves each minute of usage and last-seen times together, so it writes to the disk less often. If the engine crashes, up to the last minute of app traffic can be missing, along with sites first contacted in that minute.

@@ -5,8 +5,12 @@ import { alertRow, blockedSummary, dnsSummary } from "../lib/alerts";
 import { refreshKnownApps } from "../lib/apps";
 import { revealItemInDir } from "../lib/host";
 import {
+  connectionSummary,
   exportAlerts,
+  exportConnections,
   searchHistory,
+  trafficSummary,
+  when,
   type HistoryEntry,
   type HistoryFilter,
   type HistoryKind,
@@ -17,6 +21,8 @@ const KINDS: { id: HistoryKind | null; label: string }[] = [
   { id: "alert", label: "Alerts" },
   { id: "blocked", label: "Blocks" },
   { id: "dns", label: "DNS" },
+  { id: "connection", label: "Connections" },
+  { id: "traffic", label: "Traffic" },
 ];
 
 // typing waits this long before the engine is asked
@@ -24,11 +30,9 @@ const SEARCH_DELAY_MS = 250;
 // rows kept on the page; past this, a narrower search beats a longer list
 const MAX_ROWS = 1_000;
 
-const when = (ms: number) =>
-  new Date(ms).toLocaleString([], { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-
-// every stored alert, blocked connection and DNS lookup, searched by the
-// engine a page at a time, newest first
+// every stored alert, blocked connection, DNS lookup and connection, and the
+// saved traffic per app and host, searched by the engine a page at a time,
+// newest first
 export function History() {
   const [text, setText] = createSignal("");
   const [kind, setKind] = createSignal<HistoryKind | null>(null);
@@ -66,14 +70,18 @@ export function History() {
     }),
   );
 
+  const connections = () => kind() === "connection";
   const [exporting, setExporting] = createSignal(false);
   const exportCsv = async () => {
     setExporting(true);
     setNote("");
     setError("");
     try {
-      const { path, count } = await exportAlerts(filter());
-      setNote(`Saved ${count.toLocaleString()} ${count === 1 ? "alert" : "alerts"} to ${path}.`);
+      const noun = connections() ? "connection" : "alert";
+      const saved = connections() ? await exportConnections(filter()) : { ...(await exportAlerts(filter())), more: false };
+      const { path, count } = saved;
+      const left = saved.more ? " Older ones were left out; pick earlier dates to save them." : "";
+      setNote(`Saved ${count.toLocaleString()} ${count === 1 ? noun : `${noun}s`} to ${path}.${left}`);
       await revealItemInDir(path);
     } catch (reason) {
       setError(String(reason));
@@ -89,6 +97,14 @@ export function History() {
     if ("dns" in entry) {
       const d = entry.dns;
       return <AlertRow app={d.app} label="DNS lookup" icon="globe" text={dnsSummary(d)} time={when(d.last_ms)} />;
+    }
+    if ("connection" in entry) {
+      const c = entry.connection;
+      return <AlertRow app={c.app} label="Connection" icon="globe" text={connectionSummary(c)} time={when(c.last_ms)} />;
+    }
+    if ("traffic" in entry) {
+      const t = entry.traffic;
+      return <AlertRow app={t.app} label="Traffic" icon="globe" text={trafficSummary(t)} time={when(t.last_ms)} />;
     }
     return <AlertRow {...alertRow(entry.alert)} time={when(entry.alert.at_ms)} />;
   };
@@ -111,8 +127,13 @@ export function History() {
               )}
             </For>
           </div>
-          <button class="btn" onClick={exportCsv} disabled={exporting()} title="Save the matching alerts as CSV in Downloads">
-            <Icon name="download" /> {exporting() ? "Exporting…" : "Export alerts"}
+          <button
+            class="btn"
+            onClick={exportCsv}
+            disabled={exporting()}
+            title={`Save the matching ${connections() ? "connections" : "alerts"} as CSV in Downloads`}
+          >
+            <Icon name="download" /> {exporting() ? "Exporting…" : connections() ? "Export connections" : "Export alerts"}
           </button>
         </div>
       </div>
@@ -164,8 +185,8 @@ export function History() {
               <Icon name="clock" class="glyph" size={44} />
               <h3>{filtered() ? "Nothing matches" : "No history yet"}</h3>
               <p>
-                Alerts, blocked connections and DNS lookups are kept here for as long as Settings says, 90 days unless
-                you change it.
+                Alerts, blocked connections, DNS lookups and connections are kept here for as long as Settings says, 90
+                days unless you change it. Traffic is kept for 45 days.
               </p>
             </div>
           </Show>

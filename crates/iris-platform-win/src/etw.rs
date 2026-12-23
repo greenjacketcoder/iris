@@ -6,7 +6,7 @@ use ferrisetw::provider::{EventFilter, Provider};
 use ferrisetw::schema_locator::SchemaLocator;
 use ferrisetw::trace::{TraceProperties, UserTrace};
 use ferrisetw::EventRecord;
-use iris_core::{AdapterKind, Aggregator};
+use iris_core::{AdapterKind, Aggregator, Protocol};
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -46,6 +46,14 @@ fn direction(event_id: u16) -> Option<Dir> {
         10 | 26 | 42 | 58 => Some(Dir::Sent),
         11 | 27 | 43 | 59 => Some(Dir::Recv),
         _ => None,
+    }
+}
+
+/// the protocol behind an event [`direction`] knows
+fn protocol(event_id: u16) -> Protocol {
+    match event_id {
+        42 | 43 | 58 | 59 => Protocol::Udp,
+        _ => Protocol::Tcp,
     }
 }
 
@@ -304,7 +312,7 @@ fn on_net_event(
     if let Ok(mut a) = agg.lock() {
         a.record(pid, &path, None, kind, sent, recv);
         if let Some(remote) = remote.filter(|remote| !remote.is_loopback()) {
-            a.record_remote(&path, remote, local_port, sent, recv);
+            a.record_remote(&path, remote, local_port, protocol(record.event_id()), sent, recv);
         }
     }
 }

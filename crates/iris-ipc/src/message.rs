@@ -335,7 +335,7 @@ pub enum ClientMessage {
         entry: String,
         blocked: bool,
     },
-    /// one page of the alert, blocked and DNS logs. read-only
+    /// one page of the logs and the saved traffic per host. read-only
     SearchHistory {
         req: u64,
         query: HistoryQuery,
@@ -343,8 +343,8 @@ pub enum ClientMessage {
     GetRetention {
         req: u64,
     },
-    /// how long history is kept and how large it may grow. privileged,
-    /// since a shorter time deletes history
+    /// how long history is kept, how large it may grow and whether connections
+    /// are logged. privileged, since a shorter time deletes history
     SetRetention {
         req: u64,
         retention: Retention,
@@ -369,6 +369,10 @@ pub enum ClientMessage {
     HostNames {
         req: u64,
         addrs: Vec<IpAddr>,
+    },
+    /// delete the whole connection log. privileged like [`Self::SetRetention`]
+    ClearConnectionLog {
+        req: u64,
     },
 }
 

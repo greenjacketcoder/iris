@@ -7,6 +7,12 @@ pub fn now_ms() -> u64 {
         .map_or(0, |elapsed| elapsed.as_millis() as u64)
 }
 
+/// this PC's own loopback, IPv4-mapped forms included. LAN, link-local and
+/// multicast addresses are elsewhere, so they never count
+pub fn is_loopback(addr: std::net::IpAddr) -> bool {
+    addr.to_canonical().is_loopback()
+}
+
 /// `text` as a NUL-terminated UTF-16 string, for Win32 calls
 pub fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()

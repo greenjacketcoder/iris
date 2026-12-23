@@ -15,6 +15,7 @@ use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::Path;
 
+mod connections;
 mod history;
 pub use history::HistorySearch;
 
@@ -196,7 +197,7 @@ CREATE TABLE IF NOT EXISTS settings (
 const HOST_USAGE_LIMIT: i64 = 500;
 
 /// bump when the schema changes; drives the migration ladder in [`Store::migrate`]
-const SCHEMA_VERSION: i64 = 14;
+const SCHEMA_VERSION: i64 = 15;
 
 const USAGE_UPSERT: &str = "INSERT INTO usage(path, bucket, sent, recv) VALUES (?1, ?2, ?3, ?4)
      ON CONFLICT(path, bucket) DO UPDATE SET sent = sent + ?3, recv = recv + ?4";
@@ -210,6 +211,7 @@ const HOST_USAGE_UPSERT: &str =
 pub struct Store {
     conn: Connection,
     unwritten: RefCell<Unwritten>,
+    connections: RefCell<connections::ConnectionLog>,
     /// per app, the last_seen and name the inventory row was last known to
     /// hold, so an online app needs no read each tick between its once-a-minute
     /// writes. dropped for an app whose row is written or deleted elsewhere
@@ -432,6 +434,7 @@ impl Store {
         let store = Store {
             conn,
             unwritten: RefCell::default(),
+            connections: RefCell::default(),
             seen: RefCell::default(),
         };
         store.migrate()?;
@@ -451,6 +454,7 @@ impl Store {
     /// skip the full integrity check
     pub fn close(&self) {
         self.write_unwritten();
+        self.write_connections();
         if let Some(path) = self.conn.path().filter(|path| !path.is_empty()) {
             let _ = std::fs::remove_file(running_marker(Path::new(path)));
         }
@@ -465,6 +469,7 @@ impl Store {
         let store = Store {
             conn: Connection::open_in_memory()?,
             unwritten: RefCell::default(),
+            connections: RefCell::default(),
             seen: RefCell::default(),
         };
         store.migrate()?;
@@ -567,6 +572,9 @@ impl Store {
         }
         if version < 14 {
             self.conn.execute_batch(SCHEMA_V14_HISTORY)?;
+        }
+        if version < 15 {
+            self.conn.execute_batch(connections::SCHEMA_V15_CONNECTIONS)?;
         }
         if version < SCHEMA_VERSION {
             self.conn
@@ -699,6 +707,7 @@ impl Store {
                 let next = unwritten.minute + Granularity::Minute.width_ms() as i64;
                 if minute != unwritten.minute && minute != next {
                     *unwritten = Unwritten::default();
+                    *self.connections.get_mut() = connections::ConnectionLog::default();
                 }
                 Vec::new()
             }
@@ -715,6 +724,7 @@ impl Store {
         let ended = unwritten.minute != minute;
         let hour = Granularity::Hour.bucket_start(minute as u64) as i64;
         let hosts = if hour == unwritten.hour { HostRows::New } else { HostRows::All };
+        let connections = self.connections.get_mut();
         let seen = self.seen.get_mut();
         // refresh every online app with the minute's own write, or each keeps
         // to the second it was first seen at and commits alone
@@ -731,10 +741,11 @@ impl Store {
             .filter(|a| a.online && !seen_recently(seen, a, stale_before))
             .peekable();
         let flush = ended && !unwritten.is_empty(hosts);
+        let flush_connections = ended && connections.is_due(hosts, tick.at_ms);
         let mut noted: Vec<(String, (i64, Option<String>))> = Vec::new();
 
         let mut fresh = Vec::new();
-        if flush || online.peek().is_some() {
+        if flush || flush_connections || online.peek().is_some() {
             // A tick with only online apps may read before its first write.
             // Reserve the writer up front rather than upgrading a WAL snapshot.
             let transaction = self
@@ -742,6 +753,9 @@ impl Store {
                 .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             if flush {
                 unwritten.write(&transaction, hosts)?;
+            }
+            if flush_connections {
+                connections.write(&transaction, hosts, tick.at_ms)?;
             }
 
             if online.peek().is_some() {
@@ -790,6 +804,7 @@ impl Store {
         seen.extend(noted);
 
         if ended {
+            connections.written(hosts, tick.at_ms);
             unwritten.written(hosts);
             unwritten.minute = minute;
             if hosts == HostRows::All {
@@ -1738,6 +1753,7 @@ impl Store {
 impl Drop for Store {
     fn drop(&mut self) {
         self.write_unwritten();
+        self.write_connections();
     }
 }
 
@@ -2649,7 +2665,7 @@ mod tests {
 
     #[test]
     fn a_version_12_history_gains_triage_with_read_alerts_resolved() {
-        let s = Store { conn: Connection::open_in_memory().unwrap(), unwritten: RefCell::default(), seen: RefCell::default() };
+        let s = Store { conn: Connection::open_in_memory().unwrap(), unwritten: RefCell::default(), connections: RefCell::default(), seen: RefCell::default() };
         s.migrate().unwrap();
         // roll back to v12's alert table, then upgrade again
         s.conn

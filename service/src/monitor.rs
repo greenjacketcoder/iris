@@ -18,7 +18,7 @@ use std::sync::mpsc::{SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use iris_core::now_ms;
+use iris_core::{is_loopback, now_ms};
 
 fn target_name(target: &EnrichTarget) -> String {
     match target {
@@ -806,6 +806,7 @@ fn sample_forever(
                 engine.publish(ServerMessage::Alert(store.insert_alert(&kind, tick.at_ms)));
             }
             store.record_host_usage(tick.at_ms, &host_usage);
+            store.record_connections(&tick, |addr| enrich.registry.country(addr));
             baseline_done = true;
             for app in &tick.apps {
                 if alerting && app.online && fresh_apps.contains(&app.app) {
@@ -1002,15 +1003,6 @@ fn check_quotas(engine: &Engine, rules: &Mutex<RuleStore>, store: &Mutex<Store>,
     for kind in reached {
         let alert = store.insert_alert(&kind, now);
         engine.publish(ServerMessage::Alert(alert));
-    }
-}
-
-/// this PC's own loopback, IPv4-mapped forms included. LAN, link-local and
-/// multicast addresses are elsewhere, so they never count
-fn is_loopback(addr: IpAddr) -> bool {
-    match addr {
-        IpAddr::V4(v4) => v4.is_loopback(),
-        IpAddr::V6(v6) => v6.is_loopback() || v6.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback()),
     }
 }
 
