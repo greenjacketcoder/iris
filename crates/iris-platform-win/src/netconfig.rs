@@ -338,6 +338,8 @@ mod tests {
     #[test]
     fn a_released_hive_is_a_change_to_read_not_the_end_of_the_watch() {
         let mut watch = ProxyWatch::new(|| None).expect("the machine keys open for notify");
+        // any program on this PC can load a hive mid-test, which ends the release
+        watch.hives = RegWatch::open(HKEY_LOCAL_MACHINE, WINHTTP_KEY, false).expect("a quiet key opens for notify");
         release_user_hive();
         assert!(watch.wait(Some(Duration::from_secs(5))), "the release wakes the watch and keeps it going");
         assert_eq!(watch.read().0, "", "nobody at the desktop in this test");
