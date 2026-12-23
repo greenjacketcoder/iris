@@ -311,7 +311,9 @@ the mode is Ask or Lockdown, blocking comes back then.
   update may explain it. Iris looks once an hour, so an alert can come up to an
   hour late. It judges an app only after two weeks of history with at least
   seven active days, and raises each check at most once a week per app, also
-  after a restart. Traffic on your own network, Windows itself and its service
+  after a restart. An app that raised a traffic-spike alert in the past two
+  days gets no second alert for its upload. These alerts can isolate or block the app, or mark it
+  fine. Traffic on your own network, Windows itself and its service
   host are left out. An upload too small, too close to the app's own record, or
   made by a new app is not flagged, nor are connection attempts nobody answers.
 - **Act on an alert**: first-connection, app-changed, traffic-spike and

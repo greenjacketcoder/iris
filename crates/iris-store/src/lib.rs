@@ -2814,6 +2814,7 @@ mod tests {
 
     #[test]
     fn host_traffic_is_folded_app_by_app_over_whole_hours() {
+        use iris_core::{ByteCounts, HostUsage};
         let mut store = Store::open_in_memory().unwrap();
         let hour = Granularity::Hour.width_ms();
         let row = |app: &str, host: &str, sent| HostUsage { app: AppId(app.into()), host: host.into(), bytes: ByteCounts { sent, recv: 1 } };

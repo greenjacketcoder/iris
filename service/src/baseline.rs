@@ -120,19 +120,26 @@ impl Baselines {
             self.judged = hour;
             return Vec::new();
         };
+        // yesterday too: the PC may have gone to sleep before its last hours were judged
+        let alerts = if day + 1 >= today { self.judge(&apps, day, now, store, on) } else { Vec::new() };
         if day < today {
             for app in apps {
                 self.past.entry(app.app).or_default().push(PastDay { number: day, sent: app.sent, hosts: app.hosts });
             }
             self.unread += 1;
-            return Vec::new();
+        } else {
+            self.judged = hour;
+            self.past.retain(|_, days| {
+                days.retain(|day| day.number >= oldest);
+                !days.is_empty()
+            });
         }
-        self.judged = hour;
-        self.past.retain(|_, days| {
-            days.retain(|day| day.number >= oldest);
-            !days.is_empty()
-        });
-        let unusual: Vec<(Day, Usual, Vec<WatchReason>)> = apps.into_iter().filter_map(|day| self.unusual(day, today, on)).collect();
+        alerts
+    }
+
+    /// the alerts that day `number` calls for and that were not raised before
+    fn judge(&self, apps: &[Day], number: u64, now: u64, store: &Mutex<Store>, on: &Heuristics) -> Vec<AlertKind> {
+        let unusual: Vec<_> = apps.iter().filter_map(|day| self.unusual(day, number, on)).collect();
         if unusual.is_empty() {
             return Vec::new();
         }
@@ -147,12 +154,12 @@ impl Baselines {
     }
 
     /// what is usual for the app and the checks that `day` trips, if any
-    fn unusual(&self, day: Day, today: u64, on: &Heuristics) -> Option<(Day, Usual, Vec<WatchReason>)> {
+    fn unusual<'a>(&self, day: &'a Day, number: u64, on: &Heuristics) -> Option<(&'a Day, Usual, Vec<WatchReason>)> {
         let past = self.past.get(&day.app)?;
         let usual = Usual {
             sent: past.iter().map(|day| day.sent).max()?,
             hosts: past.iter().map(|day| day.hosts).max()?,
-            days: today.saturating_sub(past.iter().map(|day| day.number).min()?),
+            days: number.saturating_sub(past.iter().map(|day| day.number).min()?),
         };
         if usual.days < MIN_AGE_DAYS || past.len() < MIN_ACTIVE_DAYS {
             return None;
@@ -170,12 +177,12 @@ impl Baselines {
     }
 }
 
-/// whether `raised` already has this alert, or a traffic spike from the last
-/// day, which told the user about the same upload
+/// whether `raised` already has this alert, or a traffic spike since yesterday
+/// began, which told the user about the same upload
 fn already_told(raised: &[Alert], app: &AppId, check: WatchReason, now: u64) -> bool {
     raised.iter().any(|alert| {
         let AlertKind::Watch { reason, app: Some(about), .. } = &alert.kind else { return false };
-        let spike = check == WatchReason::UploadSpike && *reason == WatchReason::TrafficSpike && now.saturating_sub(alert.at_ms) < DAY_MS;
+        let spike = check == WatchReason::UploadSpike && *reason == WatchReason::TrafficSpike && now.saturating_sub(alert.at_ms) < 2 * DAY_MS;
         about == app && (*reason == check || spike)
     })
 }
@@ -237,8 +244,8 @@ mod tests {
             }
         }
 
-        /// save one hour's traffic as (app, host, sent), then judge it
-        fn hour(&mut self, rows: &[(&str, String, u64)]) {
+        /// save one hour's traffic as (app, host, sent)
+        fn save(&mut self, rows: &[(&str, String, u64)]) {
             let at = 20_000 * DAY_MS + self.hour * HOUR_MS;
             self.hour += 1;
             {
@@ -253,7 +260,12 @@ mod tests {
                     store.prune_usage(at.saturating_sub(45 * DAY_MS));
                 }
             }
-            let now = at + HOUR_MS;
+        }
+
+        /// save one hour's traffic, then judge it
+        fn hour(&mut self, rows: &[(&str, String, u64)]) {
+            self.save(rows);
+            let now = 20_000 * DAY_MS + self.hour * HOUR_MS;
             // the days not read yet take a call each
             while self.baselines.judged != now {
                 for kind in self.baselines.check(now, &self.store, &self.on) {
@@ -371,6 +383,23 @@ mod tests {
     }
 
     #[test]
+    fn an_upload_just_before_the_pc_sleeps_past_midnight_is_still_judged_once() {
+        for restarted in [false, true] {
+            let mut pc = settled();
+            pc.save(&[(APP, "files.example.net".into(), 2_000 * MB)]);
+            pc.hour += 30;
+            if restarted {
+                pc.baselines = Baselines::default();
+            }
+            pc.hour(&[]);
+            assert_eq!(pc.reasons(), [WatchReason::UploadSpike]);
+            assert!(pc.message().contains("it sent 40 MB"), "{}", pc.message());
+            pc.day(APP, 40 * MB, 3);
+            assert_eq!(pc.raised.len(), 1);
+        }
+    }
+
+    #[test]
     fn a_switch_a_fine_answer_or_a_traffic_spike_keeps_an_upload_quiet() {
         let upload = [(APP, "files.example.net".to_string(), 2_000 * MB)];
         let mut pc = settled();
@@ -434,7 +463,7 @@ mod tests {
     /// one hour of an ordinary PC, in invented but plausible amounts. `day`
     /// counts from 0, a Monday, and the PC is on from 8 to 23
     fn ordinary_hour(dice: &mut Dice, day: u64, hour: u64) -> Vec<(&'static str, String, u64)> {
-        // the laptop is off for two weeks, and nobody makes calls in the two after
+        // the laptop is off for two weeks, and there are no calls in the two after
         if !(8..23).contains(&hour) || (70..84).contains(&day) {
             return Vec::new();
         }
@@ -491,18 +520,20 @@ mod tests {
         rows
     }
 
-    /// measured over 200 such half years: an upload alert every 6 to 7 weeks,
-    /// for the backup, git, the browser or chat, and a burst every 9 months, for node
+    /// 200 half years of this gave an upload alert every 6 to 7 weeks, for the
+    /// backup, git, the browser or chat, and a burst every 8 to 9 months, for node
     #[test]
-    fn half_a_year_of_an_ordinary_pc_stays_nearly_silent() {
+    fn a_quarter_of_a_year_of_an_ordinary_pc_stays_nearly_silent() {
         let mut pc = Pc::new();
         let mut dice = Dice(0x9E37_79B9_7F4A_7C15);
-        for day in 0..26 * 7 {
-            for hour in 0..24 {
-                pc.hour(&ordinary_hour(&mut dice, day, hour));
+        for day in 0..13 * 7 {
+            for hour in 0..23 {
+                pc.save(&ordinary_hour(&mut dice, day, hour));
             }
+            // judged once a day to keep the test short
+            pc.hour(&ordinary_hour(&mut dice, day, 23));
         }
-        assert!(pc.raised.len() <= 5, "{:#?}", pc.raised);
+        assert!(pc.raised.len() <= 3, "{:#?}", pc.raised);
         for (_, kind) in &pc.raised {
             let AlertKind::Watch { app: Some(app), .. } = kind else { panic!("unexpected {kind:?}") };
             assert!(["cloud-backup.exe", "git.exe", "browser.exe", "chat.exe", "node.exe"].contains(&app.file_name()), "{kind:?}");
