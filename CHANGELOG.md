@@ -37,7 +37,7 @@ All notable changes to this project are documented here. The format follows
 - Opening a connection's details moves the keyboard focus into them, and closing them moves it back to the connection or, if it has ended, to the search box.
 - A plugin's open tab keeps the focus and its place when Iris reads the plugin list again. If the plugin goes away, Iris moves to Protect and stays there.
 - An info card stays while the keyboard focus is on it. Moving the mouse over a card keeps it for another 15 seconds to read, and it closes once the mouse has left or been still that long. A new alert no longer cuts that short.
-- Keep history for and Largest database size fill in when the engine starts while Settings is open. They used to stay empty until you opened Settings again.
+- Keep history for and Largest database size fill in when the engine starts while Settings is open. They used to stay empty until you opened Settings again. Change rules without asking says Not available until Iris has read it, instead of showing Off.
 - Graph says when history is loading, missing or could not be loaded, with a retry, and reads out a window that has only one recorded point. All of these used to say Waiting for traffic.
 - Activity says when the filters hide every app and offers to clear them, instead of saying No traffic yet. Screen readers hear which app an expand button belongs to and whether it is open.
 - The 5m graph covers five minutes even after you spend time on other tabs, when Iris samples less often. It could stretch to 20 minutes, and clicking a point could open the wrong minute. Time when the Iris window was hidden is left blank, because the graph takes no samples then.

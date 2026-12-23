@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 import { render } from "solid-js/web";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { initEngine } from "../lib/engine";
+import { listen } from "../lib/host";
 import { Settings } from "./Settings";
 
-const mock = vi.hoisted(() => ({ save: vi.fn<(command: string, args: unknown) => Promise<void>>() }));
+const mock = vi.hoisted(() => ({ save: vi.fn<(command: string, args: unknown) => Promise<void>>(), online: false }));
 vi.mock("../lib/host", () => ({
   listen: vi.fn(async () => () => {}),
   invoke: vi.fn((command: string, args: unknown) => {
@@ -11,6 +13,7 @@ vi.mock("../lib/host", () => ({
       return Promise.resolve({ notifications: true, tray_graph: false, info_cards: { quota: false } });
     }
     if (command === "get_launch_at_login") return Promise.resolve(false);
+    if (command === "rule_grant" && mock.online) return Promise.resolve(true);
     return command.startsWith("set_") ? mock.save(command, args) : Promise.reject("engine offline");
   }),
 }));
@@ -83,4 +86,21 @@ it("saves the card switches one at a time, each on top of what is really saved",
     cards: expect.objectContaining({ quota: false, proxy: false, dns: true }),
   });
   await vi.waitFor(() => expect(checked("Proxy changes")).toBe("false"));
+});
+
+it("reads the rule grant once the engine is back, and never shows an unread one as off", async () => {
+  initEngine();
+  const report = vi.mocked(listen).mock.calls.find(([name]) => name === "engine-status")![1];
+  const setOnline = (online: boolean) => {
+    mock.online = online;
+    report({ payload: { online, version: online ? "1" : null, mismatch: false } } as never);
+  };
+  await vi.waitFor(() => expect(checked("Launch at login")).toBe("false"));
+  expect(toggle("Change rules without asking")).toBeNull();
+  try {
+    setOnline(true);
+    await vi.waitFor(() => expect(checked("Change rules without asking")).toBe("true"));
+  } finally {
+    setOnline(false);
+  }
 });

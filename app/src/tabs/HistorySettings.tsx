@@ -127,7 +127,7 @@ export function HistorySettings() {
           <span class="set-desc">Delete every saved connection. Alerts, blocks, DNS lookups and usage are kept.</span>
           <span class="set-desc" role="status">{cleared()}</span>
         </div>
-        <button ref={trigger} class="btn set-end" disabled={!retention() || confirming()} onClick={() => setConfirming(true)}>
+        <button ref={trigger} class="btn" disabled={!retention() || confirming()} onClick={() => setConfirming(true)}>
           Clear
         </button>
       </div>

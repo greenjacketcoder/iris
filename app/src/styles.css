@@ -2619,7 +2619,7 @@ html {
 }
 .set-row .seg,
 .set-row .rocker,
-.set-row .set-end {
+.set-row > .set-meta + .btn {
   margin-left: auto;
   flex: none;
 }

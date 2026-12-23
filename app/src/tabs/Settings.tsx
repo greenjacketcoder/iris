@@ -1,4 +1,4 @@
-import { createEffect, createSignal, For, onMount, Show } from "solid-js";
+import { createEffect, createSignal, For, on, onMount, Show } from "solid-js";
 import { invoke } from "../lib/host";
 import { logUnlessOffline } from "../lib/errors";
 import { Icon } from "../components/Icon";
@@ -72,7 +72,7 @@ export function Settings() {
   const working = () => !!busy() || !!engineTask();
   const [update, setUpdate] = createSignal("");
   const [svcMsg, setSvcMsg] = createSignal("");
-  const [granted, setGranted] = createSignal(false);
+  const [granted, setGranted] = createSignal<boolean>();
   const [grantMsg, setGrantMsg] = createSignal("");
   const [mode, setMode] = createSignal<FirewallMode>();
   const [modeMsg, setModeMsg] = createSignal("");
@@ -144,6 +144,8 @@ export function Settings() {
       logUnlessOffline("rule_grant", error);
     }
   };
+  // now, and again whenever the engine comes back
+  createEffect(on(engine.online, () => void readGrant()));
 
   onMount(async () => {
     try {
@@ -151,7 +153,6 @@ export function Settings() {
     } catch {
       /* non-windows or unreadable */
     }
-    void readGrant();
     void readMode();
     void refreshProfiles();
   });
@@ -425,16 +426,19 @@ export function Settings() {
             </span>
             <Show when={grantMsg()}><span class="set-desc">{grantMsg()}</span></Show>
           </div>
-          <button
-            class="rocker"
-            role="switch"
-            aria-checked={granted()}
-            aria-label="Change rules without asking"
-            disabled={busy() === "grant"}
-            onClick={() => void toggleGrant()}
-          >
-            <span class="knob" />
-          </button>
+          {/* an unread setting must not look like one that is off */}
+          <Show when={granted() !== undefined} fallback={<span class="set-status">Not available</span>}>
+            <button
+              class="rocker"
+              role="switch"
+              aria-checked={granted()}
+              aria-label="Change rules without asking"
+              disabled={busy() === "grant"}
+              onClick={() => void toggleGrant()}
+            >
+              <span class="knob" />
+            </button>
+          </Show>
         </div>
       </div>
 
@@ -546,7 +550,7 @@ export function Settings() {
               Version {__APP_VERSION__}. Country data by DB-IP (CC-BY-4.0).
             </span>
           </div>
-          <button class="btn set-end" onClick={check}>
+          <button class="btn" onClick={check}>
             <Icon name="download" /> Check for updates
           </button>
         </div>
