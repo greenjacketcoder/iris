@@ -34,6 +34,11 @@ This update includes the work tested in 0.6.0. The last public release was 0.5.0
 - Over Remote Desktop, Iris now alerts when your proxy settings change, and you can turn on Change rules without asking. Both used to look only for a user at the PC's own screen.
 - The installer explains that upgrades preserve the existing firewall mode and rules.
 - If Iris cannot load an app's host history, Usage now offers a retry instead of reporting an empty history.
+- Exporting blocked ranges saves iris-blocked-ranges.txt. It used to land in Downloads as iris-export.csv.
+- The engine log records a refused connection once instead of every second while a Remote Desktop session is disconnected, so bug reports keep the useful lines.
+- iris.exe and iris-engine.exe name their publisher and both copyright holders in their file properties. The engine had no details at all.
+- The README says what to do if an antivirus program flags the installer.
+- Setup shows the folder it will install to before it starts. The folder stays fixed because the engine only runs from Program Files, where other programs cannot replace it.
 
 ## [0.5.0] - 2026-12-19
 

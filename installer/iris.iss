@@ -21,6 +21,7 @@ AppUpdatesURL=https://github.com/greenjacketcoder/iris/releases
 ; the engine refuses to register a service outside Program Files, so the folder is fixed
 DefaultDirName={autopf}\Iris
 DisableDirPage=yes
+AlwaysShowDirOnReadyPage=yes
 DefaultGroupName=Iris
 DisableProgramGroupPage=yes
 PrivilegesRequired=admin
