@@ -26,7 +26,7 @@ const MIN_ACTIVE_DAYS: usize = 7;
 
 /// a day must reach this and [`FACTOR`] times the app's busiest day before it
 const UPLOAD_FLOOR_BYTES: u64 = 1_000_000_000;
-const HOSTS_FLOOR: u64 = 300;
+const HOSTS_FLOOR: u64 = 500;
 const FACTOR: u64 = 5;
 
 /// one alert per app and check in this long. the day that raised it is then the
@@ -322,10 +322,10 @@ mod tests {
         assert_eq!(pc.reasons(), [WatchReason::UploadSpike]);
 
         let mut pc = settled();
-        let peers: Vec<_> = (0..400).map(|n| (APP, format!("198.51.{}.{}", 100 + n / 250, n % 250), 10)).collect();
+        let peers: Vec<_> = (0..600).map(|n| (APP, format!("198.51.{}.{}", 100 + n / 250, n % 250), 10)).collect();
         pc.hour(&peers);
         assert_eq!(pc.reasons(), [WatchReason::DestinationBurst]);
-        assert!(pc.message().starts_with("sync.exe exchanged data with 400 different internet hosts within 24 hours. On its busiest day in the 20 days before, it was 3."), "{}", pc.message());
+        assert!(pc.message().starts_with("sync.exe exchanged data with 600 different internet hosts within 24 hours. On its busiest day in the 20 days before, it was 3."), "{}", pc.message());
     }
 
     #[test]
@@ -491,31 +491,21 @@ mod tests {
         rows
     }
 
+    /// measured over 200 such half years: an upload alert every 6 to 7 weeks,
+    /// for the backup, git, the browser or chat, and a burst every 9 months, for node
     #[test]
     fn half_a_year_of_an_ordinary_pc_stays_nearly_silent() {
-        const WEEKS: u64 = 26;
-        let mut tally: HashMap<(String, WatchReason), u32> = HashMap::new();
-        const SEEDS: u64 = SIM_SEEDS;
-        for seed in 1..=SEEDS {
-            let mut pc = Pc::new();
-            let mut dice = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
-            for day in 0..WEEKS * 7 {
-                for hour in 0..24 {
-                    pc.hour(&ordinary_hour(&mut dice, day, hour));
-                }
-            }
-            for (day, kind) in &pc.raised {
-                let AlertKind::Watch { reason, app: Some(app), message, .. } = kind else { unreachable!() };
-                println!("{seed} day {day}: {message}");
-                *tally.entry((app.0.clone(), *reason)).or_default() += 1;
+        let mut pc = Pc::new();
+        let mut dice = Dice(0x9E37_79B9_7F4A_7C15);
+        for day in 0..26 * 7 {
+            for hour in 0..24 {
+                pc.hour(&ordinary_hour(&mut dice, day, hour));
             }
         }
-        let mut t: Vec<_> = tally.iter().collect(); t.sort_by_key(|x| format!("{x:?}"));
-        println!("{t:#?}");
-        for check in [WatchReason::UploadSpike, WatchReason::DestinationBurst] {
-            let n: u32 = tally.iter().filter(|((_, r), _)| *r == check).map(|(_, n)| n).sum();
-            println!("RATE {check:?} {n} = {:.3}/week", f64::from(n) / (SEEDS * WEEKS) as f64);
+        assert!(pc.raised.len() <= 5, "{:#?}", pc.raised);
+        for (_, kind) in &pc.raised {
+            let AlertKind::Watch { app: Some(app), .. } = kind else { panic!("unexpected {kind:?}") };
+            assert!(["cloud-backup.exe", "git.exe", "browser.exe", "chat.exe", "node.exe"].contains(&app.file_name()), "{kind:?}");
         }
     }
-    const SIM_SEEDS: u64 = 8;
 }

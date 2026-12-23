@@ -42,7 +42,7 @@ const CHECKS: { id: Switch; name: string; desc: string; auto?: AutoSwitch }[] = 
   {
     id: "destination_burst",
     name: "Unusually many destinations",
-    desc: "An app exchanges data with at least 300 internet hosts in 24 hours, and five times more than on its busiest day in the last 45 days. Iris learns each app for two weeks first.",
+    desc: "An app exchanges data with at least 500 internet hosts in 24 hours, and five times more than on its busiest day in the last 45 days. Iris learns each app for two weeks first.",
   },
 ];
 

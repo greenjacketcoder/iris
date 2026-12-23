@@ -302,7 +302,7 @@ the mode is Ask or Lockdown, blocking comes back then.
 - **Unusual traffic**: two of the suspicious checks learn what is usual for each
   app from the traffic Iris already saves. One alerts when an app sends at least
   1 GB to the internet in 24 hours and five times more than on its busiest day
-  in the last 45 days; the other when it exchanges data with at least 300
+  in the last 45 days; the other when it exchanges data with at least 500
   internet hosts and five times more than on its busiest day. The alert gives
   both figures, and says when the app's file changed in the past week, since an
   update may explain it. Iris looks once an hour, so an alert can come up to an
