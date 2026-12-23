@@ -76,6 +76,29 @@ export function describeLifetime(rule: Rule, now = Date.now()): string {
   return minutes >= 120 ? `${Math.round(minutes / 60)} h left` : `${minutes} min left`;
 }
 
+/// what the rule that wins over this one takes from it, "" when none does
+export function describeConflict(stored: StoredRule): string {
+  if (!stored.overridden) return "";
+  const { by, fully } = stored.overridden;
+  // only a rule with the other action can win, so that much is known even
+  // after the winner has left the list
+  const allowWins = stored.rule.action === "block";
+  const winner = rules().find((other) => other.id === by);
+  const scope = winner ? ` for ${describeScope(winner.rule)}` : "";
+  return fully
+    ? `No effect. ${allowWins ? "An allow" : "A block"} rule${scope} decides this traffic.`
+    : `Partly overridden by the ${allowWins ? "allow" : "block"} rule${scope}.`;
+}
+
+/// the conflicts among these rules in a few words, "" when there are none
+export function conflictSummary(list: StoredRule[]): string {
+  const fully = list.filter((stored) => stored.overridden?.fully).length;
+  if (fully) return fully === 1 ? "1 rule has no effect" : `${fully} rules have no effect`;
+  const partly = list.filter((stored) => stored.overridden).length;
+  if (partly) return partly === 1 ? "1 rule is partly overridden" : `${partly} rules are partly overridden`;
+  return "";
+}
+
 // A delayed reply from an older connection must not overwrite a newer read.
 let latestRulesRead = 0;
 export async function refreshRules(): Promise<void> {
@@ -211,5 +234,11 @@ export async function unblockApp(path: string): Promise<void> {
 
 export async function removeRule(id: number): Promise<void> {
   await invoke("rule_remove", { id });
+  await refreshRules();
+}
+
+/// save why a rule exists; null clears it
+export async function setRuleNote(id: number, note: string | null): Promise<void> {
+  await invoke("rule_set_note", { id, note });
   await refreshRules();
 }

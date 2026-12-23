@@ -8,6 +8,7 @@ import {
   firstDay,
   isoDay,
   openAppHosts,
+  openAppRules,
   openMoment,
   sortHosts,
   type HostHistory,
@@ -32,6 +33,11 @@ it("opens an app from a moment with a way back, and from a list without one", ()
   closeDrill();
   openAppHosts("c:/a.exe");
   expect(drill()).toEqual({ kind: "app", path: "c:/a.exe", back: undefined });
+});
+
+it("opens an app's rules", () => {
+  openAppRules("c:/a.exe");
+  expect(drill()).toEqual({ kind: "rules", path: "c:/a.exe" });
 });
 
 it("returns focus to what opened the panel", () => {

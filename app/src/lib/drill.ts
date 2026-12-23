@@ -2,8 +2,8 @@ import { createSignal } from "solid-js";
 import { appName } from "./apps";
 import type { Alert } from "./alerts";
 
-// the side panel the graph and the app lists open: one moment of traffic, or
-// one app's host history. only one is open at a time.
+// the side panel the graph and the app lists open: one moment of traffic, one
+// app's host history, or one app's rules. only one is open at a time.
 
 export type Granularity = "minute" | "hour" | "day";
 
@@ -18,7 +18,8 @@ export const RETENTION_DAYS = 45;
 
 export type Drill =
   | { kind: "moment"; from: number; to: number; granularity: Granularity }
-  | { kind: "app"; path: string; back?: Drill };
+  | { kind: "app"; path: string; back?: Drill }
+  | { kind: "rules"; path: string };
 
 const [drill, setDrill] = createSignal<Drill | null>(null);
 export { drill };
@@ -41,6 +42,10 @@ export function openMoment(at: number, granularity: Granularity) {
 export function openAppHosts(path: string) {
   const current = drill();
   open({ kind: "app", path, back: current?.kind === "moment" ? current : undefined });
+}
+
+export function openAppRules(path: string) {
+  open({ kind: "rules", path });
 }
 
 export function showDrill(next: Drill) {
