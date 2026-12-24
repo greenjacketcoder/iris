@@ -2,7 +2,7 @@
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { engine, type AppSample, type Conn } from "../lib/engine";
+import { engine, fetchEnrichment, type AppSample, type Conn } from "../lib/engine";
 import * as format from "../lib/format";
 import { invoke } from "../lib/host";
 import { setRateUnits } from "../lib/settings";
@@ -429,5 +429,19 @@ describe("live process details and map", () => {
     await vi.waitFor(() => expect(row("Canada")).toBeTruthy());
     setApps(app([conn("192.0.2.1")]));
     expect(calls).toBe(3);
+  });
+
+  it("asks again for an address that returns after its country was dropped", async () => {
+    const answer = async (_: string, args?: unknown) =>
+      (args as { ips?: string[] } | undefined)?.ips?.map((ip) => ({ target: { Endpoint: ip }, annotations: country(ip) })) ?? null;
+    vi.mocked(invoke).mockImplementation(answer);
+    setApps(app([conn("192.0.2.2")]));
+    await openMap();
+    await vi.waitFor(() => expect(row("France")).toBeTruthy());
+    setApps(app([]));
+    await fetchEnrichment(Array.from({ length: 5000 }, (_, i) => "2001:db8::" + i.toString(16)));
+    expect(engine.annotationsFor("192.0.2.2")).toBeUndefined();
+    setApps(app([conn("192.0.2.2")]));
+    await vi.waitFor(() => expect(row("France")).toBeTruthy());
   });
 });

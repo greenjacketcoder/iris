@@ -39,7 +39,8 @@ export function ConnDetails(props: {
   };
   closeOnEscape(() => panel, close);
 
-  const annotations = createMemo(() => engine.annotationsFor(props.conn.remote.addr));
+  // once the connection ends the store may drop its address; keep what is on screen
+  const annotations = createMemo<Annotation[]>((shown) => engine.annotationsFor(props.conn.remote.addr) ?? shown, []);
   const annText = (a: Annotation): string => {
     if ("Text" in a.value) return a.value.Text;
     if ("Badge" in a.value) return a.value.Badge;

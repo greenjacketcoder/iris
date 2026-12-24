@@ -10,6 +10,7 @@ All notable changes to this project are documented here. The format follows
 - Alerts and the map in Activity do less work on each live update.
 
 ### Fixed
+- Iris no longer keeps the country and other details of every address seen since the window opened. It keeps about the newest 4,000, and asks the engine again when an older one returns.
 - Graph no longer holds on to memory each time you step through it with the arrow keys, resize the window or change the theme. It also uses less CPU.
 
 ## [0.7.0] - 2026-12-23

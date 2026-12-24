@@ -387,7 +387,7 @@ function ConnectionRanks(props: { rows: ActivityRow[] }) {
   }, []);
   const hosts = rank((conn) => conn.host || conn.remote.addr);
   const annotation = (conn: Conn, key: string) => {
-    const value = engine.annotationsFor(conn.remote.addr).find((a) => a.key === key)?.value;
+    const value = engine.annotationsFor(conn.remote.addr)?.find((a) => a.key === key)?.value;
     return value && "Text" in value ? value.Text.trim() : undefined;
   };
   const country = (conn: Conn) => annotation(conn, "geo.country");
