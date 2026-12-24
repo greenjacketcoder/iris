@@ -13,6 +13,7 @@ import {
   dayRange,
   decideAlert,
   dnsSummary,
+  firewallMode,
   initAlerts,
   inRange,
   isDismissed,
@@ -72,6 +73,8 @@ export function Alerts() {
     const t = storedTriage();
     return t === "resolved" || t === "ignored" ? "dismissed" : t;
   };
+  // every tick is a new object; the rows care only when the mode changes
+  const mode = createMemo(firewallMode);
   // a coarse clock so relative timestamps re-derive instead of freezing at the
   // value they had when their row first rendered
   const [now, setNow] = createSignal(Date.now());
@@ -182,7 +185,7 @@ export function Alerts() {
 
   // a pending decision is settled by answering it, not by dismissing it
   const triageButton = (a: Alert) => (
-    <Show when={!needsDecision(a)}>
+    <Show when={!needsDecision(a, mode())}>
       <Show
         when={!isDismissed(a)}
         fallback={
@@ -216,11 +219,11 @@ export function Alerts() {
       {...alertRow(a)}
       time={ago(a.at_ms, now())}
       unread={!a.acknowledged}
-      onClick={needsDecision(a) ? undefined : () => ackAlert(a.id)}
+      onClick={needsDecision(a, mode()) ? undefined : () => ackAlert(a.id)}
       aside={triageButton(a)}
     >
       <Show
-        when={needsDecision(a)}
+        when={needsDecision(a, mode())}
         fallback={
           <AlertActions alert={a}>
             <Show when={feedAlertTarget(a)}>
