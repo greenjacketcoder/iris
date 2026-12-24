@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-24
+
 ### Added
 - The globe draws a line from your country to each connected country, thicker for more connections. Choosing a country highlights its line. The lines start at the country set in Windows, and Lines from, under the globe, picks another one or turns them off. Nothing is looked up online.
 - A rule can have a note that says why it exists. A new button on an app's row in Protect opens a panel with all of its rules, where you can add, change or clear a note and remove a rule. Notes are part of the rules backup. A rule you accept from a plugin gets the plugin's name and reason as its note.
@@ -450,7 +452,8 @@ First public release.
 
 Initial tagged build.
 
-[Unreleased]: https://github.com/greenjacketcoder/iris/compare/v0.7.0...main
+[Unreleased]: https://github.com/greenjacketcoder/iris/compare/v0.7.1...main
+[0.7.1]: https://github.com/greenjacketcoder/iris/releases/tag/v0.7.1
 [0.7.0]: https://github.com/greenjacketcoder/iris/releases/tag/v0.7.0
 [0.6.1]: https://github.com/greenjacketcoder/iris/releases/tag/v0.6.1
 [0.5.0]: https://github.com/greenjacketcoder/iris/releases/tag/v0.5.0

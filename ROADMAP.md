@@ -7,8 +7,8 @@ for public downloads.
 
 ## Testing
 
-0.7.0 was tested on Windows before release. The
-[test record](tests/validation-0.7.0.md) lists each check, its result and what
+0.7.1 was tested on Windows before release. The
+[test record](tests/validation-0.7.1.md) lists each check, its result and what
 has not been seen live.
 
 Use the [Windows test instructions](tests/live-windows.md) for repeatable checks.
