@@ -16,10 +16,12 @@ const mock = vi.hoisted(() => ({
 
 let series: () => unknown;
 let pick: (index: number) => void;
+let timeAt: (index: number) => number | undefined;
 vi.mock("../components/BandwidthGraph", () => ({
-  BandwidthGraph(props: { data: () => unknown; onPick: (index: number) => void }) {
+  BandwidthGraph(props: { data: () => unknown; onPick: (index: number) => void; timeAt?: (index: number) => number | undefined }) {
     series = props.data;
     pick = props.onPick;
+    timeAt = (index) => props.timeAt?.(index);
     return null;
   },
 }));
@@ -386,6 +388,25 @@ it("reads out a window with a single recorded point, but never the first live on
     dispose();
     host.remove();
     mock.history.mockReset();
+    vi.restoreAllMocks();
+  }
+});
+
+it("gives the time of live points without leaving a computation behind for each", () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const dispose = render(Graph, host);
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  vi.spyOn(engine, "ringAt").mockImplementation((index) => index * 1000);
+  try {
+    // a frame has no owner, so Solid warns about anything made while painting it
+    expect([timeAt(0), timeAt(3)]).toEqual([0, 3000]);
+    expect(warn).not.toHaveBeenCalled();
+    host.querySelectorAll<HTMLButtonElement>(".seg button")[1].click();
+    expect(timeAt(3)).toBeUndefined();
+  } finally {
+    dispose();
+    host.remove();
     vi.restoreAllMocks();
   }
 });

@@ -6,6 +6,9 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- Graph no longer holds on to memory each time you step through it with the arrow keys, resize the window or change the theme. It also uses less CPU.
+
 ## [0.7.0] - 2026-12-23
 
 ### Added
