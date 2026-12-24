@@ -45,9 +45,11 @@ export default function NetworkMap(props: { connections: Destination[] }) {
   });
   const [selected, select] = createSignal("");
   const [hover, setHover] = createSignal("");
+  // the caller builds the list anew on every read
+  const connections = createMemo(() => props.connections);
   const groups = createMemo(() => {
     const countries = new Map<string, Destination[]>();
-    for (const item of props.connections) {
+    for (const item of connections()) {
       const name = item.country && item.country !== "Undefined" ? item.country : localScopes[item.scope ?? ""] ?? unknown;
       const group = countries.get(name);
       if (group) group.push(item);
@@ -112,7 +114,7 @@ export default function NetworkMap(props: { connections: Destination[] }) {
       <div class="map-plot">
         <div class="map-head">
           <div class="map-caption">
-            {focus() || "All locations"} · {focus() ? count(focus()) : props.connections.length} active
+            {focus() || "All locations"} · {focus() ? count(focus()) : connections().length} active
             {!focus() && local() ? ` · ${local()} local` : ""}
           </div>
           <div class="seg" role="group" aria-label="Map shape">

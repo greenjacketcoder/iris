@@ -122,7 +122,8 @@ $rust
 
 The desktop shell (Rust crates ceri $($ceri.version) and ceri-engine, and the npm package
 @ceri/app) comes from https://github.com/zeo/ceri, dual-licensed MIT OR Apache-2.0 and used
-here under the MIT license.
+here under the MIT license. The Rust crates are built from
+https://github.com/greenjacketcoder/ceri, a copy with a memory fix.
 
 $fence
 $(Get-Text (Join-Path $ceriDir 'LICENSE-MIT'))

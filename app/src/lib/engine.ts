@@ -120,6 +120,18 @@ function enrichment() {
   shared = true;
   return byEndpoint();
 }
+// The window can stay open for days, so only the newest addresses are kept, and
+// any in the current tick: views ask once for an address and again if it returns.
+const KEPT_ENDPOINTS = 4096;
+const DROP_BATCH = 512;
+function dropOldest(endpoints: Map<string, Annotation[]>) {
+  const current = new Set<string>();
+  for (const app of untrack(tick)?.apps ?? []) for (const proc of app.processes) {
+    for (const conn of proc.conns) current.add(conn.remote.addr);
+  }
+  const gone = [...endpoints.keys()].filter((ip) => !current.has(ip));
+  for (const ip of gone.slice(0, endpoints.size - KEPT_ENDPOINTS)) endpoints.delete(ip);
+}
 // byte capture is down while connections still flow; throughput and usage
 // history are incomplete until the engine recovers the capture session
 const [captureDegraded, setCaptureDegraded] = createSignal(false);
@@ -163,7 +175,9 @@ function mergeEnrichment(target: EnrichTarget, annotations: Annotation[]) {
   setByEndpoint((current) => {
     const next = shared ? new Map(current) : current;
     shared = false;
-    return next.set(ip, annotations);
+    next.set(ip, annotations);
+    if (next.size >= KEPT_ENDPOINTS + DROP_BATCH) dropOldest(next);
+    return next;
   });
 }
 
@@ -307,7 +321,7 @@ export const engine = {
   captureDegraded,
   health,
   refreshHealth,
-  annotationsFor: (ip: string): Annotation[] => byEndpoint().get(ip) ?? [],
+  annotationsFor: (ip: string): Annotation[] | undefined => byEndpoint().get(ip),
   down: () => tick()?.total_rate_recv ?? 0,
   up: () => tick()?.total_rate_sent ?? 0,
   apps: () => tick()?.apps ?? [],

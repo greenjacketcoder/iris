@@ -13,6 +13,7 @@ import {
   dayRange,
   decideAlert,
   dnsSummary,
+  firewallMode,
   initAlerts,
   inRange,
   isDismissed,
@@ -31,6 +32,7 @@ import {
 import { persisted } from "../lib/persist";
 import { addException, feedAlertTarget, isAddress } from "../lib/feeds";
 import { refreshKnownApps } from "../lib/apps";
+import type { FirewallMode } from "../lib/rules";
 import { sentence } from "../lib/format";
 
 const FILTERS = ["all", "new apps", "blocks", "dns", "flags"] as const;
@@ -38,7 +40,7 @@ const TRIAGE_FILTERS = ["any", "new", "dismissed"] as const;
 
 // A refresh returns fresh objects even for notices already on screen.
 // Keep the original For key only for an exact match, never a pending prompt.
-function sameNotice(old: Alert, fresh: Alert): boolean {
+function sameNotice(old: Alert, fresh: Alert, mode: FirewallMode | undefined): boolean {
   if (old.at_ms !== fresh.at_ms || old.acknowledged !== fresh.acknowledged || triageOf(old) !== triageOf(fresh)) return false;
   const a = old.kind;
   const b = fresh.kind;
@@ -48,7 +50,7 @@ function sameNotice(old: Alert, fresh: Alert): boolean {
   if (a.kind === "watch") {
     return b.kind === "watch" && a.app === b.app && a.reason === b.reason && a.message === b.message;
   }
-  if (a.kind !== "new_app" || b.kind !== "new_app" || needsDecision(old) || needsDecision(fresh)) return false;
+  if (a.kind !== "new_app" || b.kind !== "new_app" || needsDecision(old, mode) || needsDecision(fresh, mode)) return false;
   if (a.app !== b.app || a.direction !== b.direction) return false;
   if (!a.remote || !b.remote) return a.remote === b.remote;
   return a.remote.protocol === b.remote.protocol && a.remote.addr === b.remote.addr && a.remote.port === b.remote.port;
@@ -72,6 +74,8 @@ export function Alerts() {
     const t = storedTriage();
     return t === "resolved" || t === "ignored" ? "dismissed" : t;
   };
+  // every tick is a new object; the rows care only when the mode changes
+  const mode = createMemo(firewallMode);
   // a coarse clock so relative timestamps re-derive instead of freezing at the
   // value they had when their row first rendered
   const [now, setNow] = createSignal(Date.now());
@@ -127,7 +131,7 @@ export function Alerts() {
       const old = byId ? byId.get(row.id) : previous[i - offset];
       if (!old) continue;
       byId?.delete(row.id);
-      if (row !== old && sameNotice(old, row)) rows[i] = old;
+      if (row !== old && sameNotice(old, row, mode())) rows[i] = old;
     }
     return rows;
   }, []);
@@ -182,7 +186,7 @@ export function Alerts() {
 
   // a pending decision is settled by answering it, not by dismissing it
   const triageButton = (a: Alert) => (
-    <Show when={!needsDecision(a)}>
+    <Show when={!needsDecision(a, mode())}>
       <Show
         when={!isDismissed(a)}
         fallback={
@@ -216,11 +220,11 @@ export function Alerts() {
       {...alertRow(a)}
       time={ago(a.at_ms, now())}
       unread={!a.acknowledged}
-      onClick={needsDecision(a) ? undefined : () => ackAlert(a.id)}
+      onClick={needsDecision(a, mode()) ? undefined : () => ackAlert(a.id)}
       aside={triageButton(a)}
     >
       <Show
-        when={needsDecision(a)}
+        when={needsDecision(a, mode())}
         fallback={
           <AlertActions alert={a}>
             <Show when={feedAlertTarget(a)}>

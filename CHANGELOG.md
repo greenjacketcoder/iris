@@ -15,8 +15,12 @@ All notable changes to this project are documented here. The format follows
 ### Changed
 - A block rule now always wins over an allow rule for the same traffic. Before, Windows could pick either. A rule for an address, port or protocol still goes before one for the whole app.
 - Turning Internet back on for an app, or choosing Open, pauses a rule that has a note instead of removing it. Blocking the app again brings back the note and the count. Choosing Open on a paused rule removes it.
+- Alerts and the map in Activity do less work on each live update.
 
 ### Fixed
+- Memory no longer climbs by hundreds of megabytes while the window is open. It could pass 700 MB within an hour. In a simulated 24 hours on the app list it levelled off at about 91 MB.
+- Iris no longer keeps the country and other details of every address seen since the window opened. It keeps about the newest 4,000, and asks the engine again when an older one returns.
+- Graph no longer holds on to memory each time you step through it with the arrow keys, resize the window or change the theme. It also uses less CPU.
 - Importing a rules backup keeps each rule's network profile. A rule meant for one network used to apply on every network after an import.
 
 ## [0.7.0] - 2026-12-23
