@@ -3,7 +3,7 @@
 //! known-bad-port check and the threat feeds can isolate the app they flag
 //! for an hour, when the user switched that on
 
-use crate::rules::RuleStore;
+use crate::rules::{RuleStore, ISOLATION_NOTE};
 use iris_core::{AlertKind, AppId, Direction, Flagged, Rule, RuleAction, RuleLifetime};
 use std::sync::Mutex;
 
@@ -66,7 +66,11 @@ fn already_blocked(rules: &RuleStore, app: &AppId) -> bool {
 pub fn isolate(rules: &mut RuleStore, app: &AppId, now_ms: u64) -> anyhow::Result<u64> {
     let until = now_ms.saturating_add(ISOLATE_MS);
     for direction in [Direction::Outbound, Direction::Inbound] {
-        let rule = Rule { lifetime: RuleLifetime::Until { at_ms: until }, ..Rule::new(app.clone(), direction, RuleAction::Block) };
+        let rule = Rule {
+            label: Some(ISOLATION_NOTE.into()),
+            lifetime: RuleLifetime::Until { at_ms: until },
+            ..Rule::new(app.clone(), direction, RuleAction::Block)
+        };
         rules.add(rule)?;
     }
     Ok(until)
@@ -185,6 +189,20 @@ mod tests {
 
         let kind = respond(&mut rules, flagged(WatchReason::ThreatFeedDomain, r"C:\Apps\feed.exe"), 2_000).unwrap();
         assert_eq!(detail(&kind).isolated_until, Some(2_000 + ISOLATE_MS));
+    }
+
+    #[test]
+    fn an_isolation_has_its_own_note_and_hands_it_to_no_rule_of_the_users() {
+        let mut rules = store("respond-note", Heuristics::default());
+        let app = AppId::from_path(r"C:\Apps\sync.exe");
+        let trusted = Some("needed for backups".to_string());
+        rules.add(Rule { label: trusted, ..Rule::new(app.clone(), Direction::Outbound, RuleAction::Allow) }).unwrap();
+        isolate(&mut rules, &app, 0).unwrap();
+        let made = rules.list();
+        assert!(made.iter().all(|stored| stored.rule.label.as_deref() == Some("Isolated by Iris")), "{made:?}");
+        let block = rules.add(Rule::block_outbound(app)).unwrap();
+        assert_eq!(block.rule.label, None);
+        assert!(made.iter().all(|stored| stored.id != block.id));
     }
 
     #[test]

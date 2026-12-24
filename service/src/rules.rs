@@ -53,6 +53,8 @@ pub struct RuleStore {
 
 /// the note on the rules that block an app over its quota
 const QUOTA_NOTE: &str = "Data quota";
+/// the note on the timed blocks iris adds when it isolates an app on its own
+pub const ISOLATION_NOTE: &str = "Isolated by Iris";
 
 fn mode_path(rules: &Path) -> PathBuf {
     rules.with_file_name("mode.json")
@@ -817,7 +819,8 @@ impl RuleStore {
     }
 
     /// add (or replace) a rule for an app, direction, and scope and enforce it
-    /// now. a replaced rule's note carries over unless the new one has its own
+    /// now. a replaced rule's note carries over unless the new one has its own,
+    /// and so does its id when the action is the same, which keeps its count
     pub fn add(&mut self, rule: Rule) -> anyhow::Result<StoredRule> {
         if rule.scope.remote.is_some_and(|cidr| !cidr.is_valid()) {
             anyhow::bail!("the address range's prefix is wider than the address");
@@ -833,15 +836,15 @@ impl RuleStore {
             }
             replaced.push(self.rules.remove(pos));
         }
-        // a user's rule over every port shares the quota block's slot, and must
-        // not pass for one
-        let label = rule.label.as_deref().and_then(clean_note).or_else(|| {
-            replaced.iter().find_map(|old| old.rule.label.clone().filter(|note| note != QUOTA_NOTE))
-        });
+        // a user's rule can land in the slot of a block iris made: it must not
+        // pass for one, nor go when the quota book lifts its blocks by id
+        let users = || replaced.iter().filter(|old| !matches!(old.rule.label.as_deref(), Some(QUOTA_NOTE | ISOLATION_NOTE)));
+        let label = rule.label.as_deref().and_then(clean_note).or_else(|| users().find_map(|old| old.rule.label.clone()));
+        let kept = users().find(|old| old.rule.action == rule.action).map(|old| old.id);
         let rule = Rule { label, ..rule };
 
-        let id = self.next_id;
-        self.next_id += 1;
+        let id = kept.unwrap_or(self.next_id);
+        self.next_id = self.next_id.max(id + 1);
         let filter_ids = if rule.applies_in(self.active.as_deref()) {
             match self.apply_rule(&rule) {
                 Ok(ids) => ids,
@@ -1463,6 +1466,22 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn adding_a_rule_again_keeps_its_id_and_so_its_block_count() {
+        let dir = scratch("same-rule");
+        let mut store = open(&dir);
+        let block = || Rule { action: RuleAction::Block, ..rule(r"C:\apps\editor.exe") };
+        let first = store.add(block()).unwrap();
+        store.set_enabled(first.id, false).unwrap();
+        let again = store.add(block()).unwrap();
+        assert_eq!((again.id, again.enabled), (first.id, true));
+        assert_eq!(store.list(), [again]);
+        // a new rule never gets an id in use
+        assert_ne!(store.add(rule(r"C:\apps\chat.exe")).unwrap().id, first.id);
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn a_note_is_saved_without_touching_the_rule() {
         let dir = scratch("note");
         let mut store = open(&dir);
@@ -1547,10 +1566,12 @@ pub(crate) mod tests {
         let plain = store.add(rule(app.as_str())).unwrap();
         assert_eq!(plain.rule.label, None);
         assert!(store.list().contains(&quota));
-        // typing every port lands in the quota's slot
-        let every_port = store.add(Rule { scope: quota.rule.scope, ..rule(app.as_str()) }).unwrap();
+        // typing every port lands in the quota's slot. the quota is lifted by
+        // its rule's id, so that must not become the user's rule's
+        let every_port = store.add(Rule { label: None, lifetime: RuleLifetime::Permanent, ..quota.rule.clone() }).unwrap();
         assert!(!store.list().contains(&quota));
         assert_eq!(every_port.rule.label, None);
+        assert_ne!(every_port.id, quota.id);
         drop(store);
         std::fs::remove_dir_all(&dir).unwrap();
     }

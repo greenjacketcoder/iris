@@ -17,13 +17,15 @@ pub const NEEDS_ELEVATION: &str = "rule changes require elevation";
 
 /// accept a pending proposal: enforce its rule first, and settle the proposal
 /// only once the rule is in force, so a rule that fails to apply leaves the
-/// proposal pending for another try
+/// proposal pending for another try. its note is the source and reason the user
+/// read, not a label the plugin sent, which the review never shows
 fn accept_proposal(store: &Mutex<Store>, rules: &Mutex<RuleStore>, id: i64) -> Reply {
     let pending = store.lock().unwrap_or_else(|e| e.into_inner()).pending_proposal(id);
     let Some(proposal) = pending else {
         return Reply::Error("no pending proposal with that id".into());
     };
-    match rules.lock().unwrap_or_else(|e| e.into_inner()).add(proposal.rule) {
+    let rule = Rule { label: Some(format!("{}: {}", proposal.source, proposal.reason)), ..proposal.rule };
+    match rules.lock().unwrap_or_else(|e| e.into_inner()).add(rule) {
         Ok(stored) => {
             store.lock().unwrap_or_else(|e| e.into_inner()).resolve_proposal(id, true);
             Reply::RuleAdded(stored)
@@ -1899,8 +1901,13 @@ mod tests {
         assert!(matches!(super::accept_proposal(&store, &rules, broken.id), Reply::Error(_)));
         assert!(store.lock().unwrap().pending_proposal(broken.id).is_some());
 
-        let good = store.lock().unwrap().insert_proposal("p", &rule(r"C:\good.exe"), "r", 1).unwrap();
-        assert!(matches!(super::accept_proposal(&store, &rules, good.id), Reply::RuleAdded(_)));
+        // the review shows the source and reason, never a label the plugin sent
+        let labelled = Rule { label: Some("Data quota".into()), ..rule(r"C:\good.exe") };
+        let good = store.lock().unwrap().insert_proposal("p", &labelled, "known bad", 1).unwrap();
+        let Reply::RuleAdded(added) = super::accept_proposal(&store, &rules, good.id) else {
+            panic!("the rule should apply");
+        };
+        assert_eq!(added.rule.label.as_deref(), Some("p: known bad"));
         assert!(store.lock().unwrap().pending_proposal(good.id).is_none());
         assert!(matches!(super::accept_proposal(&store, &rules, good.id), Reply::Error(_)));
         drop(rules);
