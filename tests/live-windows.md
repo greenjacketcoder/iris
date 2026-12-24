@@ -118,8 +118,13 @@ function Test-Rule($address) {
    and press Escape: the note is unchanged and the panel stays open. Without
    Change rules without asking, decline the Windows prompt: the reason shows
    and the text is still in the field.
-5. Backup. Export the rules, remove the test rules, then import the file. The
-   note is back and the count starts again at "Nothing blocked yet".
+5. Pause. Remove the allow rule and turn the app's Internet switch off. Add a
+   note to the new rule and run `Test-Rule 198.51.100.7` once. Turn Internet on:
+   Outbound reads Paused and the note is still in the panel. Turn it off: the
+   rule blocks again, with its note and count. Choose Open twice to remove it.
+6. Backup. Export the rules and import the file: every note and count is still
+   there. Remove the test rules and import again: the note is back and the count
+   starts again at "No blocks counted yet".
 
 Remove the test rules and the app from Protect, then run `Remove-Item $test`.
 

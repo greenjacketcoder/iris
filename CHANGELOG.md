@@ -8,12 +8,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 - The globe draws a line from your country to each connected country, thicker for more connections. Choosing a country highlights its line. The lines start at the country set in Windows, and Lines from, under the globe, picks another one or turns them off. Nothing is looked up online.
-- A rule can have a note that says why it exists. A new button on an app's row in Protect opens a panel with all of its rules, where you can add, change or clear a note and remove a rule. Notes are part of the rules backup.
+- A rule can have a note that says why it exists. A new button on an app's row in Protect opens a panel with all of its rules, where you can add, change or clear a note and remove a rule. Notes are part of the rules backup. A rule you accept from a plugin gets the plugin's name and reason as its note.
 - Iris warns when one rule overrides another. A rule with no effect, or one that is partly overridden, names the rule that decides its traffic, and the app's row in Protect shows a warning.
-- Each block rule shows how many times it has stopped something and when it last did. The counts stay on this PC.
+- Each block rule shows how many times it has stopped something and when it last did. Counting starts with this version, and the counts stay on this PC.
 
 ### Changed
 - A block rule now always wins over an allow rule for the same traffic. Before, Windows could pick either. A rule for an address, port or protocol still goes before one for the whole app.
+- Turning Internet back on for an app, or choosing Open, pauses a rule that has a note instead of removing it. Blocking the app again brings back the note and the count. Choosing Open on a paused rule removes it.
 
 ### Fixed
 - Importing a rules backup keeps each rule's network profile. A rule meant for one network used to apply on every network after an import.

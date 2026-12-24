@@ -222,7 +222,9 @@ the mode is Ask or Lockdown, blocking comes back then.
   something and when it last did. When a block and an allow rule cover the same
   traffic, the block wins, but a rule for an address, port or protocol goes
   before one for the whole app. Iris marks a rule that loses to another and
-  names the one that decides.
+  names the one that decides. Counting starts with 0.7.1. Turning Internet back
+  on, or choosing Open, removes the rule, or pauses it if it has a note, so that
+  blocking the app again brings back the note and the count.
 - **Profiles**: rule sets and a firewall mode that switch with the network,
   recognized by the gateway's hardware address.
 - **Limits**: per-app upload caps through Windows QoS, and download caps through
@@ -410,10 +412,10 @@ Iris never phones home.
   app contacts any server: no update checks, no license checks, no online
   lookups. The one exception is a switch you turn on yourself (below).
 - **Everything stays on your machine.** Traffic history, the connection log,
-  alerts, DNS lookups and rules live in a local SQLite database under
-  `%ProgramData%\Iris`. Rule notes and each block rule's count are kept there
-  too, only on this PC. You can turn the connection log off, or clear it, in
-  Settings, History.
+  alerts, DNS lookups and each block rule's count live in a local SQLite database
+  under `%ProgramData%\Iris`. Rules and their notes are in `rules.json` in the
+  same folder. You can turn the connection log off, or clear it, in Settings,
+  History.
 - **Lookups are local.** Country data comes from a database bundled with the
   engine. Host names come only from the lookups Windows already made; Iris sends no
   DNS queries of its own, not even reverse lookups.
