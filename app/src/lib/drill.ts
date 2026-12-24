@@ -54,8 +54,10 @@ export function showDrill(next: Drill) {
 
 export function closeDrill() {
   setDrill(null);
-  // the opener may have left the page (a re-rendered row, another tab)
-  if (opener?.isConnected) opener.focus();
+  // the opener may have left the page (a re-rendered row, another tab, an app
+  // whose last rule was removed), and the selected tab is always there
+  const selected = '[role="tab"][aria-selected="true"]';
+  if (opener) (opener.isConnected ? opener : document.querySelector<HTMLElement>(selected))?.focus();
   opener = null;
 }
 
@@ -95,9 +97,15 @@ export function dayLabel(day: string, now: number): string {
 }
 
 const time = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-const date = (at: number) => new Date(at).toLocaleDateString([], { month: "short", day: "numeric" });
+// a rule's last block can be years back
+const date = (at: number) => {
+  const day = new Date(at);
+  const year = day.getFullYear() === new Date().getFullYear() ? undefined : "numeric";
+  return day.toLocaleDateString([], { month: "short", day: "numeric", year });
+};
 
-/// what the panel calls a moment: "Dec 16, 10:23", "Dec 16, 10:00 to 11:00", "Dec 16"
+/// what the panel calls a moment: "Dec 16, 10:23", "Dec 16, 10:00 to 11:00",
+/// "Dec 16", with the year when it is not this one
 export function momentLabel(from: number, granularity: Granularity): string {
   if (granularity === "day") return date(from);
   if (granularity === "minute") return `${date(from)}, ${time(from)}`;

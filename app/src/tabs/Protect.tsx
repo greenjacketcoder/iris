@@ -20,14 +20,18 @@ import {
   describeLifetime,
   describeScope,
   isPermanent,
+  liftRules,
   refreshRules,
+  refreshRulesAndProfile,
   removeRule,
   rules,
+  RULES_REFRESH_MS,
   type RuleOptions,
   type StoredRule,
 } from "../lib/rules";
 import { fileName, pathKey } from "../lib/path";
 import { openAppHosts, openAppRules } from "../lib/drill";
+import { visibleClock } from "../lib/visibleClock";
 
 type Direction = "inbound" | "outbound";
 type Decision = "open" | "allow" | "block" | "paused";
@@ -203,6 +207,8 @@ export function Protect() {
     void refreshProposals();
     void refreshKnownApps();
   });
+
+  visibleClock(RULES_REFRESH_MS, refreshRulesAndProfile);
 
   // The inventory and rules change on refresh, not on every telemetry
   // tick. Build the static rows once, keeping rule-only paths separate:
@@ -579,7 +585,7 @@ export function Protect() {
     try {
       // the engine replaces the rule in the same slot, so a switch is one change
       if (next === "allow" || next === "block") await addRule(row.app, direction, next);
-      else for (const stored of wholeAppRules(row, direction)) await removeRule(stored.id);
+      else await liftRules(wholeAppRules(row, direction));
     } catch (error) {
       setToolError(String(error));
       await refreshRules();
@@ -770,14 +776,15 @@ export function Protect() {
                 <button classList={{ on: ruleProfile() === "" }} aria-pressed={ruleProfile() === ""} onClick={() => setRuleProfile("")}>
                   Every network
                 </button>
-                <For each={profileState()?.profiles ?? []}>
-                  {(profile) => (
+                {/* names compare by value, so a reread leaves the buttons and their focus alone */}
+                <For each={profileState()?.profiles.map((profile) => profile.name) ?? []}>
+                  {(name) => (
                     <button
-                      classList={{ on: ruleProfile() === profile.name }}
-                      aria-pressed={ruleProfile() === profile.name}
-                      onClick={() => setRuleProfile(profile.name)}
+                      classList={{ on: ruleProfile() === name }}
+                      aria-pressed={ruleProfile() === name}
+                      onClick={() => setRuleProfile(name)}
                     >
-                      {profile.name}
+                      {name}
                     </button>
                   )}
                 </For>
@@ -1028,6 +1035,7 @@ function AppRowView(props: {
 }) {
   const missing = () => props.row.installed === false;
   const conflicts = () => conflictSummary(props.row.rules);
+  const rulesLabel = () => [`rules for ${fileName(props.row.app)}`, conflicts()].filter(Boolean).join(", ");
   return (
     <tr
       classList={{
@@ -1065,7 +1073,7 @@ function AppRowView(props: {
             <button
               class="protect-forget"
               classList={{ warn: !!conflicts() }}
-              aria-label={`rules for ${fileName(props.row.app)}`}
+              aria-label={rulesLabel()}
               title={conflicts() || "Rules"}
               onClick={() => openAppRules(props.row.app)}
             >

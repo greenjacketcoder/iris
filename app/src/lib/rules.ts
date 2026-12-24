@@ -2,6 +2,7 @@ import { batch, createSignal } from "solid-js";
 import { invoke } from "./host";
 import { logUnlessOffline } from "./errors";
 import { pathKey } from "./path";
+import { refreshProfiles } from "./profiles";
 
 export interface RuleScope {
   remote?: { addr: string; prefix: number } | null;
@@ -123,6 +124,13 @@ export async function refreshRules(): Promise<void> {
   });
 }
 
+/// how often a view of the rules reads them again: block counts rise, timed
+/// rules lapse and the network changes without the app doing anything
+export const RULES_REFRESH_MS = 10_000;
+
+/// the rules, with the profile in force that their conflicts are for
+export const refreshRulesAndProfile = () => void Promise.all([refreshRules(), refreshProfiles()]);
+
 /// is there an enabled block rule covering this app path?
 export function isBlocked(path: string): boolean {
   return blockedApps().has(pathKey(path));
@@ -219,17 +227,27 @@ export async function blockApp(path: string): Promise<void> {
   await refreshRules();
 }
 
-export async function unblockApp(path: string): Promise<void> {
-  const p = pathKey(path);
-  const hits = rules().filter((r) => r.rule.action === "block" && pathKey(r.rule.app) === p && coversWholeApp(r.rule));
+/// take rules out of force. a permanent one with a note is paused, so blocking
+/// or allowing again brings the note back. the rest go, one already paused too
+export async function liftRules(list: StoredRule[]): Promise<void> {
   // one round trip per rule, but never leave a half-finished unblock behind:
   // a failure on the second rule (engine restart, declined prompt) must still
   // report, and the caller's catch shows it
   try {
-    for (const r of hits) await invoke("rule_remove", { id: r.id });
+    for (const { id, rule, enabled } of list) {
+      if (enabled && rule.label && isPermanent(rule)) await invoke("rule_set_enabled", { id, enabled: false });
+      else await invoke("rule_remove", { id });
+    }
   } finally {
-  await refreshRules();
+    await refreshRules();
   }
+}
+
+export async function unblockApp(path: string): Promise<void> {
+  const p = pathKey(path);
+  await liftRules(
+    rules().filter((r) => r.enabled && r.rule.action === "block" && pathKey(r.rule.app) === p && coversWholeApp(r.rule)),
+  );
 }
 
 export async function removeRule(id: number): Promise<void> {

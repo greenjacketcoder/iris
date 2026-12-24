@@ -5,15 +5,16 @@ import { appName } from "../lib/apps";
 import type { Alert } from "../lib/alerts";
 import { bytes, sentence } from "../lib/format";
 import { pathKey } from "../lib/path";
-import { activeProfile, refreshProfiles } from "../lib/profiles";
+import { activeProfile } from "../lib/profiles";
 import {
   appliesIn,
   coversWholeApp,
   describeLifetime,
   describeScope,
-  refreshRules,
+  refreshRulesAndProfile,
   removeRule,
   rules,
+  RULES_REFRESH_MS,
   setRuleNote,
   type StoredRule,
 } from "../lib/rules";
@@ -250,14 +251,9 @@ function HostHistoryView(props: { path: string; back?: Drill }) {
   );
 }
 
-// block counts rise while an app keeps trying
-const RULES_REFRESH_MS = 10_000;
-
 function AppRulesView(props: { path: string }) {
-  // a listing's conflicts are for the profile in force, so read both.
   // since 0 makes the first read due at once
-  const refresh = () => void Promise.all([refreshRules(), refreshProfiles()]);
-  visibleClock(RULES_REFRESH_MS, refresh, { since: 0 });
+  visibleClock(RULES_REFRESH_MS, refreshRulesAndProfile, { since: 0 });
   const list = () =>
     rules()
       .filter((stored) => pathKey(stored.rule.app) === pathKey(props.path))
@@ -266,7 +262,9 @@ function AppRulesView(props: { path: string }) {
     <Frame title={appName(props.path)} sub="Rules for this app" wide>
       <Show when={list().length > 0} fallback={<p class="drill-note">No rules for this app</p>}>
         <div class="props">
-          <Key each={list()} by={(stored) => stored.id}>
+          {/* by slot, not id: a rule replaced by one of the other action gets a
+              new id, and a note being typed must not go with the old one */}
+          <Key each={list()} by={({ rule }) => JSON.stringify([rule.direction, rule.scope, rule.profile])}>
             {(stored) => <RuleEntry stored={stored()} />}
           </Key>
         </div>
@@ -276,7 +274,7 @@ function AppRulesView(props: { path: string }) {
 }
 
 function blockedLine(blocked: StoredRule["blocked"]): string {
-  if (!blocked?.count) return "Nothing blocked yet";
+  if (!blocked?.count) return "No blocks counted yet";
   const at = momentLabel(blocked.last_ms, "minute");
   return blocked.count === 1 ? `Blocked once, on ${at}` : `Blocked ${blocked.count.toLocaleString()} times, last on ${at}`;
 }
@@ -295,7 +293,6 @@ function RuleEntry(props: { stored: StoredRule }) {
   let form: HTMLDivElement | undefined;
   let field!: HTMLInputElement;
   let noteButton!: HTMLButtonElement;
-  let removeButton!: HTMLButtonElement;
   const rule = () => props.stored.rule;
   const mark = () => `${rule().action} ${rule().direction === "outbound" ? "out" : "in"}`;
   const state = () =>
@@ -334,9 +331,12 @@ function RuleEntry(props: { stored: StoredRule }) {
     else catchFocus(field);
   };
   const remove = async () => {
-    const close = entry.closest("aside")!.querySelector<HTMLElement>('[aria-label="close"]')!;
+    const panel = entry.closest("aside")!;
+    const near = entry.nextElementSibling ?? entry.previousElementSibling;
     await run(() => removeRule(props.stored.id));
-    catchFocus(entry.isConnected ? removeButton : close);
+    // the close button is at the top, so focusing it scrolls a long list away
+    const left = [entry, near].find((one) => one?.isConnected);
+    catchFocus((left ?? panel).querySelector<HTMLElement>(`[aria-label="${left ? "remove rule" : "close"}"]`)!);
   };
   // Esc in the field is the field's own; this takes it from the form's buttons
   closeOnEscape(() => form, stopEditing);
@@ -366,8 +366,11 @@ function RuleEntry(props: { stored: StoredRule }) {
                 maxlength={200}
                 disabled={busy()}
                 onKeyDown={(event) => {
-                  if (event.key === "Enter") void save();
-                  else if (event.key === "Escape") stopEditing();
+                  if (event.key === "Enter") {
+                    // or it clicks the button an unchanged note hands the focus to
+                    event.preventDefault();
+                    void save();
+                  } else if (event.key === "Escape") stopEditing();
                 }}
               />
             </label>
@@ -377,7 +380,7 @@ function RuleEntry(props: { stored: StoredRule }) {
         </Show>
         <Show when={error()}><div class="tool-err" role="alert">{error()}</div></Show>
       </div>
-      <button ref={removeButton} class="iconbtn" aria-label="remove rule" disabled={busy()} onClick={() => void remove()}>
+      <button class="iconbtn" aria-label="remove rule" disabled={busy()} onClick={() => void remove()}>
         <Icon name="x" />
       </button>
     </div>

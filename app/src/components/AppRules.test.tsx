@@ -99,15 +99,15 @@ it("counts what each block rule has stopped, and nothing for allow rules", async
   const [many, once, none, allow] = entries().map((entry) => entry.textContent);
   expect(many).toContain(`Blocked 12 times, last on ${momentLabel(at, "minute")}`);
   expect(once).toContain(`Blocked once, on ${momentLabel(at, "minute")}`);
-  expect(none).toContain("Nothing blocked yet");
-  expect(allow).not.toMatch(/blocked/i);
+  expect(none).toContain("No blocks counted yet");
+  expect(allow).not.toMatch(/block(ed|s)/i);
 });
 
 it("says in words which rule wins, and shows notes as plain text", async () => {
   await open(
     stored(1),
     stored(2, { action: "allow", profile: "Home" }, { overridden: { by: 1, fully: true } }),
-    stored(3, { action: "allow", label: "<b>printer</b> & scanner" }, { overridden: { by: 1, fully: false } }),
+    stored(3, { action: "allow", profile: "Work", label: "<b>printer</b> & scanner" }, { overridden: { by: 1, fully: false } }),
   );
   const conflicts = entries().map((entry) => entry.querySelector(".rule-conflict")?.textContent);
   expect(conflicts).toEqual([
@@ -115,6 +115,8 @@ it("says in words which rule wins, and shows notes as plain text", async () => {
     "No effect. A block rule for all traffic decides this traffic.",
     "Partly overridden by the block rule for all traffic.",
   ]);
+  // the host names an element by its text only when that is all it holds
+  expect(entries()[1].querySelector(".rule-conflict span")?.childElementCount).toBe(0);
   expect(entries()[2].querySelector(".rule-note")?.textContent).toBe("<b>printer</b> & scanner");
   expect(entries()[2].querySelector(".rule-note b")).toBeNull();
 });
@@ -147,8 +149,8 @@ it("adds a note on Enter, trimmed, and hands the focus back to the button", asyn
 it("clears an emptied note, and saves nothing when the text is the same", async () => {
   await open(stored(7, { label: "old" }));
   await typeNote("Edit note", " old ");
-  button("Save").click();
-  await settle();
+  // left to its default, Enter would click the button the focus moves to
+  expect(press(field()!, "Enter")).toBe(false);
   expect(field()).toBeNull();
   expect(invoke).not.toHaveBeenCalledWith("rule_set_note", expect.anything());
 
@@ -202,7 +204,7 @@ it("refreshes on open and every 10 seconds while visible, without touching an ed
   input.value = "half typed";
   input.setSelectionRange(4, 4);
 
-  listed = [stored(1, {}, { blocked: { count: 3, last_ms: 0 } }), stored(7, { label: "new", scope: net("203.0.113.0") }), stored(8)];
+  listed = [stored(1, {}, { blocked: { count: 3, last_ms: 0 } }), stored(7, { label: "new", scope: net("203.0.113.0") }), stored(8, { direction: "inbound" })];
   await vi.advanceTimersByTimeAsync(10_000);
   expect(reads()).toBe(2);
   expect(entries()).toHaveLength(3);
@@ -221,12 +223,36 @@ it("refreshes on open and every 10 seconds while visible, without touching an ed
   expect(reads()).toBe(2);
 });
 
+it("keeps a half-typed note when the rule is replaced by one of the other action", async () => {
+  await open(stored(7, { label: "old" }));
+  await typeNote("Edit note", "half typed");
+  listed = [stored(8, { action: "allow", label: "old" })];
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(entries()[0].querySelector(".decision-mark")?.textContent).toBe("allow out");
+  expect(field()!.value).toBe("half typed");
+  button("Save").click();
+  await settle();
+  expect(invoke).toHaveBeenCalledWith("rule_set_note", { id: 8, note: "half typed" });
+});
+
 it("follows a network profile switch while it is open", async () => {
   await open(stored(1, { profile: "Work" }));
   expect(entries()[0].textContent).toContain("profile not active");
   active = "Work";
   await vi.advanceTimersByTimeAsync(10_000);
   expect(entries()[0].textContent).not.toContain("profile not active");
+});
+
+it("moves the focus to the next rule after a removal, or the one before at the end", async () => {
+  await open(stored(1), stored(2, { scope: net("198.51.100.0") }), stored(3, { scope: net("203.0.113.0") }));
+  change = async (_name, args) => { listed = listed.filter((rule) => rule.id !== args.id); };
+  const removeButtons = () => entries().map((entry) => entry.querySelector<HTMLElement>('[aria-label="remove rule"]')!);
+  for (const [at, next] of [[1, 1], [1, 0]]) {
+    removeButtons()[at].focus();
+    removeButtons()[at].click();
+    await settle();
+    expect(document.activeElement).toBe(removeButtons()[next]);
+  }
 });
 
 it("removes a rule, keeps the focus in the panel, and says when none are left", async () => {

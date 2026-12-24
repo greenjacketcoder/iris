@@ -13,9 +13,11 @@ import {
   describeLifetime,
   describeScope,
   isBlocked,
+  liftRules,
   refreshCaps,
   refreshRules,
   setRuleNote,
+  unblockApp,
   type StoredRule,
 } from "./rules";
 
@@ -137,6 +139,42 @@ describe("conflicts and notes", () => {
     invoke.mockClear();
     await setRuleNote(4, "printer only");
     expect(invoke.mock.calls).toEqual([["rule_set_note", { id: 4, note: "printer only" }], ["list_rules"]]);
+  });
+});
+
+describe("lifting rules", () => {
+  const rule = (id: number, over: Partial<StoredRule["rule"]> = {}, enabled = true): StoredRule => ({
+    ...blockedRule,
+    id,
+    enabled,
+    rule: { ...blockedRule.rule, ...over },
+  });
+  const changes = () => invoke.mock.calls.filter(([command]) => command !== "list_rules");
+
+  it("pauses a rule with a note and removes the rest, a paused one included", async () => {
+    invoke.mockReset();
+    invoke.mockResolvedValue([]);
+    await liftRules([
+      rule(1, { label: "off on school nights" }),
+      rule(2),
+      rule(3, { label: "off on school nights" }, false),
+      rule(4, { label: "Isolated by Iris", lifetime: { kind: "until", at_ms: 1 } }),
+    ]);
+    expect(changes()).toEqual([
+      ["rule_set_enabled", { id: 1, enabled: false }],
+      ["rule_remove", { id: 2 }],
+      ["rule_remove", { id: 3 }],
+      ["rule_remove", { id: 4 }],
+    ]);
+    expect(invoke).toHaveBeenLastCalledWith("list_rules");
+  });
+
+  it("unblocks an app without touching a block that is already paused", async () => {
+    invoke.mockReset();
+    invoke.mockResolvedValue([rule(1), rule(2, { direction: "inbound", label: "kept" }, false), rule(3, { action: "allow" })]);
+    await refreshRules();
+    await unblockApp("/opt/Foo/app");
+    expect(changes()).toEqual([["rule_remove", { id: 1 }]]);
   });
 });
 
