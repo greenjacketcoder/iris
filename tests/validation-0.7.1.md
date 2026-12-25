@@ -10,8 +10,8 @@ and engine matched the build's SHA-256 values.
 | --- | --- | --- |
 | #34 | Ordinary use only. | Watching for false alarms continues after this release. |
 | #40 | Passed against the Windows firewall, below. | Rules accepted from a plugin have unit tests only. |
-| #60 | Lines drawn, turned and switched off in the Windows app against the 0.7.0 engine. About 1.25% of one CPU core with lines and 1% without. | None. |
-| #64 | Memory levelled off in the installed app, below. | Changing tabs in the installed app. Several hours have been simulated only. |
+| #60 | Lines drawn, turned and switched off in the Windows app against the 0.7.0 engine, at about 1.25% of one CPU core with lines and 1% without. Seen again in the installed 0.7.1 app. | None. |
+| #64 | Memory levelled off in the installed app, with Activity open and while changing tabs, below. | Several hours have been simulated only. |
 
 ## Rules
 
@@ -45,6 +45,20 @@ Over the last 15 minutes it grew by about 4 MB an hour. 0.7.0 grew by 0.2 to
 0.45 MB a second and reached 732 MB after about 50 minutes. The app used 0.8% of
 one CPU core. Readings stop at 32 minutes because Remote Desktop disconnected,
 which stops the window from updating.
+
+Then the tab was changed every 10 seconds for 12 minutes, eight rounds through
+all nine tabs.
+
+| Round | Median | Highest |
+| --- | --- | --- |
+| 1 | 119 MB | 133 MB |
+| 2 | 129 MB | 142 MB |
+| 4 | 133 MB | 144 MB |
+| 6 | 134 MB | 144 MB |
+| 8 | 135 MB | 143 MB |
+
+The highest value stayed at 141 to 144 MB from the second round on. The median
+still rose by about 0.5 MB a round at the end. The app used 2.6% of one CPU core.
 
 Longer runs used the app's own interface on simulated traffic.
 
