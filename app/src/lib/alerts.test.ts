@@ -4,6 +4,7 @@ import {
   alertRow,
   blockedSummary,
   dayRange,
+  isDateOrEmpty,
   inRange,
   matchesText,
   decisionAlreadySettled,
@@ -118,6 +119,7 @@ describe("search and date range", () => {
     expect(inRange(to!, from, to)).toBe(false);
     expect(dayRange("", "")).toEqual([null, null]);
     expect(dayRange("garbage", "2026-13-40")).toEqual([null, null]);
+    expect(["", "2026-03-01", "2026-3-1", "03/01/2026", "2026-13-40"].map(isDateOrEmpty)).toEqual([true, true, false, false, false]);
     expect(inRange(5, null, null)).toBe(true);
   });
 });

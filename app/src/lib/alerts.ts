@@ -182,8 +182,9 @@ export function matchesText(haystack: string, query: string): boolean {
     .every((word) => lower.includes(word));
 }
 
-// from/to are <input type="date"> values; the range covers both whole local
-// days, as [start, end) milliseconds. a missing or invalid date leaves that end open
+// from/to are yyyy-mm-dd, typed in text fields: the window never draws the value
+// of an <input type="date">. the range covers both whole local days, as
+// [start, end) milliseconds. a missing or invalid date leaves that end open
 export function dayRange(from: string, to: string): [number | null, number | null] {
   const day = (value: string, plus: number): number | null => {
     const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
@@ -195,6 +196,9 @@ export function dayRange(from: string, to: string): [number | null, number | nul
   };
   return [day(from, 0), day(to, 1)];
 }
+
+/// false for text a date filter cannot use, so the field can say so
+export const isDateOrEmpty = (value: string): boolean => !value || dayRange(value, "")[0] !== null;
 
 export const inRange = (ms: number, start: number | null, end: number | null): boolean =>
   (start === null || ms >= start) && (end === null || ms < end);

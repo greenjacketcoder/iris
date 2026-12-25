@@ -125,10 +125,10 @@ describe("Usage of a past day", () => {
     const clock = vi.spyOn(Date, "now").mockReturnValue(at(26) - 60_000);
     vi.mocked(invoke).mockResolvedValue([]);
     mount();
-    expect([dayField().value, dayField().max]).toEqual(["2026-12-25", "2026-12-25"]);
+    expect(dayField().value).toBe("2026-12-25");
     clock.mockReturnValue(at(26) + 60_000);
     document.dispatchEvent(new Event("visibilitychange"));
-    expect([dayField().value, dayField().max, pressed()]).toEqual(["2026-12-26", "2026-12-26", ["Day"]]);
+    expect([dayField().value, pressed()]).toEqual(["2026-12-26", ["Day"]]);
     expect(invoke).toHaveBeenLastCalledWith(expect.anything(), { fromMs: at(26), toMs: at(26) + 60_000 });
   });
 

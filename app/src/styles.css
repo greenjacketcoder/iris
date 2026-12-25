@@ -2027,9 +2027,11 @@ html {
 .alerts-date span {
   font-size: var(--fz-sm);
 }
-/* native date inputs follow the root color-scheme, so the picker matches the theme */
 .alerts-date input {
-  width: 130px;
+  width: 96px;
+}
+.alerts-date input[aria-invalid="true"]:not(:focus) {
+  color: var(--danger-ink);
 }
 .triage-select {
   width: 112px;
@@ -3322,7 +3324,7 @@ button.drill-row:hover .name {
   color: var(--text);
   font-family: var(--ui);
   font-size: var(--fz-ui);
-  color-scheme: inherit;
+  width: 120px;
 }
 .scope.pickable {
   cursor: pointer;
