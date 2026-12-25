@@ -1,8 +1,10 @@
-import { createEffect, createMemo, createResource, createSignal, For, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createResource, createSignal, For, lazy, onMount, Show, Suspense } from "solid-js";
 import { appName, refreshKnownApps } from "../lib/apps";
 import { invoke, revealItemInDir } from "../lib/host";
 import { Icon } from "../components/Icon";
 import { AppIcon } from "../components/AppIcon";
+import { dayRange } from "../lib/alerts";
+import { firstDay, isoDay, openAppHosts, RETENTION_DAYS } from "../lib/drill";
 import { adapterLabel, engine, type AdapterKind } from "../lib/engine";
 import { persisted } from "../lib/persist";
 import { bytes, sentence } from "../lib/format";
@@ -10,12 +12,14 @@ import { fileName } from "../lib/path";
 import { formatGb, quota } from "../lib/quota";
 import { blockHosts, blocksHosts, refreshRules } from "../lib/rules";
 import { isAddress } from "../lib/feeds";
-import { openAppHosts } from "../lib/drill";
 import { csvCell } from "../lib/csv";
 
+const NetworkMap = lazy(() => import("../components/NetworkMap"));
 
 const SPANS = ["day", "week", "month"] as const;
 type Span = (typeof SPANS)[number];
+/// `day` is a past day as in a date field, "" for the span up to now
+type Period = { span: Span; day: string; now: number };
 
 interface AppTotal {
   app: string;
@@ -32,7 +36,12 @@ interface AdapterUsageRow {
   kind: AdapterKind;
   bytes: { sent: number; recv: number };
 }
-
+interface PlaceUsage {
+  place: string | null;
+  app: string;
+  host: string;
+  bytes: { sent: number; recv: number };
+}
 
 function since(span: Span, now = Date.now()): number {
   if (span === "day") {
@@ -43,17 +52,29 @@ function since(span: Span, now = Date.now()): number {
   return now - (span === "week" ? 7 : 30) * 86_400_000;
 }
 
-function Comparison(props: { span: Span; now: number; sent: number; recv: number }) {
-  const [previous] = createResource(() => ({ span: props.span, now: props.now }), async ({ span, now }) => {
+/// the day `days` after `day`; not in steps of 24 hours, which miss when the clocks change
+const dayAfter = (day: string, days: number) => {
+  const [year, month, date] = day.split("-").map(Number);
+  return isoDay(new Date(year, month - 1, date + days).getTime());
+};
+
+function range({ span, day, now }: Period): { fromMs: number; toMs: number } {
+  const [from, to] = dayRange(day, day);
+  return from !== null && to !== null ? { fromMs: from, toMs: to } : { fromMs: since(span, now), toMs: now };
+}
+
+function Comparison(props: Period & { sent: number; recv: number }) {
+  const [previous] = createResource(() => ({ span: props.span, day: props.day, now: props.now }), async ({ span, day, now }) => {
     const start = since(span, now);
     const yesterday = new Date(now);
     yesterday.setDate(yesterday.getDate() - 1);
     // Only 45 days are retained, so compare the two halves of the 30-day view.
-    const range = span === "day" ? { fromMs: since("day", +yesterday), toMs: +yesterday }
+    const before = day ? range({ span, day: dayAfter(day, -1), now })
+      : span === "day" ? { fromMs: since("day", +yesterday), toMs: +yesterday }
       : span === "week" ? { fromMs: since("week", start), toMs: start }
       : { fromMs: start, toMs: start + 15 * 86_400_000 };
     try {
-      const rows = await invoke<AppTotal[]>("get_usage_totals", range);
+      const rows = await invoke<AppTotal[]>("get_usage_totals", before);
       if (!rows.length) return null;
       return rows.reduce((sum, row) => ({ sent: sum.sent + row.sent, recv: sum.recv + row.recv }), { sent: 0, recv: 0 });
     } catch {
@@ -62,14 +83,14 @@ function Comparison(props: { span: Span; now: number; sent: number; recv: number
   });
   const change = (key: "sent" | "recv") => {
     const before = previous()![key];
-    const current = props.span === "month" ? props[key] - before : props[key];
+    const current = props.span === "month" && !props.day ? props[key] - before : props[key];
     if (current < 0) return "History changed, refresh to compare";
     const delta = current - before;
     return `${bytes(current)} vs ${bytes(before)} · ${delta === 0 ? "unchanged" : bytes(Math.abs(delta)) + (delta > 0 ? " more" : " less")}`;
   };
   return (
     <div class="tile" role="status">
-      <div class="k">{props.span === "day" ? "Today vs yesterday at this time" : props.span === "week"
+      <div class="k">{props.day ? "This day vs the day before" : props.span === "day" ? "Today vs yesterday at this time" : props.span === "week"
         ? "Last 7 days vs previous 7 days" : "Last 15 days vs previous 15 days"} · Recorded traffic only</div>
       <Show when={!previous.loading && previous()} fallback={
         previous.loading ? "Comparing…" : previous() === null ? "No earlier traffic recorded" : "Couldn't load comparison"
@@ -85,20 +106,32 @@ function Comparison(props: { span: Span; now: number; sent: number; recv: number
 export function Usage() {
   onMount(() => void refreshKnownApps());
   const [span, setSpan] = persisted<Span>("usage.span", "day");
+  const [day, setDay] = createSignal("");
+  const [view, setView] = persisted<"apps" | "countries">("usage.view", "apps");
   const [compare, setCompare] = createSignal(false);
   const [retries, setRetries] = createSignal(0);
-  const period = createMemo(() => ({ span: span(), online: engine.online(), retries: retries(), now: Date.now() }));
+  const period = createMemo(() => ({ span: span(), day: day(), online: engine.online(), retries: retries(), now: Date.now() }));
+  // the day on screen, "" while that is a week or month
+  const shownDay = () => day() || (span() === "day" ? isoDay(period().now) : "");
+  const chooseSpan = (next: Span) => {
+    setDay("");
+    setSpan(next);
+  };
+  const chooseDay = (next: string) => {
+    if (dayRange(next, next)[0] === null || next < firstDay(Date.now())) return;
+    // today is what Day shows, and nothing is saved after it
+    if (next >= isoDay(Date.now())) chooseSpan("day");
+    else setDay(next);
+  };
+  const stepDay = (days: number) => chooseDay(dayAfter(shownDay() || isoDay(Date.now()), days));
 
   // key on the engine's online state too, so history loads once the service
   // connects even if this tab was opened during startup
   const [totals] = createResource(
     period,
-    async ({ span: s, now }): Promise<AppTotal[] | null> => {
+    async (shown): Promise<AppTotal[] | null> => {
       try {
-        const rows = await invoke<AppTotal[]>("get_usage_totals", {
-          fromMs: since(s, now),
-          toMs: now,
-        });
+        const rows = await invoke<AppTotal[]>("get_usage_totals", range(shown));
         return rows.sort((a, b) => b.sent + b.recv - (a.sent + a.recv));
       } catch {
         // A late failure must not replace the current period's empty state.
@@ -109,17 +142,35 @@ export function Usage() {
 
   const [byAdapter] = createResource(
     period,
-    async ({ span: s, now }): Promise<AdapterUsageRow[]> => {
+    async (shown): Promise<AdapterUsageRow[]> => {
       try {
-        return await invoke<AdapterUsageRow[]>("get_adapter_usage", {
-          fromMs: since(s, now),
-          toMs: now,
-        });
+        return await invoke<AdapterUsageRow[]>("get_adapter_usage", range(shown));
       } catch {
         return [];
       }
     },
   );
+
+  const [places] = createResource(
+    () => view() === "countries" && period(),
+    async (shown): Promise<PlaceUsage[] | null> => {
+      try {
+        return await invoke<PlaceUsage[]>("get_place_usage", range(shown));
+      } catch {
+        return null;
+      }
+    },
+  );
+  // the last day stays, dimmed, while the next one loads: a new map would lose
+  // the chosen country and the globe's position at every step
+  const destinations = createMemo(() => places.latest?.map(({ place, app, host, bytes }) => ({
+    country: place ?? undefined,
+    scope: place ?? undefined,
+    app: app ? appName(app) : "Other apps and hosts",
+    path: app,
+    host,
+    bytes,
+  })));
 
   const [opened, setOpened] = createSignal<string>();
   const [hosts, { refetch: retryHosts }] = createResource(
@@ -130,9 +181,9 @@ export function Usage() {
       if (!path || totals.loading || !totals()?.some((row) => row.app === path)) return;
       return { path, ...period() };
     },
-    async ({ path, span: s, now }): Promise<HostSummary | null> => {
+    async ({ path, ...shown }): Promise<HostSummary | null> => {
       try {
-        return await invoke<HostSummary>("get_host_summary", { path, fromMs: since(s, now), toMs: now });
+        return await invoke<HostSummary>("get_host_summary", { path, ...range(shown) });
       } catch {
         return null;
       }
@@ -213,7 +264,7 @@ export function Usage() {
     }
     try {
       const path = await invoke<string>("save_download", {
-        name: `iris-usage-${span()}.csv`,
+        name: `iris-usage-${day() || span()}.csv`,
         contents: lines.join("\n"),
       });
       await revealItemInDir(path);
@@ -233,16 +284,31 @@ export function Usage() {
             <For each={SPANS}>
               {(s) => (
                 <button
-                  classList={{ on: span() === s }}
-                  aria-pressed={span() === s}
-                  onClick={() => setSpan(s)}
+                  classList={{ on: !day() && span() === s }}
+                  aria-pressed={!day() && span() === s}
+                  onClick={() => chooseSpan(s)}
                 >
                   {sentence(s)}
                 </button>
               )}
             </For>
           </div>
-          <button class="btn" onClick={exportCsv} disabled={list().length === 0} title="Export this period to CSV in Downloads">
+          <div class="usage-day" role="group" aria-label="one day">
+            <button class="btn icon" title="Previous day" aria-label="Previous day"
+              disabled={!!day() && day() <= firstDay(period().now)} onClick={() => stepDay(-1)}>‹</button>
+            <input
+              class="day-pick"
+              type="date"
+              aria-label="Pick a day"
+              min={firstDay(Date.now())}
+              max={isoDay(Date.now())}
+              value={shownDay()}
+              onChange={(event) => chooseDay(event.currentTarget.value)}
+              onBlur={(event) => (event.currentTarget.value = shownDay())}
+            />
+            <button class="btn icon" title="Next day" aria-label="Next day" disabled={!day()} onClick={() => stepDay(1)}>›</button>
+          </div>
+          <button class="btn" onClick={exportCsv} disabled={list().length === 0} title="Export each app's totals for this period to CSV in Downloads">
             <Icon name="download" /> Export
           </button>
           <button class="btn" aria-pressed={compare()} disabled={!list().length} onClick={() => setCompare(!compare())}>
@@ -296,7 +362,9 @@ export function Usage() {
       </div>
 
       <Show when={compare() && list().length > 0}>
-        <Comparison span={span()} now={period().now} sent={up().total} recv={down().total} />
+        <div class="tiles">
+          <Comparison span={span()} day={day()} now={period().now} sent={up().total} recv={down().total} />
+        </div>
       </Show>
       <Show when={adapterRows().length > 0}>
         <div class="tiles">
@@ -315,6 +383,26 @@ export function Usage() {
         </div>
       </Show>
 
+      <div class="seg usage-view" role="group" aria-label="Show traffic by">
+        <button classList={{ on: view() !== "countries" }} aria-pressed={view() !== "countries"} onClick={() => setView("apps")}>Apps</button>
+        <button classList={{ on: view() === "countries" }} aria-pressed={view() === "countries"} onClick={() => setView("countries")}>Countries</button>
+      </div>
+      <Show when={view() === "countries"}>
+        <Show when={destinations()} fallback={
+          <Show when={!places.loading} fallback={<div role="status">Loading countries…</div>}>
+            <div class="tool-err" role="alert">
+              Couldn't load the countries. <button class="btn" onClick={() => setRetries((n) => n + 1)}>Retry</button>
+            </div>
+          </Show>
+        }>
+          {(shown) => (
+            <div classList={{ "usage-stale": places.loading }} aria-busy={places.loading}>
+              <Suspense fallback="Loading map…"><NetworkMap measured connections={shown()} /></Suspense>
+            </div>
+          )}
+        </Show>
+      </Show>
+      <Show when={view() !== "countries"}>
       <Show
         when={list().length > 0}
         fallback={
@@ -324,7 +412,9 @@ export function Usage() {
             <p>
               {loadError() && !totals.loading
                 ? "The engine couldn't return usage history. It may be offline, or the history store is unavailable."
-                : `Iris keeps a rolling record of how much each app sends and receives. This ${span()}'s totals show up here once traffic is recorded.`}
+                : day()
+                  ? `Iris has no traffic saved for this day. Usage is kept for ${RETENTION_DAYS} days.`
+                  : `Iris keeps a rolling record of how much each app sends and receives. This ${span()}'s totals show up here once traffic is recorded.`}
             </p>
             <Show when={loadError() && !totals.loading}>
               <button class="btn" onClick={() => setRetries((n) => n + 1)}>Retry</button>
@@ -389,6 +479,7 @@ export function Usage() {
             )}
           </For>
         </div>
+      </Show>
       </Show>
     </section>
   );

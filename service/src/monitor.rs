@@ -8,7 +8,8 @@ use crate::engine::Engine;
 use crate::plugins::registry::EnrichmentRegistry;
 use crate::rules::RuleStore;
 use crate::tracker::Tracker;
-use iris_core::{Aggregator, AlertKind, AppSample, EnrichTarget, FirewallMode, Severity};
+use iris_core::enrich::ip_scope;
+use iris_core::{Aggregator, AlertKind, AppSample, EnrichTarget, FirewallMode, Severity, StatsTick};
 use iris_ipc::ServerMessage;
 use iris_store::Store;
 use std::collections::HashSet;
@@ -833,7 +834,7 @@ fn sample_forever(
             for kind in suspicious {
                 engine.publish(ServerMessage::Alert(store.insert_alert(&kind, tick.at_ms)));
             }
-            store.record_host_usage(tick.at_ms, &host_usage);
+            store.record_host_usage_with(tick.at_ms, &host_usage, |host| place_of(&tick, host, |addr| enrich.registry.country(addr)));
             store.record_connections(&tick, |addr| enrich.registry.country(addr));
             baseline_done = true;
             for app in &tick.apps {
@@ -1051,9 +1052,24 @@ fn loopback_only(app: &AppSample) -> bool {
         && conns.all(|conn| conn.direction == iris_core::Direction::Outbound && is_loopback(conn.remote.addr))
 }
 
+/// where a host of this tick is: its address's country, or the network scope
+/// of a local one. a host only goes by a name while a connection with that
+/// name is open, and the connection has the address
+fn place_of(tick: &StatsTick, host: &str, country: impl Fn(IpAddr) -> Option<String>) -> Option<String> {
+    let named = || {
+        let mut conns = tick.apps.iter().flat_map(|app| &app.processes).flat_map(|process| &process.conns);
+        conns.find(|conn| conn.host.as_deref() == Some(host)).map(|conn| conn.remote.addr)
+    };
+    let addr = host.parse().ok().or_else(named)?;
+    match ip_scope(&addr) {
+        "Public internet" | "Unspecified" => country(addr),
+        scope => Some(scope.into()),
+    }
+}
+
 #[cfg(test)]
 mod localhost_tests {
-    use super::{is_loopback, loopback_only};
+    use super::{is_loopback, loopback_only, place_of};
     use iris_core::{AppId, AppSample, ByteCounts, Conn, ConnState, Direction, Endpoint, ProcSample, Protocol, StatsTick};
     use iris_store::Store;
 
@@ -1106,6 +1122,27 @@ mod localhost_tests {
         }
         for addr in ["192.168.1.10", "169.254.1.1", "224.0.0.251", "fe80::1", "ff02::fb", "8.8.8.8", "::ffff:8.8.8.8"] {
             assert!(!is_loopback(addr.parse().unwrap()), "{addr}");
+        }
+    }
+
+    #[test]
+    fn a_host_is_placed_by_its_own_address_or_that_of_its_connection() {
+        let mut app = app(&[("192.168.1.10", Direction::Outbound), ("203.0.113.7", Direction::Outbound)]);
+        let conns = &mut app.processes[0].conns;
+        conns[0].host = Some("nas.example".into());
+        conns[1].host = Some("site.example".into());
+        let tick = tick(1_000, app);
+        let place = |host| place_of(&tick, host, |addr| (addr.to_string() == "203.0.113.7").then(|| "Canada".into()));
+        for (host, expected) in [
+            ("site.example", Some("Canada")),
+            ("203.0.113.7", Some("Canada")),
+            ("198.51.100.4", None),
+            ("nas.example", Some("Private network")),
+            ("fe80::1", Some("Link-local")),
+            ("0.0.0.0", None),
+            ("closed.example", None),
+        ] {
+            assert_eq!(place(host).as_deref(), expected, "{host}");
         }
     }
 

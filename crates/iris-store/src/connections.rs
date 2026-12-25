@@ -573,7 +573,7 @@ mod tests {
             // back to what version 14 left on disk
             store
                 .conn
-                .execute_batch("DROP TABLE connections; DELETE FROM settings WHERE key = 'connection_log'; PRAGMA user_version = 14;")
+                .execute_batch("DROP TABLE connections; DELETE FROM settings WHERE key = 'connection_log'; ALTER TABLE host_usage DROP COLUMN place; PRAGMA user_version = 14;")
                 .unwrap();
             store.close();
         }

@@ -52,4 +52,4 @@ pub use rule::{
     BACKUP_MAX_BYTES,
 };
 pub use util::{amount, is_loopback, log_filter, now_ms, wide};
-pub use usage::{Granularity, HostHistory, HostUsage, UsageBucket, UsageQuery};
+pub use usage::{Granularity, HostHistory, HostUsage, PlaceUsage, UsageBucket, UsageQuery};
