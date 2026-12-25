@@ -6,7 +6,7 @@ import { AppIcon } from "../components/AppIcon";
 import { adapterLabel, engine, type AppSample } from "../lib/engine";
 import { rate } from "../lib/format";
 import { fileName } from "../lib/path";
-import { dayLabel, dayWindow, firstDay, isoDay, momentLabel, openMoment, type Granularity } from "../lib/drill";
+import { dayLabel, dayWindow, isoDay, momentLabel, openMoment, type Granularity } from "../lib/drill";
 
 const RANGES = ["5m", "1h", "24h", "7d"] as const;
 type GraphRange = (typeof RANGES)[number];
@@ -187,12 +187,12 @@ export function Graph() {
           </div>
           <input
             class="day-pick"
-            type="date"
+            type="text"
+            placeholder="YYYY-MM-DD"
             aria-label="Pick a day"
-            min={firstDay(Date.now())}
-            max={today()}
             value={day() ?? ""}
             onChange={(event) => pickDay(event.currentTarget.value)}
+            onBlur={(event) => (event.currentTarget.value = day() ?? "")}
           />
         </div>
       </div>

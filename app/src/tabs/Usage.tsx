@@ -311,10 +311,9 @@ export function Usage() {
               disabled={!!day() && day() <= firstDay(period().now)} onClick={() => stepDay(-1)}>‹</button>
             <input
               class="day-pick"
-              type="date"
+              type="text"
+              placeholder="YYYY-MM-DD"
               aria-label="Pick a day"
-              min={firstDay(period().now)}
-              max={today()}
               value={shownDay()}
               onChange={(event) => chooseDay(event.currentTarget.value)}
               onBlur={(event) => (event.currentTarget.value = shownDay())}

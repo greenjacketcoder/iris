@@ -13,9 +13,13 @@ pub(super) const SCHEMA_V17_HOST_PLACE: &str = "ALTER TABLE host_usage ADD COLUM
 /// lines a place gets: its busiest app and host pairs, then one for the rest
 const LINES_PER_PLACE: i64 = 25;
 
-/// give the hours saved before v17 a place where the history knows one: the
-/// country the connection log has for the host, or the scope of its address
+/// give the hours saved before v18 a place where the history knows one: the
+/// country the connection log has for the host, or the scope of its address.
+/// TCP downloads used to be saved under this PC's own address, so an hour that
+/// only received does not count as a local device's
 pub(super) fn locate_saved(conn: &Connection) -> rusqlite::Result<()> {
+    // v17, never released, did count those
+    conn.execute("UPDATE host_usage SET place = NULL WHERE place IS NOT NULL", [])?;
     conn.execute(
         "WITH logged AS MATERIALIZED (
              SELECT COALESCE(host, addr) AS host, country, MAX(last_ms) FROM connections WHERE country IS NOT NULL GROUP BY 1
@@ -23,7 +27,7 @@ pub(super) fn locate_saved(conn: &Connection) -> rusqlite::Result<()> {
          UPDATE host_usage SET place = logged.country FROM logged WHERE logged.host = host_usage.host",
         [],
     )?;
-    let mut statement = conn.prepare("SELECT DISTINCT host FROM host_usage WHERE place IS NULL")?;
+    let mut statement = conn.prepare("SELECT DISTINCT host FROM host_usage WHERE place IS NULL AND sent > 0")?;
     let hosts = statement.query_map([], |row| row.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
     let local: serde_json::Map<String, serde_json::Value> = hosts
         .into_iter()
@@ -35,7 +39,7 @@ pub(super) fn locate_saved(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute(
         // joined to the JSON itself, SQLite would read all of it again for every row
         "WITH local AS MATERIALIZED (SELECT key AS host, value AS scope FROM json_each(?1))
-         UPDATE host_usage SET place = local.scope FROM local WHERE local.host = host_usage.host AND host_usage.place IS NULL",
+         UPDATE host_usage SET place = local.scope FROM local WHERE local.host = host_usage.host AND host_usage.place IS NULL AND host_usage.sent > 0",
         [serde_json::Value::Object(local).to_string()],
     )?;
     Ok(())
@@ -139,6 +143,8 @@ mod tests {
             let mut store = Store::open(&path).unwrap();
             let hosts = ["moved.example", "203.0.113.7", "192.168.1.9", "198.51.100.1", "unlogged.example"];
             store.record_host_usage(HOUR, &hosts.map(|host| row("x", host, 1, 1)));
+            // downloads used to be saved under this PC's own address
+            store.record_host_usage(HOUR, &[row("x", "192.168.1.2", 0, 9)]);
             store.write_unwritten();
             let logged = "INSERT INTO connections(path, host, addr, port, protocol, direction, country, first_ms, last_ms, count, sent, recv)
                  VALUES ('x', ?1, ?2, 443, 'tcp', 'outbound', ?3, ?4, ?4, 1, 0, 0)";
@@ -152,8 +158,17 @@ mod tests {
             }
             store.conn.execute_batch("ALTER TABLE host_usage DROP COLUMN place; PRAGMA user_version = 16;").unwrap();
         }
-        let store = Store::open(&path).unwrap();
-        let places: Vec<_> = lines(&store, 0, 2 * HOUR).into_iter().map(|(place, _, host, ..)| (host, place)).collect();
+        let upgraded = || {
+            let store = Store::open(&path).unwrap();
+            let places: Vec<_> = lines(&store, 0, 2 * HOUR).into_iter().map(|(place, _, host, ..)| (host, place)).collect();
+            (store, places)
+        };
+        let (store, places) = upgraded();
+        // what a 0.7.2 test build saved: that address counted as a local device
+        store.conn.execute_batch("UPDATE host_usage SET place = 'Private network' WHERE host = '192.168.1.2'; PRAGMA user_version = 17;").unwrap();
+        store.close();
+        drop(store);
+        let (store, again) = upgraded();
         store.close();
         drop(store);
         std::fs::remove_file(&path).unwrap();
@@ -161,7 +176,9 @@ mod tests {
         assert_eq!(known("moved.example"), Some("Japan"));
         assert_eq!(known("203.0.113.7"), Some("France"));
         assert_eq!(known("192.168.1.9"), Some("Private network"));
+        assert_eq!(known("192.168.1.2"), None);
         assert_eq!(known("198.51.100.1"), None);
         assert_eq!(known("unlogged.example"), None);
+        assert_eq!(places, again);
     }
 }
