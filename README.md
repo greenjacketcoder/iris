@@ -404,6 +404,7 @@ IP or CIDR per line (with `#` comments) in `%ProgramData%\Iris\watchlist.txt`.
 | Memory use | The installed app levelled off at about 86 MB in half an hour with the window open on Activity, and stayed below 145 MB in 12 minutes of changing tabs. In simulated runs it held about 91 MB over 24 hours, and stayed under 230 MB over 8 hours of constant tab switching. |
 | Firewall | Tested on Windows. Blocking and unblocking work, and a block survives a Windows restart and an upgrade while other apps stay online. |
 | Rule notes, conflict warnings and block counts | Tested in the installed app against the Windows firewall, including after an engine restart. Notes on rules from a plugin are only unit-tested |
+| Settings backup and app groups | **Not tested in the installed app yet.** Unit tests cover them, including failures forced at each step |
 | DNS and DHCP in Ask mode | Tested on Windows 11: name lookup and address renewal work in Ask mode while another program on the DNS port is held. Not yet run on Windows 10 |
 | Activity and Usage | Process details, signature checks, connection rankings and period comparisons tested on Windows. The new process details opened in the installed app; script names are only unit-tested |
 | Threat feeds | Tested on Windows with a controlled address: blocking, exceptions, logging and range export work, and a failed download keeps the existing blocks. Entries touching private, Tailscale, loopback or multicast space are refused |
@@ -430,9 +431,9 @@ Iris never phones home.
   lookups. The one exception is a switch you turn on yourself (below).
 - **Everything stays on your machine.** Traffic history, the connection log,
   alerts, DNS lookups and each block rule's count live in a local SQLite database
-  under `%ProgramData%\Iris`. Rules and their notes are in `rules.json` in the
-  same folder. You can turn the connection log off, or clear it, in Settings,
-  History.
+  under `%ProgramData%\Iris`. Rules and their notes are in `rules.json`, and app
+  groups in `groups.json`, in the same folder. You can turn the connection log
+  off, or clear it, in Settings, History.
 - **A settings backup is an ordinary file.** It lists your apps' paths, your
   network names, the hardware address of each profile's router and the full
   address of any threat list you added. Iris saves it only in Downloads. Keep it

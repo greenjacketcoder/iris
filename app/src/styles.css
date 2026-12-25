@@ -3069,7 +3069,8 @@ html {
 .app-groups {
   margin-bottom: var(--s3);
 }
-.app-groups :is(.set-name, small) {
+.app-groups :is(.set-name, small, h3),
+.tool-note {
   overflow-wrap: anywhere;
 }
 .app-groups .field {

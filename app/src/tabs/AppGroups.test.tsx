@@ -119,17 +119,17 @@ it("edits one group and keeps a change made elsewhere to the others", async () =
     ["/doom", true], ["/gone", true], ["/chat", false], ["/mail", false],
   ]);
   saved = [...saved, { name: "Elsewhere", apps: ["/x"] }];
-  type("Group name", "Play");
+  type("Group name", " Play  time ");
   line("/gone").click();
   button("Save").click();
 
   await vi.waitFor(() => expect(dialog()).toBeNull());
   expect(saved).toEqual([
-    { name: "Play", apps: ["/doom"] },
+    { name: "Play time", apps: ["/doom"] },
     { name: "Work", apps: ["/mail"] },
     { name: "Elsewhere", apps: ["/x"] },
   ]);
-  expect(document.activeElement).toBe(button("Edit Play"));
+  expect(document.activeElement).toBe(button("Edit Play time"));
   expect(calls("group_preview")).toEqual([]);
 });
 
@@ -162,6 +162,34 @@ it("asks once before it deletes a group", async () => {
   expect(document.activeElement).toBe(button("New group"));
 });
 
+it("offers an app seen since Protect opened, and one only a rule names", async () => {
+  known = [...known, "/new"];
+  listed = [stored(1, "/ruled")];
+  await refreshRules();
+  button("New group").click();
+  await vi.waitFor(() => expect(line("/new")).toBeDefined());
+  expect(line("/ruled")).toBeDefined();
+});
+
+it("undoes the last step on Escape before it closes the editor", () => {
+  const escape = () =>
+    document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  button("Edit Games").click();
+  type("Group name", "Play");
+  button("Delete group").click();
+  expect(document.activeElement).toBe(button("Keep"));
+  escape();
+  expect(document.activeElement).toBe(button("Delete group"));
+  expect(field("Group name").value).toBe("Play");
+
+  type("Search apps to add", "mail");
+  field("Search apps to add").focus();
+  escape();
+  expect(field("Search apps to add").value).toBe("");
+  escape();
+  expect(dialog()).toBeNull();
+});
+
 it("caps a long list and says how to narrow it", async () => {
   known = Array.from({ length: 101 }, (_, i) => `/app${i}`);
   await refreshKnownApps();
@@ -187,7 +215,7 @@ it("changes rules only after the preview is confirmed, one preview at a time", a
   button("Block").click();
   expect(dialog()!.textContent).toContain("Changing the rules.");
   expect(dialog()!.textContent).not.toContain("Restoring");
-  await vi.waitFor(() => expect(root.querySelector(".tool-note")?.textContent).toBe('The apps in "Games" are now blocked.'));
+  await vi.waitFor(() => expect(root.querySelector(".tool-note")?.textContent).toBe('Block rules set for the apps in "Games".'));
   expect(calls("backup_restore")).toEqual([["backup_restore", { id: 7 }]]);
   expect(dialog()).toBeNull();
   expect(panel()!.textContent).toContain("2 apps · 1 blocked");
@@ -210,9 +238,23 @@ it("keeps a failure in the preview, and a preview that can't be made above the p
   expect(document.activeElement).toBe(button("Block the apps in Games"));
 });
 
+it("keeps the preview and its error when the last group goes meanwhile", async () => {
+  restore = () => {
+    saved = [];
+    return Promise.reject("Your settings changed since the preview.");
+  };
+  button("Block the apps in Games").click();
+  await vi.waitFor(() => expect(dialog()).not.toBeNull());
+  button("Block").click();
+  await vi.waitFor(() => expect(dialog()!.querySelector('[role="alert"]')?.textContent).toContain("settings changed"));
+  button("Cancel").click();
+  expect(panel()).toBeNull();
+  expect(button("New group").disabled).toBe(false);
+});
+
 it("has nothing to confirm when every app is already in that state", async () => {
   previewed = async () => ({ id: 8, notes: [], sections: [] });
   button("Allow the apps in Work").click();
-  await vi.waitFor(() => expect(dialog()?.textContent).toContain("Nothing to change: every app in this group is already allowed."));
+  await vi.waitFor(() => expect(dialog()?.textContent).toContain("Nothing to change: every app in this group already has a permanent Allow rule."));
   expect(button("Allow").disabled).toBe(true);
 });

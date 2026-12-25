@@ -3,7 +3,7 @@ import { Key } from "@solid-primitives/keyed";
 import { AppIcon } from "../components/AppIcon";
 import { Icon } from "../components/Icon";
 import { RestorePreview } from "../components/RestorePreview";
-import { appName, knownApps } from "../lib/apps";
+import { appName, knownApps, refreshKnownApps } from "../lib/apps";
 import type { BackupPreview } from "../lib/backup";
 import { engine, engineTask } from "../lib/engine";
 import { closeOnEscape } from "../lib/escape";
@@ -14,10 +14,27 @@ import { rules } from "../lib/rules";
 
 export type GroupPreview = { name: string; action: GroupAction; preview: BackupPreview };
 
-const ACTIONS: Array<{ action: GroupAction; label: string; state: string; title?: string }> = [
-  { action: "block", label: "Block", state: "blocked" },
-  { action: "allow", label: "Allow", state: "allowed" },
-  { action: null, label: "Open", state: "open", title: "Remove the block and allow rules of these apps" },
+// these speak of rules: a timed, profile or quota block can still hold an app
+const ACTIONS: Array<{ action: GroupAction; label: string; title?: string; unchanged: string; done: string }> = [
+  {
+    action: "block",
+    label: "Block",
+    unchanged: "Nothing to change: every app in this group already has a permanent Block rule.",
+    done: "Block rules set for the apps in",
+  },
+  {
+    action: "allow",
+    label: "Allow",
+    unchanged: "Nothing to change: every app in this group already has a permanent Allow rule.",
+    done: "Allow rules set for the apps in",
+  },
+  {
+    action: null,
+    label: "Open",
+    title: "Lift the permanent outgoing rules of these apps. Timed, profile and quota blocks stay.",
+    unchanged: "Nothing to change: no app in this group has a permanent outgoing rule in force.",
+    done: "Permanent outgoing rules lifted for the apps in",
+  },
 ];
 const wordsFor = (action: GroupAction) => ACTIONS.find((choice) => choice.action === action)!;
 
@@ -61,7 +78,7 @@ export function AppGroups(props: {
   };
 
   return (
-    <Show when={groups().length > 0 || props.editing !== null}>
+    <Show when={groups().length > 0 || props.editing !== null || props.preview !== null}>
       <div ref={panel} class="panel scoped-rules app-groups">
         <span class="label">App groups</span>
         <Key each={groups()} by={(group) => group.name}>
@@ -101,15 +118,15 @@ export function AppGroups(props: {
         </Show>
         <Show when={props.preview} keyed>
           {({ name, action, preview }) => {
-            const { label, state } = wordsFor(action);
+            const { label, unchanged, done } = wordsFor(action);
             return (
               <RestorePreview
                 preview={preview}
                 title={`${label} "${name}"`}
                 confirm={label}
-                unchanged={`Nothing to change: every app in this group is already ${state}.`}
-                close={(done) => {
-                  props.closePreview(done ? `The apps in "${name}" are now ${state}.` : "");
+                unchanged={unchanged}
+                close={(applied) => {
+                  props.closePreview(applied ? `${done} "${name}".` : "");
                   asked?.focus();
                 }}
               />
@@ -134,14 +151,16 @@ function GroupEditor(props: { group?: AppGroup; close: (name: string | null) => 
   const [error, setError] = createSignal("");
   let editor!: HTMLDivElement;
   let nameField!: HTMLInputElement;
+  let searchField!: HTMLInputElement;
   let deleteButton!: HTMLButtonElement;
   let keepButton!: HTMLButtonElement;
 
   const byName = (paths: string[]) => paths.toSorted((a, b) => compare(appName(a), appName(b)));
   // the group's own apps lead, also those Iris no longer knows
-  const paths = createMemo(() => [
-    ...new Set([...byName(own), ...byName(knownApps().map((known) => pathKey(known.app)))]),
-  ]);
+  const paths = createMemo(() => {
+    const others = [...knownApps().map((known) => known.app), ...rules().map(({ rule }) => rule.app)];
+    return [...new Set([...byName(own), ...byName(others.map(pathKey))])];
+  });
   const matching = createMemo(() => {
     const needle = query().trim().toLowerCase();
     return needle
@@ -152,8 +171,23 @@ function GroupEditor(props: { group?: AppGroup; close: (name: string | null) => 
   const cancel = () => {
     if (!busy()) props.close(group?.name ?? null);
   };
-  closeOnEscape(() => editor, cancel);
-  onMount(() => nameField.focus());
+  const keep = () => {
+    if (busy()) return;
+    setDeleting(false);
+    deleteButton.focus();
+  };
+  // Esc undoes the last step before it closes the editor
+  const back = () => {
+    if (deleting()) keep();
+    else if (query() && document.activeElement === searchField) setQuery("");
+    else cancel();
+  };
+  closeOnEscape(() => editor, back);
+  onMount(() => {
+    nameField.focus();
+    // an app can have shown up since Protect read the list
+    void refreshKnownApps();
+  });
 
   const replace = async (next: AppGroup | null) => {
     setBusy(true);
@@ -170,7 +204,7 @@ function GroupEditor(props: { group?: AppGroup; close: (name: string | null) => 
   };
   const save = () => {
     if (chosen().length === 0) setError("Choose at least one app.");
-    else void replace({ name: name().trim(), apps: chosen() });
+    else void replace({ name: name().trim().replace(/\s+/g, " "), apps: chosen() });
   };
 
   return (
@@ -183,7 +217,7 @@ function GroupEditor(props: { group?: AppGroup; close: (name: string | null) => 
         // closeOnEscape leaves Esc in a field to that field
         if (event.key !== "Escape") return;
         event.preventDefault();
-        cancel();
+        back();
       }}
     >
       <h3 id="group-title">{group ? "Edit group" : "New group"}</h3>
@@ -193,6 +227,7 @@ function GroupEditor(props: { group?: AppGroup; close: (name: string | null) => 
             ref={nameField}
             aria-label="Group name"
             placeholder="Group name"
+            maxlength={200}
             value={name()}
             onInput={(event) => setName(event.currentTarget.value)}
           />
@@ -200,6 +235,7 @@ function GroupEditor(props: { group?: AppGroup; close: (name: string | null) => 
         <label class="field">
           <Icon name="search" />
           <input
+            ref={searchField}
             aria-label="Search apps to add"
             placeholder="Search apps or paths"
             value={query()}
@@ -262,17 +298,7 @@ function GroupEditor(props: { group?: AppGroup; close: (name: string | null) => 
       >
         <div class="set-confirm" role="alert">
           <span class="set-desc">Delete this group? The rules of its apps stay as they are.</span>
-          <button
-            ref={keepButton}
-            class="btn"
-            disabled={busy()}
-            onClick={() => {
-              setDeleting(false);
-              deleteButton.focus();
-            }}
-          >
-            Keep
-          </button>
+          <button ref={keepButton} class="btn" disabled={busy()} onClick={keep}>Keep</button>
           <button class="btn" data-variant="danger" disabled={busy() || !!engineTask()} onClick={() => void replace(null)}>
             Delete
           </button>
