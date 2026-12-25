@@ -2,6 +2,7 @@ import { batch, createSignal } from "solid-js";
 import { invoke } from "./host";
 import { logUnlessOffline } from "./errors";
 import { pathKey } from "./path";
+import { refreshProfiles } from "./profiles";
 
 export interface RuleScope {
   remote?: { addr: string; prefix: number } | null;
@@ -37,6 +38,10 @@ export interface StoredRule {
   rule: Rule;
   filter_ids: number[];
   enabled: boolean;
+  /// what this block rule has stopped so far
+  blocked?: { count: number; last_ms: number } | null;
+  /// the rule that wins over this one, for all of its traffic or part of it
+  overridden?: { by: number; fully: boolean } | null;
 }
 
 const [rules, setRules] = createSignal<StoredRule[]>([]);
@@ -72,6 +77,29 @@ export function describeLifetime(rule: Rule, now = Date.now()): string {
   return minutes >= 120 ? `${Math.round(minutes / 60)} h left` : `${minutes} min left`;
 }
 
+/// what the rule that wins over this one takes from it, "" when none does
+export function describeConflict(stored: StoredRule): string {
+  if (!stored.overridden) return "";
+  const { by, fully } = stored.overridden;
+  // only a rule with the other action can win, so that much is known even
+  // after the winner has left the list
+  const allowWins = stored.rule.action === "block";
+  const winner = rules().find((other) => other.id === by);
+  const scope = winner ? ` for ${describeScope(winner.rule)}` : "";
+  return fully
+    ? `No effect. ${allowWins ? "An allow" : "A block"} rule${scope} decides this traffic.`
+    : `Partly overridden by the ${allowWins ? "allow" : "block"} rule${scope}.`;
+}
+
+/// the conflicts among these rules in a few words, "" when there are none
+export function conflictSummary(list: StoredRule[]): string {
+  const fully = list.filter((stored) => stored.overridden?.fully).length;
+  if (fully) return fully === 1 ? "1 rule has no effect" : `${fully} rules have no effect`;
+  const partly = list.filter((stored) => stored.overridden).length;
+  if (partly) return partly === 1 ? "1 rule is partly overridden" : `${partly} rules are partly overridden`;
+  return "";
+}
+
 // A delayed reply from an older connection must not overwrite a newer read.
 let latestRulesRead = 0;
 export async function refreshRules(): Promise<void> {
@@ -95,6 +123,13 @@ export async function refreshRules(): Promise<void> {
     setBlockedApps(blocked);
   });
 }
+
+/// how often a view of the rules reads them again: block counts rise, timed
+/// rules lapse and the network changes without the app doing anything
+export const RULES_REFRESH_MS = 10_000;
+
+/// the rules, with the profile in force that their conflicts are for
+export const refreshRulesAndProfile = () => void Promise.all([refreshRules(), refreshProfiles()]);
 
 /// is there an enabled block rule covering this app path?
 export function isBlocked(path: string): boolean {
@@ -192,20 +227,36 @@ export async function blockApp(path: string): Promise<void> {
   await refreshRules();
 }
 
-export async function unblockApp(path: string): Promise<void> {
-  const p = pathKey(path);
-  const hits = rules().filter((r) => r.rule.action === "block" && pathKey(r.rule.app) === p && coversWholeApp(r.rule));
+/// take rules out of force. a permanent one with a note is paused, so blocking
+/// or allowing again brings the note back. the rest go, one already paused too
+export async function liftRules(list: StoredRule[]): Promise<void> {
   // one round trip per rule, but never leave a half-finished unblock behind:
   // a failure on the second rule (engine restart, declined prompt) must still
   // report, and the caller's catch shows it
   try {
-    for (const r of hits) await invoke("rule_remove", { id: r.id });
+    for (const { id, rule, enabled } of list) {
+      if (enabled && rule.label && isPermanent(rule)) await invoke("rule_set_enabled", { id, enabled: false });
+      else await invoke("rule_remove", { id });
+    }
   } finally {
-  await refreshRules();
+    await refreshRules();
   }
+}
+
+export async function unblockApp(path: string): Promise<void> {
+  const p = pathKey(path);
+  await liftRules(
+    rules().filter((r) => r.enabled && r.rule.action === "block" && pathKey(r.rule.app) === p && coversWholeApp(r.rule)),
+  );
 }
 
 export async function removeRule(id: number): Promise<void> {
   await invoke("rule_remove", { id });
+  await refreshRules();
+}
+
+/// save why a rule exists; null clears it
+export async function setRuleNote(id: number, note: string | null): Promise<void> {
+  await invoke("rule_set_note", { id, note });
   await refreshRules();
 }

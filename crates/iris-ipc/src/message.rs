@@ -8,7 +8,7 @@ use std::net::IpAddr;
 
 /// bump when the wire shape changes incompatibly. the UI refuses to drive a
 /// service whose protocol differs, so a partial update never mismatches schemas.
-pub const PROTOCOL_VERSION: u32 = 28;
+pub const PROTOCOL_VERSION: u32 = 29;
 
 /// conditions that quietly undermine the engine, for the UI to surface
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -145,6 +145,13 @@ pub enum ClientMessage {
         req: u64,
         id: i64,
         enabled: bool,
+    },
+    /// save the note on a rule, or clear it with none. privileged like any
+    /// other rule change
+    SetRuleNote {
+        req: u64,
+        id: i64,
+        note: Option<String>,
     },
     GetUsage {
         req: u64,

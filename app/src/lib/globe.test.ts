@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
+import codes from "../components/countries.json";
 import outlines from "../components/globe.json";
 import world from "../components/world.json";
-import { middle, ring, trace, type Ring, type View } from "./globe";
+import { arc, center, LIFT, middle, ring, trace, traceArc, type Ring, type View } from "./globe";
 
 const shapes = Object.fromEntries(Object.entries(outlines.countries).map(([name, country]) => [name, country.map(ring)]));
 const borders = outlines.borders.map(ring);
@@ -159,4 +160,60 @@ it("draws the borders where two countries meet", () => {
   for (const [lon, lat] of [[-110, 49], [15, 49.5]]) {
     expect(draw(borders, at(lon, lat), true).flat().some(([x, y]) => Math.hypot(x, y) < 60)).toBe(true);
   }
+});
+
+describe("the lines between countries", () => {
+  const from = (a: string, b: string) => arc(center(shapes[a]), center(shapes[b]));
+  const heights = (points: number[]) =>
+    Array.from({ length: points.length / 3 }, (_, i) => Math.hypot(...points.slice(i * 3, i * 3 + 3)));
+  function drawn(points: number[], view: View) {
+    const lines: number[][][] = [];
+    const path = {
+      moveTo: (x: number, y: number) => void lines.push([[x, y]]),
+      lineTo: (x: number, y: number) => void lines[lines.length - 1].push([x, y]),
+      arc() {}, closePath() {},
+    };
+    traceArc(path, points, view, 0, 0, R);
+    return lines;
+  }
+
+  it("start and end on the ground, and rise more the further they go", () => {
+    const near = heights(from("France", "Germany"));
+    const far = heights(from("France", "New Zealand"));
+    for (const line of [near, far]) {
+      expect(line[0]).toBeCloseTo(1, 9);
+      expect(line[line.length - 1]).toBeCloseTo(1, 9);
+    }
+    expect(Math.max(...far)).toBeGreaterThan(Math.max(...near));
+    expect(Math.max(...far)).toBeLessThanOrEqual(1 + LIFT);
+  });
+
+  it("join the middles of both countries in one piece when both are in view", () => {
+    const lines = drawn(from("France", "Germany"), { ...middle(shapes.France), zoom: 1 });
+    expect(lines).toHaveLength(1);
+    expect(Math.hypot(...lines[0][0])).toBeLessThan(1);
+    const end = drawn(from("France", "Germany"), { ...middle(shapes.Germany), zoom: 1 })[0].pop()!;
+    expect(Math.hypot(...end)).toBeLessThan(1);
+  });
+
+  it("are hidden where the globe is in front of them", () => {
+    const { lon, lat } = middle(shapes.France);
+    expect(drawn(from("France", "Germany"), { lon: lon + 180, lat: -lat, zoom: 1 })).toEqual([]);
+    const over = drawn(from("France", "Australia"), { lon, lat, zoom: 1 }).flat();
+    expect(over.length).toBeGreaterThan(10);
+    // it ends at or outside the rim, never inside it
+    expect(Math.hypot(...over[over.length - 1])).toBeGreaterThan(0.95 * R);
+  });
+
+  it("are finite between every pair of countries", () => {
+    const names = Object.keys(shapes);
+    for (const a of names) for (const b of names) {
+      if (a !== b && !from(a, b).every(Number.isFinite)) throw new Error(`${a} to ${b}`);
+    }
+  });
+});
+
+it("knows a name on the map for every Windows country code", () => {
+  for (const [code, name] of Object.entries(codes)) expect(shapes, code).toHaveProperty([name]);
+  expect(codes).toMatchObject({ US: "United States", DE: "Germany", NL: "The Netherlands", TR: "Turkey" });
 });

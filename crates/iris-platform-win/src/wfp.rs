@@ -484,12 +484,7 @@ impl Wfp {
         action: RuleAction,
         scope: &RuleScope,
     ) -> EngineResult<Vec<u64>> {
-        let rule_weight = if scope.is_whole_app() {
-            WEIGHT_APP_RULE
-        } else {
-            WEIGHT_SCOPED_RULE
-        };
-        let ids = self.apply_weighted(path, direction, action, scope, &rule_weight)?;
+        let ids = self.apply_weighted(path, direction, action, scope, &rule_weight(action, scope))?;
         if action == RuleAction::Block {
             self.rule_blocks.extend(ids.iter().map(|id| (*id, direction)));
             self.watch_blocks();
@@ -651,7 +646,7 @@ impl Wfp {
     /// and the user would face a prompt for their whole machine at once. these
     /// filters are not stored rules: they are re-seeded from the app inventory
     /// on every start, and an explicit block rule still outranks them because
-    /// WFP takes the first block within a sublayer at equal weight.
+    /// its filter is heavier.
     pub fn trust_apps(&mut self, paths: &[String]) {
         let mut seeded = 0usize;
         for path in paths {
@@ -937,6 +932,14 @@ impl Wfp {
     ) -> Option<std::sync::mpsc::Receiver<crate::netevent::DeniedConnection>> {
         self.blocked.take()
     }
+}
+
+/// the weight of a user's rule. WFP documents no order for equal weights, so
+/// between two rules of the same kind the block is made one heavier.
+/// `iris_core::conflict` reports conflicts by this same order
+fn rule_weight(action: RuleAction, scope: &RuleScope) -> u64 {
+    let kind = if scope.is_whole_app() { WEIGHT_APP_RULE } else { WEIGHT_SCOPED_RULE };
+    kind + u64::from(action == RuleAction::Block)
 }
 
 /// an explicit filter weight. BFE takes a UINT64 as-is, which is what lets a
@@ -1257,11 +1260,20 @@ mod tests {
     }
 
     #[test]
-    fn lockdown_outranks_scoped_rules_which_outrank_whole_app_rules() {
-        let lockdown = weight_value(&weight(&WEIGHT_LOCKDOWN));
-        let scoped = weight_value(&weight(&WEIGHT_SCOPED_RULE));
-        let app = weight_value(&weight(&WEIGHT_APP_RULE));
-        assert!(lockdown > scoped && scoped > app);
+    fn every_pair_of_disagreeing_rules_has_a_certain_winner() {
+        let whole = RuleScope::default();
+        let scoped = RuleScope { ports: iris_core::PortRange::parse("443"), ..whole };
+        let order = [
+            WEIGHT_LOCKDOWN,
+            WEIGHT_THREAT_FEED,
+            rule_weight(RuleAction::Block, &scoped),
+            rule_weight(RuleAction::Allow, &scoped),
+            rule_weight(RuleAction::Block, &whole),
+            rule_weight(RuleAction::Allow, &whole),
+            WEIGHT_SEEDED_TRUST,
+        ]
+        .map(|value| weight_value(&weight(&value)));
+        assert!(order.is_sorted_by(|above, below| above > below), "{order:x?}");
     }
 
     #[test]

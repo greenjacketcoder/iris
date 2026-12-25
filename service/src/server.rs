@@ -2,7 +2,7 @@ use crate::engine::Engine;
 use crate::plugins::registry::EnrichmentRegistry;
 use crate::plugins::PanelHub;
 use crate::rules::RuleStore;
-use iris_core::{Alert, AlertKind, Direction, Endpoint, Rule, RuleAction, RuleLifetime, RuleScope};
+use iris_core::{Alert, AlertKind, Direction, Endpoint, Rule, RuleAction, RuleLifetime, RuleScope, StoredRule};
 use iris_ipc::message::{ClientMessage, Diagnostics, Health, Reply, ServerMessage, PROTOCOL_VERSION};
 use iris_ipc::transport;
 use iris_store::Store;
@@ -17,13 +17,15 @@ pub const NEEDS_ELEVATION: &str = "rule changes require elevation";
 
 /// accept a pending proposal: enforce its rule first, and settle the proposal
 /// only once the rule is in force, so a rule that fails to apply leaves the
-/// proposal pending for another try
+/// proposal pending for another try. its note is the source and reason the user
+/// read, not a label the plugin sent, which the review never shows
 fn accept_proposal(store: &Mutex<Store>, rules: &Mutex<RuleStore>, id: i64) -> Reply {
     let pending = store.lock().unwrap_or_else(|e| e.into_inner()).pending_proposal(id);
     let Some(proposal) = pending else {
         return Reply::Error("no pending proposal with that id".into());
     };
-    match rules.lock().unwrap_or_else(|e| e.into_inner()).add(proposal.rule) {
+    let rule = Rule { label: Some(format!("{}: {}", proposal.source, proposal.reason)), ..proposal.rule };
+    match rules.lock().unwrap_or_else(|e| e.into_inner()).add(rule) {
         Ok(stored) => {
             store.lock().unwrap_or_else(|e| e.into_inner()).resolve_proposal(id, true);
             Reply::RuleAdded(stored)
@@ -261,7 +263,10 @@ async fn handle(
                         reply(&mut send, req, Reply::Pong).await?;
                     }
                     ClientMessage::ListRules { req } => {
-                        let list = read_rules(&rules, RuleStore::list).await.unwrap_or_default();
+                        let (rules, store) = (rules.clone(), store.clone());
+                        let list = tokio::task::spawn_blocking(move || listed_rules(&rules, &store))
+                            .await
+                            .unwrap_or_default();
                         reply(&mut send, req, Reply::Rules(list)).await?;
                     }
                     ClientMessage::ListApps { req } => {
@@ -369,6 +374,14 @@ async fn handle(
                             .unwrap_or_else(|_| Reply::Error("the rule change failed".into()));
                             reply(&mut send, req, result).await?;
                         }
+                    }
+                    ClientMessage::SetRuleNote { req, id, note } => {
+                        let result = if peer.may_manage_rules() {
+                            change_feeds(&rules, move |rules| rules.set_note(id, note)).await
+                        } else {
+                            Reply::Error(NEEDS_ELEVATION.into())
+                        };
+                        reply(&mut send, req, result).await?;
                     }
                     ClientMessage::GetRuleGrant { req } => {
                         reply(&mut send, req, Reply::RuleGrant(peer.may_manage_rules())).await?;
@@ -1088,6 +1101,10 @@ async fn handle_admin(
                 .unwrap_or_else(|_| Reply::Error("the rule change failed".into()));
                 reply(&mut send, req, result).await?;
             }
+            ClientMessage::SetRuleNote { req, id, note } => {
+                let result = change_feeds(&rules, move |rules| rules.set_note(id, note)).await;
+                reply(&mut send, req, result).await?;
+            }
             // the elevated half of proposal review: settle it, and on accept
             // enforce the proposed rule through the one path that touches WFP
             ClientMessage::ResolveProposal { req, id, accept } => {
@@ -1357,7 +1374,7 @@ async fn change_feeds(
         }
     })
     .await
-    .unwrap_or_else(|_| Reply::Error("the threat feed change failed".into()))
+    .unwrap_or_else(|_| Reply::Error("the change failed".into()))
 }
 
 /// read the rule store off the reactor: a cap or mode change can hold its
@@ -1367,6 +1384,14 @@ async fn read_rules<T: Send + 'static>(rules: &Arc<Mutex<RuleStore>>, read: fn(&
     tokio::task::spawn_blocking(move || read(&rules.lock().unwrap_or_else(|error| error.into_inner())))
         .await
         .ok()
+}
+
+/// every rule, with what each has blocked so far. the rule store's lock is let
+/// go before the history's is taken, so the two are never held together
+fn listed_rules(rules: &Mutex<RuleStore>, store: &Mutex<Store>) -> Vec<StoredRule> {
+    let list = rules.lock().unwrap_or_else(|error| error.into_inner()).list();
+    let blocks = store.lock().unwrap_or_else(|error| error.into_inner()).rule_blocks();
+    list.into_iter().map(|stored| StoredRule { blocked: blocks.get(&stored.id).copied(), ..stored }).collect()
 }
 
 async fn read_store<T: Send + 'static>(store: &Arc<Mutex<Store>>, read: fn(&Store) -> T) -> Option<T> {
@@ -1432,6 +1457,7 @@ fn req_of(m: &ClientMessage) -> Option<u64> {
         | ClientMessage::SetFirewallMode { req, .. }
         | ClientMessage::RemoveRule { req, .. }
         | ClientMessage::SetRuleEnabled { req, .. }
+        | ClientMessage::SetRuleNote { req, .. }
         | ClientMessage::GetUsage { req, .. }
         | ClientMessage::ListAlerts { req, .. }
         | ClientMessage::ListAlertsBetween { req, .. }
@@ -1779,6 +1805,7 @@ mod answer_tests {
             app: rule.app.clone(),
             remote: endpoint(addr),
             direction: rule.direction,
+            filter_id: 0,
         };
         crate::monitor::publish_pending(vec![deny(first)], &store, &engine, &mut last_notified);
         let Ok(ServerMessage::Alert(answered)) = events.try_recv().map(Arc::unwrap_or_clone) else {
@@ -1874,11 +1901,60 @@ mod tests {
         assert!(matches!(super::accept_proposal(&store, &rules, broken.id), Reply::Error(_)));
         assert!(store.lock().unwrap().pending_proposal(broken.id).is_some());
 
-        let good = store.lock().unwrap().insert_proposal("p", &rule(r"C:\good.exe"), "r", 1).unwrap();
-        assert!(matches!(super::accept_proposal(&store, &rules, good.id), Reply::RuleAdded(_)));
+        // the review shows the source and reason, never a label the plugin sent
+        let labelled = Rule { label: Some("Data quota".into()), ..rule(r"C:\good.exe") };
+        let good = store.lock().unwrap().insert_proposal("p", &labelled, "known bad", 1).unwrap();
+        let Reply::RuleAdded(added) = super::accept_proposal(&store, &rules, good.id) else {
+            panic!("the rule should apply");
+        };
+        assert_eq!(added.rule.label.as_deref(), Some("p: known bad"));
         assert!(store.lock().unwrap().pending_proposal(good.id).is_none());
         assert!(matches!(super::accept_proposal(&store, &rules, good.id), Reply::Error(_)));
         drop(rules);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(has_platform)]
+    #[test]
+    fn a_listing_carries_each_rules_block_count_and_the_rule_that_beats_it() {
+        use iris_core::{AppId, BlockCount, BlockedConnection, Direction, Endpoint, PortRange, Protocol, Rule, RuleAction, RuleScope};
+        use std::sync::Mutex;
+
+        let dir = crate::rules::tests::scratch("listed-counts");
+        let mut rules = crate::rules::tests::open(&dir);
+        let block = |path: &str| Rule::new(AppId::from_path(path), Direction::Outbound, RuleAction::Block);
+        // an allow for every port goes before the app's whole-app block
+        let every_port = RuleScope { ports: PortRange::parse("0-65535"), ..RuleScope::default() };
+        let allow = Rule { action: RuleAction::Allow, scope: every_port, ..block(r"C:\busy.exe") };
+        let allow = rules.add(allow).unwrap().id;
+        let busy = rules.add(block(r"C:\busy.exe")).unwrap().id;
+        let store = Mutex::new(iris_store::Store::open_in_memory().unwrap());
+        let drop = BlockedConnection {
+            app: AppId::from_path(r"C:\busy.exe"),
+            remote: Endpoint { addr: "203.0.113.7".parse().unwrap(), port: 443, protocol: Protocol::Tcp },
+            direction: Direction::Outbound,
+            first_ms: 5,
+            last_ms: 9,
+            count: 4,
+        };
+        let blocks = BlockCount { count: 4, last_ms: 9 };
+        store.lock().unwrap().record_blocked(&[drop], &[(busy, blocks)]);
+
+        let rules = Mutex::new(rules);
+        let listed = || {
+            let list = super::listed_rules(&rules, &store);
+            list.iter().map(|rule| (rule.id, rule.blocked, rule.overridden.map(|over| over.by))).collect::<Vec<_>>()
+        };
+        assert_eq!(listed(), [(allow, None, None), (busy, Some(blocks), Some(allow))]);
+        rules.lock().unwrap().set_enabled(busy, false).unwrap();
+        assert_eq!(listed(), [(allow, None, None), (busy, Some(blocks), None)], "a paused rule keeps its count");
+
+        // the newest rule's id is handed out again after a restart
+        rules.lock().unwrap().remove(busy).unwrap();
+        let rules = Mutex::new(crate::rules::tests::open(&dir));
+        crate::drop_stale_counts(&rules.lock().unwrap(), &store);
+        assert_eq!(rules.lock().unwrap().add(block(r"C:\new.exe")).unwrap().id, busy);
+        assert!(super::listed_rules(&rules, &store).iter().all(|rule| rule.blocked.is_none()));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

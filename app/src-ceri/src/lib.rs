@@ -169,6 +169,7 @@ const MAIN_COMMANDS: &[&str] = &[
     "rule_add",
     "rule_remove",
     "rule_set_enabled",
+    "rule_set_note",
     "rule_import",
     "list_feeds",
     "feed_import",
@@ -187,6 +188,7 @@ const MAIN_COMMANDS: &[&str] = &[
     "proposal_accept",
     "get_launch_at_login",
     "set_launch_at_login",
+    "windows_country",
     "save_download",
     "process_parents",
     "process_signature",
@@ -200,6 +202,16 @@ const MAIN_COMMANDS: &[&str] = &[
     "clear_connection_log",
     "diagnostics",
 ];
+
+/// the two-letter code of the country chosen in Windows settings, read from this
+/// PC only. empty when none is set
+#[cfg(windows)]
+fn windows_country() -> String {
+    let mut name = [0u16; 8];
+    let length = unsafe { windows::Win32::Globalization::GetUserDefaultGeoName(&mut name) };
+    // the length includes the closing zero, and is 0 after an error
+    String::from_utf16_lossy(&name[..usize::try_from(length).unwrap_or(0).saturating_sub(1)])
+}
 
 /// network decision prompt access
 const PROMPT_COMMANDS: &[&str] = &[
@@ -526,6 +538,10 @@ fn commands(app: ceri::App) -> ceri::App {
             "rule_set_enabled",
             ceri::command!(|id: i64, enabled: bool| wait(rulectl::rule_set_enabled(id, enabled))),
         )
+        .blocking_json_command(
+            "rule_set_note",
+            ceri::command!(|id: i64, note: Option<String>| wait(rulectl::rule_set_note(id, note))),
+        )
         .blocking_json_command("rule_import", ceri::command!(|| wait(rulectl::rule_import())))
         .blocking_json_command("list_feeds", ceri::command!(|| wait(ipc::list_feeds())))
         .blocking_json_command(
@@ -572,6 +588,7 @@ fn commands(app: ceri::App) -> ceri::App {
             "proposal_accept",
             ceri::command!(|id: i64| wait(rulectl::proposal_accept(id))),
         )
+        .blocking_json_command("windows_country", ceri::command!(|| windows_country()))
         .blocking_json_command("get_launch_at_login", ceri::command!(|| startup::get_launch_at_login()))
         .blocking_json_command(
             "set_launch_at_login",
@@ -783,6 +800,14 @@ fn reveal(app: &ceri::AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::{main_dimension, main_fit};
+
+    #[cfg(windows)]
+    #[test]
+    fn the_windows_country_is_a_plain_code_or_empty() {
+        // "US", a region number such as "001", or nothing when none is set
+        let code = super::windows_country();
+        assert!(code.len() <= 3 && code.chars().all(|c| c.is_ascii_alphanumeric()), "{code:?}");
+    }
 
     #[test]
     fn expands_main_host_for_fractional_webview_scale() {

@@ -4,12 +4,13 @@
 //! rules, so the JSON file is the single source of truth.
 
 use iris_core::{
-    active_profile, effective_mode, AlertKind, AppId, Direction, EngineError, FirewallMode,
+    active_profile, clean_note, effective_mode, AlertKind, AppId, BlockCount, Direction, EngineError, FirewallMode,
     NetworkIdentity, PortRange, Profile, ProfileState, Quota, QuotaAction, QuotaLimit, Rule, RuleAction,
     RuleLifetime, RuleScope, StoredRule, WatchReason,
 };
 use crate::durable::{load, load_or_default, write_with_backup, Loaded};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 #[cfg(all(has_platform, not(test)))]
@@ -49,6 +50,11 @@ pub struct RuleStore {
     feeds: crate::feeds::FeedBook,
     heuristics: iris_core::Heuristics,
 }
+
+/// the note on the rules that block an app over its quota
+const QUOTA_NOTE: &str = "Data quota";
+/// the note on the timed blocks iris adds when it isolates an app on its own
+pub const ISOLATION_NOTE: &str = "Isolated by Iris";
 
 fn mode_path(rules: &Path) -> PathBuf {
     rules.with_file_name("mode.json")
@@ -221,6 +227,8 @@ impl RuleStore {
                 rule: p.rule,
                 filter_ids,
                 enabled: p.enabled,
+                blocked: None,
+                overridden: None,
             });
         }
 
@@ -506,7 +514,7 @@ impl RuleStore {
                 app: app.clone(),
                 direction,
                 action: RuleAction::Block,
-                label: Some("Data quota".into()),
+                label: Some(QUOTA_NOTE.into()),
                 scope: RuleScope { ports: Some(PortRange { start: 0, end: u16::MAX }), ..RuleScope::default() },
                 lifetime: RuleLifetime::Until { at_ms: until_ms },
                 profile: None,
@@ -666,8 +674,29 @@ impl RuleStore {
         Ok(expired.len())
     }
 
+    /// the rules as shown to the user, each with the rule that overrides it
+    /// under the active profile
     pub fn list(&self) -> Vec<StoredRule> {
-        self.rules.clone()
+        self.rules
+            .iter()
+            .map(|stored| StoredRule {
+                overridden: iris_core::overridden(stored, &self.rules, self.active.as_deref()),
+                ..stored.clone()
+            })
+            .collect()
+    }
+
+    /// the drops in `by_filter`, added up per rule. lockdown, ask mode and the
+    /// threat feeds drop through filters no rule owns, so theirs fall away
+    pub fn blocks_by_rule(&self, by_filter: &HashMap<u64, BlockCount>) -> Vec<(i64, BlockCount)> {
+        self.rules
+            .iter()
+            .filter_map(|stored| {
+                let blocks = stored.filter_ids.iter().filter_map(|id| by_filter.get(id)).copied();
+                let total = blocks.reduce(|a, b| BlockCount { count: a.count + b.count, last_ms: a.last_ms.max(b.last_ms) })?;
+                Some((stored.id, total))
+            })
+            .collect()
     }
 
     /// apply enabled rules that have no filters yet; returns how many took, or
@@ -789,7 +818,9 @@ impl RuleStore {
             .is_some_and(Wfp::ask_mode_active)
     }
 
-    /// add (or replace) a rule for an app, direction, and scope and enforce it now
+    /// add (or replace) a rule for an app, direction, and scope and enforce it
+    /// now. a replaced rule's note carries over unless the new one has its own,
+    /// and so does its id when the action is the same, which keeps its count
     pub fn add(&mut self, rule: Rule) -> anyhow::Result<StoredRule> {
         if rule.scope.remote.is_some_and(|cidr| !cidr.is_valid()) {
             anyhow::bail!("the address range's prefix is wider than the address");
@@ -805,9 +836,15 @@ impl RuleStore {
             }
             replaced.push(self.rules.remove(pos));
         }
+        // a user's rule can land in the slot of a block iris made: it must not
+        // pass for one, nor go when the quota book lifts its blocks by id
+        let users = || replaced.iter().filter(|old| !matches!(old.rule.label.as_deref(), Some(QUOTA_NOTE | ISOLATION_NOTE)));
+        let label = rule.label.as_deref().and_then(clean_note).or_else(|| users().find_map(|old| old.rule.label.clone()));
+        let kept = users().find(|old| old.rule.action == rule.action).map(|old| old.id);
+        let rule = Rule { label, ..rule };
 
-        let id = self.next_id;
-        self.next_id += 1;
+        let id = kept.unwrap_or(self.next_id);
+        self.next_id = self.next_id.max(id + 1);
         let filter_ids = if rule.applies_in(self.active.as_deref()) {
             match self.apply_rule(&rule) {
                 Ok(ids) => ids,
@@ -824,6 +861,8 @@ impl RuleStore {
             rule,
             filter_ids,
             enabled: true,
+            blocked: None,
+            overridden: None,
         };
         self.rules.push(stored.clone());
         self.save()?;
@@ -879,6 +918,17 @@ impl RuleStore {
         }
         self.save()?;
         Ok(Some(self.rules[pos].clone()))
+    }
+
+    /// save a rule's note, or clear it with none, leaving the firewall alone.
+    /// the old note is put back if the save fails
+    pub fn set_note(&mut self, id: i64, note: Option<String>) -> anyhow::Result<()> {
+        let Some(pos) = self.rules.iter().position(|r| r.id == id) else {
+            anyhow::bail!("no rule with that id");
+        };
+        let note = note.as_deref().and_then(clean_note);
+        let old = std::mem::replace(&mut self.rules[pos].rule.label, note);
+        self.save().inspect_err(|_| self.rules[pos].rule.label = old)
     }
 
     fn apply_rule(&mut self, rule: &Rule) -> anyhow::Result<Vec<u64>> {
@@ -1177,6 +1227,22 @@ pub(crate) mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    #[test]
+    fn a_rules_blocks_add_up_over_its_filters_and_other_filters_count_for_none() {
+        let dir = scratch("blocks-by-rule");
+        let mut store = open(&dir);
+        let block = |path: &str| Rule { action: RuleAction::Block, ..rule(path) };
+        store.add(block(r"C:\apps\quiet.exe")).unwrap();
+        let both = store.add(block(r"C:\apps\both.exe")).unwrap().id;
+        // the real firewall gives a rule one filter per ip family
+        store.rules[1].filter_ids = vec![20, 21];
+        let blocks = |count, last_ms| BlockCount { count, last_ms };
+        let by_filter = HashMap::from([(20, blocks(3, 50)), (21, blocks(2, 40)), (99, blocks(7, 60))]);
+        assert_eq!(store.blocks_by_rule(&by_filter), [(both, blocks(5, 50))]);
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[cfg(windows)]
     #[test]
     fn threat_feeds_are_enforced_and_re_applied_after_a_restart() {
@@ -1400,6 +1466,134 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn adding_a_rule_again_keeps_its_id_and_so_its_block_count() {
+        let dir = scratch("same-rule");
+        let mut store = open(&dir);
+        let block = || Rule { action: RuleAction::Block, ..rule(r"C:\apps\editor.exe") };
+        let first = store.add(block()).unwrap();
+        store.set_enabled(first.id, false).unwrap();
+        let again = store.add(block()).unwrap();
+        assert_eq!((again.id, again.enabled), (first.id, true));
+        assert_eq!(store.list(), [again]);
+        // a new rule never gets an id in use
+        assert_ne!(store.add(rule(r"C:\apps\chat.exe")).unwrap().id, first.id);
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_note_is_saved_without_touching_the_rule() {
+        let dir = scratch("note");
+        let mut store = open(&dir);
+        let timed = Rule { lifetime: RuleLifetime::Until { at_ms: u64::MAX }, ..rule(r"C:\apps\editor.exe") };
+        let on = store.add(timed).unwrap();
+        let paused = store.add(rule(r"C:\apps\chat.exe")).unwrap();
+        store.set_enabled(paused.id, false).unwrap();
+        let before = store.list();
+        // any firewall change would now fail
+        firewall(&mut store).fail_remove = true;
+        firewall(&mut store).fail_next_apply = true;
+        store.set_note(on.id, Some(" updates\nonly ".into())).unwrap();
+        store.set_note(paused.id, Some("asked for the camera".into())).unwrap();
+        let mut noted = store.list();
+        assert_eq!(noted[0].rule.label.take().as_deref(), Some("updates only"));
+        assert_eq!(noted[1].rule.label.take().as_deref(), Some("asked for the camera"));
+        assert_eq!(noted, before);
+        assert!(store.set_note(99, Some("nobody".into())).is_err());
+        drop(store);
+
+        let mut store = open(&dir);
+        let rules = store.list();
+        assert_eq!((rules[0].id, rules[0].enabled), (on.id, true));
+        assert_eq!((rules[1].id, rules[1].enabled), (paused.id, false));
+        assert_eq!(rules[0].rule.label.as_deref(), Some("updates only"));
+        assert_eq!(rules[0].rule.lifetime, on.rule.lifetime);
+        assert_eq!(rules[1].rule.label.as_deref(), Some("asked for the camera"));
+        store.set_note(on.id, None).unwrap();
+        store.set_note(paused.id, Some("  ".into())).unwrap();
+        drop(store);
+        let store = open(&dir);
+        assert!(store.list().iter().all(|stored| stored.rule.label.is_none()));
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_note_that_cannot_be_saved_leaves_the_old_one() {
+        let dir = scratch("note-unsaved");
+        let mut store = open(&dir);
+        let stored = store.add(Rule { label: Some("first".into()), ..rule(r"C:\apps\editor.exe") }).unwrap();
+        // a path below a file cannot be written
+        let file = store.path.clone();
+        store.path = file.join("rules.json");
+        assert!(store.set_note(stored.id, Some("second".into())).is_err());
+        assert_eq!(store.list(), [stored]);
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_replaced_rule_hands_its_note_to_one_without() {
+        let dir = scratch("note-replace");
+        let mut store = open(&dir);
+        let noted = |note: &str| Some(note.to_string());
+        let editor = || rule(r"C:\apps\editor.exe");
+        store.add(Rule { label: noted(" work\tlaptop "), ..editor() }).unwrap();
+        let block = store.add(Rule { action: RuleAction::Block, ..editor() }).unwrap();
+        assert_eq!(block.rule.label, noted("work laptop"));
+        let own = store.add(Rule { label: noted("new reason"), ..editor() }).unwrap();
+        assert_eq!(own.rule.label, noted("new reason"));
+        // a rule in another slot starts without one
+        let inbound = store.add(Rule { direction: Direction::Inbound, ..editor() }).unwrap();
+        assert_eq!(inbound.rule.label, None);
+        // a refused replace leaves the old rule's own note
+        firewall(&mut store).fail_next_apply = true;
+        assert!(store.add(Rule { label: noted("never"), ..editor() }).is_err());
+        assert!(store.list().iter().any(|stored| stored.id == own.id && stored.rule.label == noted("new reason")));
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_users_rule_never_takes_over_the_quota_label() {
+        let dir = scratch("note-quota");
+        let mut store = open(&dir);
+        let app = AppId::from_path(r"C:\apps\editor.exe");
+        store.block_for_quota(&app, u64::MAX);
+        let quota = store.list()[0].clone();
+        assert_eq!(quota.rule.label.as_deref(), Some("Data quota"));
+        // the usual rule has a slot of its own
+        let plain = store.add(rule(app.as_str())).unwrap();
+        assert_eq!(plain.rule.label, None);
+        assert!(store.list().contains(&quota));
+        // typing every port lands in the quota's slot. the quota is lifted by
+        // its rule's id, so that must not become the user's rule's
+        let every_port = store.add(Rule { label: None, lifetime: RuleLifetime::Permanent, ..quota.rule.clone() }).unwrap();
+        assert!(!store.list().contains(&quota));
+        assert_eq!(every_port.rule.label, None);
+        assert_ne!(every_port.id, quota.id);
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_imported_rule_waits_for_its_network_profile() {
+        let dir = scratch("import-profile");
+        let mut store = open(&dir);
+        let json = r#"[{"app":"C:\\apps\\editor.exe","direction":"outbound","action":"block","label":"metered","profile":"Phone","enabled":true}]"#;
+        let imported = iris_core::parse_backup(json).unwrap()[0].to_rule();
+        let stored = store.add(imported).unwrap();
+        assert_eq!(stored.rule.label.as_deref(), Some("metered"));
+        assert!(stored.enabled && stored.filter_ids.is_empty());
+        assert!(live(&store).is_empty());
+        store.set_profiles(vec![profile("Phone")], Some("Phone".into())).unwrap();
+        assert_eq!(live(&store), store.list()[0].filter_ids);
+        assert!(!live(&store).is_empty());
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn disabling_and_removing_take_the_filters_out() {
         let dir = scratch("disable-remove");
         let mut store = open(&dir);
@@ -1498,6 +1692,30 @@ pub(crate) mod tests {
         assert_eq!(rules[0].rule.action, RuleAction::Allow);
         assert!(!rules[0].filter_ids.is_empty());
         assert_eq!(live(&store), rules[0].filter_ids);
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_listing_names_the_rule_that_overrides_another_under_the_active_profile() {
+        let dir = scratch("overridden");
+        let mut store = open(&dir);
+        let block = store.add(Rule { action: RuleAction::Block, ..rule(r"C:\apps\editor.exe") }).unwrap();
+        store.add(Rule { profile: Some("home".into()), ..rule(r"C:\apps\editor.exe") }).unwrap();
+        store.add(rule(r"C:\apps\sync.exe")).unwrap();
+        let verdicts = |store: &RuleStore| {
+            store.list().iter().map(|stored| stored.overridden.map(|found| (found.by, found.fully))).collect::<Vec<_>>()
+        };
+        assert_eq!(verdicts(&store), [None, None, None]);
+        store.set_profiles(vec![profile("home")], Some("home".into())).unwrap();
+        assert_eq!(verdicts(&store), [None, Some((block.id, true)), None]);
+        store.set_profiles(vec![profile("home")], None).unwrap();
+        assert_eq!(verdicts(&store), [None, None, None]);
+
+        // a spent data quota blocks over the user's own allow
+        store.block_for_quota(&AppId::from_path(r"C:\apps\sync.exe"), u64::MAX);
+        let quota = store.list()[3].id;
+        assert_eq!(verdicts(&store)[2], Some((quota, true)));
         drop(store);
         std::fs::remove_dir_all(&dir).unwrap();
     }

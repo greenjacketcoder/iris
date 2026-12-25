@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
+import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { expect, it, vi } from "vitest";
 import { refreshAlerts, unackedCount, type Alert, type BlockedConnection } from "../lib/alerts";
+import { engine, type StatsTick } from "../lib/engine";
 import { invoke } from "../lib/host";
 import { Alerts } from "./Alerts";
 
@@ -192,6 +194,35 @@ it("keeps unchanged notices on refresh without reusing decision prompts or unper
     expect(vi.mocked(invoke).mock.calls.every(([name]) => ["app_icon", "list_alerts", "list_apps", "list_rules"].includes(name))).toBe(true);
   } finally {
     dispose();
+  }
+});
+
+it("compares notices again when the firewall mode changes, not on every tick", async () => {
+  const tick = (mode: StatsTick["mode"]): StatsTick =>
+    ({ at_ms: 0, total_rate_sent: 0, total_rate_recv: 0, apps: [], adapters: [], mode });
+  const [current, setCurrent] = createSignal(tick("ask"));
+  vi.spyOn(engine, "tick").mockImplementation(current);
+  let reads = 0;
+  vi.mocked(invoke).mockClear().mockImplementation(async (name) => name === "list_alerts" ? [{
+    id: 8, at_ms: 1000, acknowledged: true, triage: "new",
+    get kind() {
+      reads++;
+      return { kind: "new_app", app: "/fixture", direction: "outbound", remote: { addr: "192.0.2.1", port: 443, protocol: "tcp" } };
+    },
+  }] : name === "list_rules" ? [] : null);
+  const host = document.createElement("div");
+  const dispose = render(Alerts, host);
+  try {
+    await refreshAlerts();
+    await refreshAlerts();
+    reads = 0;
+    setCurrent(tick("ask"));
+    expect(reads).toBe(0);
+    setCurrent(tick("notify"));
+    expect(reads).toBeGreaterThan(0);
+  } finally {
+    dispose();
+    vi.restoreAllMocks();
   }
 });
 

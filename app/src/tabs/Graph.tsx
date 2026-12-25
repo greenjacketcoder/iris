@@ -85,6 +85,8 @@ export function Graph() {
   // the start of a point's bucket. a live sample opens the minute it falls in
   const startOf = (index: number): number | undefined =>
     view() === "5m" ? engine.ringAt(index) : current()?.starts[index];
+  // read for every point: a condition in the prop itself leaves a memo behind each time
+  const timeAt = (index: number) => (view() === "5m" ? engine.ringAt(index) : undefined);
   const pick = (index: number) => {
     const at = startOf(index);
     if (at !== undefined) openMoment(at, granularity());
@@ -196,7 +198,7 @@ export function Graph() {
       </div>
 
       <div class="scope-wrap">
-        <BandwidthGraph height={300} data={series} timeAt={view() === "5m" ? engine.ringAt : undefined} onPick={pick} describe={describe} />
+        <BandwidthGraph height={300} data={series} timeAt={timeAt} onPick={pick} describe={describe} />
         <div classList={{ "scope-note": !!note() }} role="status">
           {note()}
           <Show when={failed()}>

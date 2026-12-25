@@ -7,7 +7,9 @@ import {
   drill,
   firstDay,
   isoDay,
+  momentLabel,
   openAppHosts,
+  openAppRules,
   openMoment,
   sortHosts,
   type HostHistory,
@@ -34,6 +36,11 @@ it("opens an app from a moment with a way back, and from a list without one", ()
   expect(drill()).toEqual({ kind: "app", path: "c:/a.exe", back: undefined });
 });
 
+it("opens an app's rules", () => {
+  openAppRules("c:/a.exe");
+  expect(drill()).toEqual({ kind: "rules", path: "c:/a.exe" });
+});
+
 it("returns focus to what opened the panel", () => {
   const button = document.createElement("button");
   document.body.append(button);
@@ -43,6 +50,31 @@ it("returns focus to what opened the panel", () => {
   closeDrill();
   expect(document.activeElement).toBe(button);
   button.remove();
+});
+
+it("puts the focus on the selected tab when what opened the panel has gone", () => {
+  const tab = document.createElement("button");
+  tab.setAttribute("role", "tab");
+  tab.setAttribute("aria-selected", "true");
+  const row = document.createElement("button");
+  document.body.append(tab, row);
+  row.focus();
+  openAppRules("c:/a.exe");
+  row.remove();
+  closeDrill();
+  expect(document.activeElement).toBe(tab);
+  // with no panel open there is nothing to hand back
+  tab.blur();
+  closeDrill();
+  expect(document.activeElement).toBe(document.body);
+  tab.remove();
+});
+
+it("names the year of a moment in another year", () => {
+  const at = (year: number) => new Date(year, 11, 23, 14, 2).getTime();
+  const year = new Date().getFullYear();
+  expect(momentLabel(at(year), "minute")).not.toContain(String(year));
+  expect(momentLabel(at(year - 1), "minute")).toContain(String(year - 1));
 });
 
 it("covers whole local days within retention, and today only up to now", () => {

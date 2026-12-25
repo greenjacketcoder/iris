@@ -247,7 +247,8 @@ pub struct Rule {
     pub app: AppId,
     pub direction: Direction,
     pub action: RuleAction,
-    /// friendly label shown in the UI, defaults to the app file name
+    /// why the rule exists: the user's note, or the reason iris gives a rule
+    /// it adds itself
     pub label: Option<String>,
     #[serde(default)]
     pub scope: RuleScope,
@@ -288,6 +289,20 @@ impl Rule {
     pub fn applies_in(&self, active: Option<&str>) -> bool {
         self.profile.as_deref().is_none_or(|profile| Some(profile) == active)
     }
+}
+
+/// longest note kept on a rule, in characters
+const NOTE_MAX_CHARS: usize = 200;
+
+/// a rule's note as it is stored: one trimmed line, cut to
+/// [`NOTE_MAX_CHARS`], or none when nothing readable is left
+pub fn clean_note(note: &str) -> Option<String> {
+    let words: Vec<&str> =
+        note.split(|c: char| c.is_whitespace() || c.is_control()).filter(|word| !word.is_empty()).collect();
+    let cut: String = words.join(" ").chars().take(NOTE_MAX_CHARS).collect();
+    // the cut can land just after a space
+    let note = cut.trim_end();
+    (!note.is_empty()).then(|| note.to_string())
 }
 
 /// the network the machine reaches the internet through, as far as profiles
@@ -458,6 +473,29 @@ pub struct StoredRule {
     pub filter_ids: Vec<u64>,
     /// whether the rule is currently enforced in the OS
     pub enabled: bool,
+    /// what this block rule has stopped so far. only listings fill it in
+    #[serde(default)]
+    pub blocked: Option<BlockCount>,
+    /// the rule that decides this rule's traffic instead. only listings fill it in
+    #[serde(default)]
+    pub overridden: Option<Overridden>,
+}
+
+/// how often a block rule has stopped a connection
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlockCount {
+    pub count: u64,
+    /// milliseconds since unix epoch
+    pub last_ms: u64,
+}
+
+/// another rule for the same app that wins over this one
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Overridden {
+    /// the winning rule's id
+    pub by: i64,
+    /// it takes all of this rule's traffic, so this rule has no effect
+    pub fully: bool,
 }
 
 /// one entry in a rules backup file, the shape the Protect tab's export writes.
@@ -472,6 +510,12 @@ pub struct BackupRule {
     pub enabled: bool,
     #[serde(default, skip_serializing_if = "RuleScope::is_whole_app")]
     pub scope: RuleScope,
+    #[serde(default)]
+    pub label: Option<String>,
+    /// kept even when this machine has no such profile: the rule then waits
+    /// for one rather than applying everywhere
+    #[serde(default)]
+    pub profile: Option<String>,
 }
 
 fn enabled_by_default() -> bool {
@@ -482,6 +526,8 @@ impl BackupRule {
     pub fn to_rule(&self) -> Rule {
         Rule {
             scope: self.scope,
+            label: self.label.clone(),
+            profile: self.profile.clone(),
             ..Rule::new(AppId::from_path(&self.app), self.direction, self.action)
         }
     }
@@ -654,6 +700,39 @@ mod tests {
         assert!(!lifetime.expired(99));
         assert!(lifetime.expired(100));
         assert!(!RuleLifetime::UntilRestart.expired(u64::MAX));
+    }
+
+    #[test]
+    fn a_note_is_one_trimmed_line_of_at_most_200_characters() {
+        assert_eq!(clean_note("  kept for the printer \n").as_deref(), Some("kept for the printer"));
+        assert_eq!(clean_note("one\r\n\ttwo\u{0}\u{1b}three\u{2028}four").as_deref(), Some("one two three four"));
+        for blank in ["", "   ", "\r\n\u{7}"] {
+            assert_eq!(clean_note(blank), None);
+        }
+        // counted in characters, so a cut never lands inside one
+        assert_eq!(clean_note(&"\u{e9}".repeat(201)), Some("\u{e9}".repeat(200)));
+        // nor does it leave a space at the end
+        assert_eq!(clean_note(&format!("{} b", "a".repeat(199))), Some("a".repeat(199)));
+    }
+
+    #[test]
+    fn an_exported_rule_keeps_its_note_and_network_profile() {
+        let mut rule = Rule::block_outbound(AppId::from_path("c:/apps/a.exe"));
+        rule.label = Some("sends too much on the hotspot".into());
+        rule.profile = Some("Phone".into());
+        // the export writes the whole rule with its enabled switch beside it
+        let mut exported = serde_json::to_value(&rule).unwrap();
+        exported["enabled"] = false.into();
+        let entries = parse_backup(&serde_json::json!([exported]).to_string()).expect("valid backup");
+        assert_eq!(entries[0].to_rule(), rule);
+        assert!(!entries[0].enabled);
+    }
+
+    #[test]
+    fn a_backup_without_a_note_or_profile_still_loads() {
+        let json = r#"[{"app":"c:\\apps\\a.exe","direction":"outbound","action":"block","enabled":true}]"#;
+        let rule = parse_backup(json).expect("valid backup")[0].to_rule();
+        assert_eq!((rule.label, rule.profile), (None, None));
     }
 
     #[test]

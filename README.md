@@ -24,6 +24,11 @@ and keeps a history of how much each one uses. Nothing leaves your machine.
 </p>
 
 <p align="center">
+  <img src="docs/protect-rules.png" alt="Rules panel for Firefox: a block rule with its note and count, and an allow rule marked as having no effect" width="820"><br>
+  <sub>The shield button on a row lists the app's rules, with notes, how often each block rule has stopped something, and a warning when one rule overrides another</sub>
+</p>
+
+<p align="center">
   <img src="docs/host-history.png" alt="Host history: every host Firefox has talked to, with first and last seen and data" width="820"><br>
   <sub>Host history, from the globe button on a Protect row: every host an app has talked to</sub>
 </p>
@@ -34,8 +39,8 @@ and keeps a history of how much each one uses. Nothing leaves your machine.
 </p>
 
 <p align="center">
-  <img src="docs/globe-map.png" alt="Map as a globe with the United States selected and the apps and hosts connected there alongside" width="820"><br>
-  <sub>Switch the map to a globe: drag to turn it, zoom in, and select a country to see its apps and hosts.</sub>
+  <img src="docs/globe-map.png" alt="Map as a globe with lines from the United States to each connected country, and Germany selected with its apps and hosts alongside" width="820"><br>
+  <sub>Switch the map to a globe: lines run from your country to each connected one. Drag to turn it, zoom in, and select a country to see its apps and hosts.</sub>
 </p>
 
 <p align="center">
@@ -139,7 +144,7 @@ What this version adds to the original Iris, or changes from it:
   destinations, and usage compared with an earlier period.
 - **New icon**: an aperture on a dark tile.
 
-See the [0.7.0 test record](tests/validation-0.7.0.md) and the
+See the [0.7.1 test record](tests/validation-0.7.1.md) and the
 [Windows test instructions](tests/live-windows.md).
 
 ## Quick start
@@ -217,6 +222,14 @@ the mode is Ask or Lockdown, blocking comes back then.
   and can last an hour, a day, or until restart. New apps are let through and
   reported (**notify**, the default), held until you answer (**ask**), or
   everything off the machine is blocked (**lockdown**).
+  The shield button on an app's row lists its rules. There you can add a note to
+  say why a rule exists, and see how many times each block rule has stopped
+  something and when it last did. When a block and an allow rule cover the same
+  traffic, the block wins, but a rule for an address, port or protocol goes
+  before one for the whole app. Iris marks a rule that loses to another and
+  names the one that decides. Counting starts with 0.7.1. Turning Internet back
+  on, or choosing Open, removes the rule, or pauses it if it has a note, so that
+  blocking the app again brings back the note and the count.
 - **Profiles**: rule sets and a firewall mode that switch with the network,
   recognized by the gateway's hardware address.
 - **Limits**: per-app upload caps through Windows QoS, and download caps through
@@ -244,8 +257,10 @@ the mode is Ask or Lockdown, blocking comes back then.
   on the map or in the list to inspect its apps and destinations. Choose
   **Globe** for a globe you can drag, zoom and turn with the arrow keys, or
   **Flat** for the whole world at once. Stronger color means more connections.
-  Neither shows where you are, because Iris does not look that up. The app
-  filter applies to every view. Connections
+  The globe draws a line from your country to each connected one, thicker for
+  more connections. Your country is the one set in Windows, not a location Iris
+  looked up. **Lines from**, under the globe, changes it or turns the lines off.
+  The app filter applies to every view. Connections
   that are not on the map sit under the countries: **This PC** is programs
   talking to each other, **Local network** is devices on your network or VPN,
   and **Unknown location** is internet addresses without a known country. All map data ships with Iris.
@@ -365,16 +380,19 @@ the mode is Ask or Lockdown, blocking comes back then.
   the engine log, and copies them for a bug report with user names, profile
   paths and host names taken out. Nothing is sent anywhere.
 
-Rules back up to a JSON file and restore from one. To watch addresses, put one
+Rules back up to a JSON file and restore from one, with their notes and network
+profiles but not their block counts. To watch addresses, put one
 IP or CIDR per line (with `#` comments) in `%ProgramData%\Iris\watchlist.txt`.
 
 ## What works and what does not
 
 | Area | Status |
 |---|---|
-| Windows upgrades | Tested 0.5.0 → 0.6.0 → 0.6.1 → 0.7.0 with existing rules, settings and history |
-| Offline map | Tested country selection, app filtering, switching views, both themes and resizing on Windows. Checked the revised projection at three window widths. With the map open, 0.6.1 used 125 MiB and under 1% of the CPU on the test PC. Memory grows while you switch tabs; closing Iris to the tray frees it. The globe is tested in the installed app. |
+| Windows upgrades | Tested 0.5.0 → 0.6.0 → 0.6.1 → 0.7.0 with existing rules, settings and history, and 0.7.0 → 0.7.1 with existing settings and history. The rules file format is the same in both |
+| Offline map | Tested country selection, app filtering, switching views, both themes and resizing on Windows. Checked the revised projection at three window widths. The globe is tested in the installed app. |
+| Memory use | The installed app levelled off at about 86 MB in half an hour with the window open on Activity, and stayed below 145 MB in 12 minutes of changing tabs. In simulated runs it held about 91 MB over 24 hours, and stayed under 230 MB over 8 hours of constant tab switching. |
 | Firewall | Tested on Windows. Blocking and unblocking work, and a block survives a Windows restart and an upgrade while other apps stay online. |
+| Rule notes, conflict warnings and block counts | Tested in the installed app against the Windows firewall, including after an engine restart. Notes on rules from a plugin are only unit-tested |
 | DNS and DHCP in Ask mode | Tested on Windows 11: name lookup and address renewal work in Ask mode while another program on the DNS port is held. Not yet run on Windows 10 |
 | Activity and Usage | Process details, signature checks, connection rankings and period comparisons tested on Windows. The new process details opened in the installed app; script names are only unit-tested |
 | Threat feeds | Tested on Windows with a controlled address: blocking, exceptions, logging and range export work, and a failed download keeps the existing blocks. Entries touching private, Tailscale, loopback or multicast space are refused |
@@ -400,9 +418,10 @@ Iris never phones home.
   app contacts any server: no update checks, no license checks, no online
   lookups. The one exception is a switch you turn on yourself (below).
 - **Everything stays on your machine.** Traffic history, the connection log,
-  alerts, DNS lookups and rules live in a local SQLite database under
-  `%ProgramData%\Iris`. You can turn the connection log off, or clear it, in
-  Settings, History.
+  alerts, DNS lookups and each block rule's count live in a local SQLite database
+  under `%ProgramData%\Iris`. Rules and their notes are in `rules.json` in the
+  same folder. You can turn the connection log off, or clear it, in Settings,
+  History.
 - **Lookups are local.** Country data comes from a database bundled with the
   engine. Host names come only from the lookups Windows already made; Iris sends no
   DNS queries of its own, not even reverse lookups.
@@ -507,8 +526,8 @@ and `SHA256SUMS.txt` to `dist\`; it needs Inno Setup 6
 
 In development:
 
-- **Iris 0.7.1 for Windows**: the next version. See the
-  [0.7.1 milestone](https://github.com/greenjacketcoder/iris/milestone/3) for what is planned.
+- **Iris 0.7.2 for Windows**: the next version. See the
+  [0.7.2 milestone](https://github.com/greenjacketcoder/iris/milestone/4) for what is planned.
 - **macOS version**: a separate app, with no release date yet.
 
 Later plans are in [ROADMAP.md](ROADMAP.md).

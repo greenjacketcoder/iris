@@ -260,7 +260,7 @@ dependencies = [
 [[package]]
 name = "ceri"
 version = "0.1.25"
-source = "git+https://github.com/zeo/ceri?rev=a6c3ae2f66b29b2d633bf91751f13ddcbfc6e6a6#a6c3ae2f66b29b2d633bf91751f13ddcbfc6e6a6"
+source = "git+https://github.com/greenjacketcoder/ceri?rev=97ab2bca5e9ae1b44403e5ee82114d5840880a00#97ab2bca5e9ae1b44403e5ee82114d5840880a00"
 dependencies = [
  "arboard",
  "ceri-build",
@@ -275,12 +275,12 @@ dependencies = [
 [[package]]
 name = "ceri-build"
 version = "0.1.25"
-source = "git+https://github.com/zeo/ceri?rev=a6c3ae2f66b29b2d633bf91751f13ddcbfc6e6a6#a6c3ae2f66b29b2d633bf91751f13ddcbfc6e6a6"
+source = "git+https://github.com/greenjacketcoder/ceri?rev=97ab2bca5e9ae1b44403e5ee82114d5840880a00#97ab2bca5e9ae1b44403e5ee82114d5840880a00"
 
 [[package]]
 name = "ceri-engine"
 version = "0.1.25"
-source = "git+https://github.com/zeo/ceri?rev=a6c3ae2f66b29b2d633bf91751f13ddcbfc6e6a6#a6c3ae2f66b29b2d633bf91751f13ddcbfc6e6a6"
+source = "git+https://github.com/greenjacketcoder/ceri?rev=97ab2bca5e9ae1b44403e5ee82114d5840880a00#97ab2bca5e9ae1b44403e5ee82114d5840880a00"
 dependencies = [
  "brotli-decompressor",
  "libmimalloc-sys",
@@ -767,12 +767,13 @@ checksum = "cf370abdafd54d13e54a620e8c3e1145f28e46cc9d704bc6d94414559df41763"
 
 [[package]]
 name = "iris-app"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "anyhow",
  "base64",
  "ceri",
  "ceri-build",
+ "ceri-engine",
  "iris-core",
  "iris-ipc",
  "png",
@@ -786,7 +787,7 @@ dependencies = [
 
 [[package]]
 name = "iris-core"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -795,7 +796,7 @@ dependencies = [
 
 [[package]]
 name = "iris-ipc"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "bincode",
  "interprocess",
@@ -809,7 +810,7 @@ dependencies = [
 
 [[package]]
 name = "iris-platform-win"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "anyhow",
  "ferrisetw",
@@ -820,7 +821,7 @@ dependencies = [
 
 [[package]]
 name = "iris-plugin"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "anyhow",
  "iris-core",
@@ -831,7 +832,7 @@ dependencies = [
 
 [[package]]
 name = "iris-service"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "anyhow",
  "ceri-build",
@@ -854,7 +855,7 @@ dependencies = [
 
 [[package]]
 name = "iris-store"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "iris-core",
  "rusqlite",

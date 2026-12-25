@@ -164,6 +164,14 @@ pub async fn rule_set_enabled(id: i64, enabled: bool) -> Result<(), String> {
     mutate(EngineCmd::SetRuleEnabled(id, enabled), args).await
 }
 
+/// save the note on a rule, or clear it. cleaned here too, since the elevated
+/// run takes it on a command line, which has a length limit and refuses a nul
+pub async fn rule_set_note(id: i64, note: Option<String>) -> Result<(), String> {
+    let note = note.as_deref().and_then(iris_core::clean_note);
+    let args = vec!["--rule-note".into(), id.to_string(), note.clone().unwrap_or_default()];
+    mutate(EngineCmd::SetRuleNote(id, note), args).await
+}
+
 /// the one elevated step that buys the user out of every later prompt, and the
 /// same call in reverse to hand the authority back
 pub async fn set_rule_grant(granted: bool) -> Result<(), String> {

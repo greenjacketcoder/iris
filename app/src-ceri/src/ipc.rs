@@ -143,6 +143,7 @@ pub enum EngineCmd {
     AddRule(iris_core::Rule),
     RemoveRule(i64),
     SetRuleEnabled(i64, bool),
+    SetRuleNote(i64, Option<String>),
     GetRuleGrant,
     GetFirewallMode,
     GetProfiles,
@@ -967,6 +968,7 @@ async fn session(app: &AppHandle, rx: &mut mpsc::Receiver<Command>) -> anyhow::R
                     EngineCmd::RemoveRule(id) => ClientMessage::RemoveRule { req, id },
                     EngineCmd::SetRuleEnabled(id, enabled) =>
                         ClientMessage::SetRuleEnabled { req, id, enabled },
+                    EngineCmd::SetRuleNote(id, note) => ClientMessage::SetRuleNote { req, id, note },
                     EngineCmd::GetRuleGrant => ClientMessage::GetRuleGrant { req },
                     EngineCmd::GetFirewallMode => ClientMessage::GetFirewallMode { req },
                     EngineCmd::GetProfiles => ClientMessage::GetProfiles { req },

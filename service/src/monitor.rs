@@ -147,13 +147,18 @@ fn start_pending_publisher(
 #[cfg(windows)]
 type BlockedKey = (iris_core::AppId, iris_core::Endpoint, iris_core::Direction);
 
-/// count one drop into the row for its app, remote, and direction
+/// count one drop into the row for its app, remote, and direction, and into
+/// its filter's tally
 #[cfg(windows)]
 fn fold_blocked(
     rows: &mut HashMap<BlockedKey, iris_core::BlockedConnection>,
+    tally: &mut HashMap<u64, iris_core::BlockCount>,
     drop: crate::platform::PendingConnection,
     at_ms: u64,
 ) {
+    let blocks = tally.entry(drop.filter_id).or_insert(iris_core::BlockCount { count: 0, last_ms: at_ms });
+    blocks.count += 1;
+    blocks.last_ms = at_ms;
     rows.entry((drop.app.clone(), drop.remote.clone(), drop.direction))
         .and_modify(|row| {
             row.last_ms = at_ms;
@@ -259,31 +264,36 @@ fn check_domain_feeds(
     alerts.into_iter().filter_map(|kind| crate::respond::respond(&mut rules, kind, now)).collect()
 }
 
-/// log iris's drops, and alert the first time one is a threat-feed address,
-/// passing each alert through `answer`, the user's standing answers
+/// log iris's drops, credit each rule with its own through `by_rule`, and alert
+/// the first time one is a threat-feed address, passing each alert through
+/// `answer`, the user's standing answers
 #[cfg(windows)]
 fn start_blocked_logger(
     blocked: std::sync::mpsc::Receiver<crate::platform::PendingConnection>,
     store: Arc<Mutex<Store>>,
     engine: Engine,
     listed: impl Fn(&IpAddr) -> bool + Send + 'static,
+    by_rule: impl Fn(&HashMap<u64, iris_core::BlockCount>) -> Vec<(i64, iris_core::BlockCount)> + Send + 'static,
     answer: impl Fn(Vec<AlertKind>) -> Vec<AlertKind> + Send + 'static,
 ) -> io::Result<()> {
     respawn("iris-blocked-logger", move || {
         let mut flagged = HashSet::new();
         while let Ok(first) = blocked.recv() {
             let mut rows = HashMap::new();
-            fold_blocked(&mut rows, first, now_ms());
+            let mut tally = HashMap::new();
+            fold_blocked(&mut rows, &mut tally, first, now_ms());
             let flush_at = Instant::now() + BLOCKED_FLUSH;
             while let Ok(drop) =
                 blocked.recv_timeout(flush_at.saturating_duration_since(Instant::now()))
             {
-                fold_blocked(&mut rows, drop, now_ms());
+                fold_blocked(&mut rows, &mut tally, drop, now_ms());
             }
             let rows: Vec<_> = rows.into_values().collect();
+            // before `answer`: isolating an app can replace the rule that blocked it
+            let rule_blocks = by_rule(&tally);
             let alerts = answer(feed_alerts(&rows, &listed, &mut flagged));
             let mut log = store.lock().unwrap_or_else(|error| error.into_inner());
-            log.record_blocked(&rows);
+            log.record_blocked(&rows, &rule_blocks);
             for kind in alerts {
                 engine.publish(ServerMessage::Alert(log.insert_alert(&kind, now_ms())));
             }
@@ -314,6 +324,7 @@ mod tests {
                     protocol: Protocol::Tcp,
                 },
                 direction: Direction::Outbound,
+                filter_id: 0,
             }],
             &store,
             &engine,
@@ -348,6 +359,7 @@ mod tests {
                 protocol: Protocol::Tcp,
             },
             direction: Direction::Outbound,
+            filter_id: 0,
         })
         .unwrap();
 
@@ -398,6 +410,7 @@ mod tests {
                     protocol: Protocol::Tcp,
                 },
                 direction: Direction::Outbound,
+                filter_id: 0,
             }],
             &store,
             &engine,
@@ -423,6 +436,7 @@ mod tests {
                 protocol: Protocol::Tcp,
             },
             direction: Direction::Outbound,
+            filter_id: 0,
         };
 
         publish_pending(vec![conn.clone()], &store, &engine, &mut last_notified);
@@ -453,6 +467,7 @@ mod tests {
                 protocol: Protocol::Tcp,
             },
             direction: Direction::Outbound,
+            filter_id: 0,
         };
         let burst = (0..50).map(|n| denied(443 + n)).collect();
         publish_pending(burst, &store, &engine, &mut HashMap::new());
@@ -469,7 +484,9 @@ mod tests {
         let (send, blocked) = std::sync::mpsc::sync_channel(64);
         let engine = Engine::new();
         let mut events = engine.subscribe();
-        start_blocked_logger(blocked, store.clone(), engine, |ip: &IpAddr| ip.to_string() == "203.0.113.9", |alerts| alerts).unwrap();
+        // filter 7 stands for a rule's, filter 0 for lockdown's or a feed's
+        let by_rule = |tally: &HashMap<u64, iris_core::BlockCount>| tally.get(&7).map(|blocks| (1, *blocks)).into_iter().collect();
+        start_blocked_logger(blocked, store.clone(), engine, |ip: &IpAddr| ip.to_string() == "203.0.113.9", by_rule, |alerts| alerts).unwrap();
         let drop = |port| crate::platform::PendingConnection {
             app: AppId::from_path(r"C:\Apps\retrying.exe"),
             remote: Endpoint {
@@ -478,11 +495,14 @@ mod tests {
                 protocol: Protocol::Tcp,
             },
             direction: Direction::Outbound,
+            filter_id: 0,
         };
         for _ in 0..40 {
             send.send(drop(443)).unwrap();
         }
-        send.send(drop(80)).unwrap();
+        for _ in 0..2 {
+            send.send(crate::platform::PendingConnection { filter_id: 7, ..drop(80) }).unwrap();
+        }
 
         let started = Instant::now();
         let rows = loop {
@@ -494,7 +514,10 @@ mod tests {
         };
         let count = |port| rows.iter().find(|row| row.remote.port == port).map(|row| row.count);
         assert_eq!(count(443), Some(40));
-        assert_eq!(count(80), Some(1));
+        assert_eq!(count(80), Some(2));
+        let by_rule = store.lock().unwrap().rule_blocks();
+        assert_eq!(by_rule.keys().collect::<Vec<_>>(), [&1]);
+        assert_eq!(by_rule[&1].count, 2, "only the drops by the rule's own filter");
         assert!(rows.iter().all(|row| row.first_ms <= row.last_ms));
         // the listed address alerts once however many times it was dropped
         assert!(matches!(events.try_recv().as_deref(), Ok(ServerMessage::Alert(_))));
@@ -632,9 +655,13 @@ pub fn spawn(
     {
         let feeds = rules.clone();
         let listed = move |ip: &IpAddr| feeds.lock().unwrap_or_else(|error| error.into_inner()).feed_hit(ip);
+        let owners = rules.clone();
+        let by_rule = move |tally: &HashMap<u64, iris_core::BlockCount>| {
+            owners.lock().unwrap_or_else(|error| error.into_inner()).blocks_by_rule(tally)
+        };
         let answers = rules.clone();
         let answer = move |alerts| crate::respond::respond_all(&answers, alerts, now_ms());
-        if let Err(error) = start_blocked_logger(blocked, store.clone(), engine.clone(), listed, answer) {
+        if let Err(error) = start_blocked_logger(blocked, store.clone(), engine.clone(), listed, by_rule, answer) {
             tracing::error!("cannot start the blocked logger: {error}");
         }
     }

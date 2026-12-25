@@ -105,51 +105,6 @@ pub struct KnownApp {
     pub installed: bool,
 }
 
-#[cfg(test)]
-mod app_id_tests {
-    use super::AppId;
-
-    #[test]
-    fn owned_paths_match_borrowed_identity() {
-        for path in [
-            "",
-            " \t\u{2003}",
-            " C:/Program Files/Iris.exe  ",
-            "C:/APP/ΣΙΣ.exe",
-            "C:/İris/Å.exe",
-            "\u{00a0}/opt/X/ß\u{2002}",
-            "/opt/Iris/ß",
-            "c:\\Program Files\\IRIS.exe",
-        ] {
-            assert_eq!(
-                AppId::from_owned_path(path.to_owned()),
-                AppId::from_path(path)
-            );
-        }
-    }
-
-    #[test]
-    fn ordinary_owned_path_reuses_its_buffer() {
-        let path = "C:/Program Files/Iris/IRIS.exe".to_owned();
-        let data = path.as_ptr();
-        let id = AppId::from_owned_path(path);
-        assert_eq!(id.as_str().as_ptr(), data);
-    }
-
-    #[test]
-    fn trims_image_paths() {
-        assert_eq!(
-            AppId::from_path("  /opt/Iris/app  ").as_str(),
-            normalized("/opt/Iris/app")
-        );
-    }
-
-    fn normalized(_path: &str) -> &str {
-        #[cfg(windows)]
-        return "/opt/iris/app";
-    }
-}
-
 /// a distinct remote endpoint a flow talks to
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Endpoint {
@@ -269,4 +224,49 @@ pub enum ConnState {
     Listen,
     Active,
     Closing,
+}
+
+#[cfg(test)]
+mod app_id_tests {
+    use super::AppId;
+
+    #[test]
+    fn owned_paths_match_borrowed_identity() {
+        for path in [
+            "",
+            " \t\u{2003}",
+            " C:/Program Files/Iris.exe  ",
+            "C:/APP/ΣΙΣ.exe",
+            "C:/İris/Å.exe",
+            "\u{00a0}/opt/X/ß\u{2002}",
+            "/opt/Iris/ß",
+            "c:\\Program Files\\IRIS.exe",
+        ] {
+            assert_eq!(
+                AppId::from_owned_path(path.to_owned()),
+                AppId::from_path(path)
+            );
+        }
+    }
+
+    #[test]
+    fn ordinary_owned_path_reuses_its_buffer() {
+        let path = "C:/Program Files/Iris/IRIS.exe".to_owned();
+        let data = path.as_ptr();
+        let id = AppId::from_owned_path(path);
+        assert_eq!(id.as_str().as_ptr(), data);
+    }
+
+    #[test]
+    fn trims_image_paths() {
+        assert_eq!(
+            AppId::from_path("  /opt/Iris/app  ").as_str(),
+            normalized("/opt/Iris/app")
+        );
+    }
+
+    fn normalized(_path: &str) -> &str {
+        #[cfg(windows)]
+        return "/opt/iris/app";
+    }
 }

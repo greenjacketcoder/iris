@@ -6,6 +6,25 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-24
+
+### Added
+- The globe draws a line from your country to each connected country, thicker for more connections. Choosing a country highlights its line. The lines start at the country set in Windows, and Lines from, under the globe, picks another one or turns them off. Nothing is looked up online.
+- A rule can have a note that says why it exists. A new button on an app's row in Protect opens a panel with all of its rules, where you can add, change or clear a note and remove a rule. Notes are part of the rules backup. A rule you accept from a plugin gets the plugin's name and reason as its note.
+- Iris warns when one rule overrides another. A rule with no effect, or one that is partly overridden, names the rule that decides its traffic, and the app's row in Protect shows a warning.
+- Each block rule shows how many times it has stopped something and when it last did. Counting starts with this version, and the counts stay on this PC.
+
+### Changed
+- A block rule now always wins over an allow rule for the same traffic. Before, Windows could pick either. A rule for an address, port or protocol still goes before one for the whole app.
+- Turning Internet back on for an app, or choosing Open, pauses a rule that has a note instead of removing it. Blocking the app again brings back the note and the count. Choosing Open on a paused rule removes it.
+- Alerts and the map in Activity do less work on each live update.
+
+### Fixed
+- Memory no longer climbs by hundreds of megabytes while the window is open. It could pass 700 MB within an hour. In a simulated 24 hours on the app list it levelled off at about 91 MB.
+- Iris no longer keeps the country and other details of every address seen since the window opened. It keeps about the newest 4,000, and asks the engine again when an older one returns.
+- Graph no longer holds on to memory each time you step through it with the arrow keys, resize the window or change the theme. It also uses less CPU.
+- Importing a rules backup keeps each rule's network profile. A rule meant for one network used to apply on every network after an import.
+
 ## [0.7.0] - 2026-12-23
 
 ### Added
@@ -433,7 +452,8 @@ First public release.
 
 Initial tagged build.
 
-[Unreleased]: https://github.com/greenjacketcoder/iris/compare/v0.7.0...main
+[Unreleased]: https://github.com/greenjacketcoder/iris/compare/v0.7.1...main
+[0.7.1]: https://github.com/greenjacketcoder/iris/releases/tag/v0.7.1
 [0.7.0]: https://github.com/greenjacketcoder/iris/releases/tag/v0.7.0
 [0.6.1]: https://github.com/greenjacketcoder/iris/releases/tag/v0.6.1
 [0.5.0]: https://github.com/greenjacketcoder/iris/releases/tag/v0.5.0

@@ -19,11 +19,11 @@ path = "src/main.rs"
 devtools = []
 
 [build-dependencies]
-ceri-build = { git = "https://github.com/zeo/ceri", rev = "a6c3ae2f66b29b2d633bf91751f13ddcbfc6e6a6" }
+ceri-build = { git = "https://github.com/greenjacketcoder/ceri", rev = "97ab2bca5e9ae1b44403e5ee82114d5840880a00" }
 
 [dependencies]
 # the UI draws with canvas 2D only: no webgpu, audio, video or webcodecs
-ceri = { git = "https://github.com/zeo/ceri", rev = "a6c3ae2f66b29b2d633bf91751f13ddcbfc6e6a6", default-features = false, features = ["mimalloc"] }
+ceri = { git = "https://github.com/greenjacketcoder/ceri", rev = "97ab2bca5e9ae1b44403e5ee82114d5840880a00", default-features = false, features = ["mimalloc"] }
 iris-core = { workspace = true }
 iris-ipc = { workspace = true, features = ["transport"] }
 tokio = { workspace = true }
@@ -34,11 +34,16 @@ base64 = "0.23"
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 
+[dev-dependencies]
+ceri-engine = { git = "https://github.com/greenjacketcoder/ceri", rev = "97ab2bca5e9ae1b44403e5ee82114d5840880a00", default-features = false, features = ["mimalloc"] }
+windows = { version = "0.101", features = ["Win32_System_ProcessStatus"] }
+
 [target.'cfg(windows)'.dependencies]
 png = "0.18"
 windows = { version = "0.101", features = [
     "Wdk_System_Threading",
     "Win32_Foundation",
+    "Win32_Globalization",
     "Win32_Security_WinTrust",
     "Win32_Security_Cryptography_Catalog",
     "Win32_Security_Cryptography_Sip",

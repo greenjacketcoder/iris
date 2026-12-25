@@ -1354,6 +1354,13 @@ html {
   height: 6px;
   background: linear-gradient(to right, color-mix(in srgb, var(--in) 45%, var(--line2)), var(--in));
 }
+.map-key label {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  margin-left: auto;
+}
+.map-key .map-start { width: 220px; }
 .map-list {
   height: 0;
   min-height: 100%;
@@ -1449,6 +1456,7 @@ html {
   margin: 0;
   font-size: var(--fz-h);
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
 .details-head .sub {
   font-family: var(--mono);
@@ -2210,7 +2218,7 @@ html {
 .protect-app-cell {
   display: grid;
   grid-template-columns: 8px 24px minmax(0, 1fr);
-  /* the row buttons (host history, remove) each take a 20px column on the same line */
+  /* the row buttons (host history, rules, remove) each take a 20px column on the same line */
   grid-auto-flow: column;
   grid-auto-columns: 20px;
   align-items: center;
@@ -2307,6 +2315,11 @@ html {
 .protect-forget:hover {
   background: var(--surf3);
   color: var(--text);
+}
+/* one of the app's rules loses to another, so this shows without a hover */
+.protect-forget.warn {
+  opacity: 1;
+  color: var(--warn);
 }
 .protect-app-cell .app-ico {
   width: 24px;
@@ -2975,7 +2988,8 @@ html {
   min-width: 0;
   flex-direction: column;
 }
-.scoped-rule small {
+.scoped-rule small,
+.rule-text small {
   color: var(--muted);
   font-size: var(--fz-sm);
 }
@@ -2984,6 +2998,20 @@ html {
 }
 .scoped-life {
   text-align: right;
+}
+/* what a rule's note and conflict look like in the list above and in the
+   app's rules panel */
+small.rule-conflict {
+  display: flex;
+  gap: var(--s1);
+  color: var(--text);
+}
+.rule-conflict svg {
+  flex: none;
+  margin-top: 2px;
+}
+.rule-note {
+  overflow-wrap: anywhere;
 }
 button.row.usage {
   width: 100%;
@@ -3135,6 +3163,48 @@ button.drill-row:hover .name {
   text-overflow: ellipsis;
 }
 
+/* one app's rules in the side panel */
+.rule-entry {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr) 24px;
+  align-items: start;
+  gap: var(--s3);
+  padding: var(--s3) 0;
+  border-bottom: 1px solid var(--line);
+}
+.rule-entry:first-child {
+  padding-top: 0;
+}
+.rule-entry:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+.rule-entry .decision-mark {
+  justify-self: start;
+}
+.rule-text {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+.rule-text b {
+  color: var(--text-strong);
+  font-weight: 500;
+}
+.rule-note-edit {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  margin-top: var(--s1);
+}
+.rule-note-edit .field {
+  flex: 1 0 100%;
+}
+.rule-note-edit input {
+  width: 100%;
+}
+
 /* the graph's day picker and its focusable plot */
 .day-pick {
   height: 32px;
@@ -3154,7 +3224,8 @@ button.drill-row:hover .name {
   outline: 2px solid var(--steel);
   outline-offset: 2px;
 }
-.usage-history {
+.usage-history,
+.rule-note-btn {
   align-self: flex-start;
   margin-top: var(--s1);
   padding: 0;
@@ -3167,6 +3238,7 @@ button.drill-row:hover .name {
   text-underline-offset: 2px;
   cursor: pointer;
 }
-.usage-history:hover {
+.usage-history:hover,
+.rule-note-btn:hover {
   color: var(--live);
 }

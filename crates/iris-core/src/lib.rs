@@ -9,6 +9,7 @@
 
 pub mod aggregate;
 pub mod alert;
+pub mod conflict;
 pub mod domainfeed;
 pub mod engine;
 pub mod enrich;
@@ -23,6 +24,7 @@ pub mod util;
 
 pub use aggregate::{Aggregator, Flushed, PidSample, RemoteBytes};
 pub use alert::{Alert, AlertKind, AlertTriage, BlockedConnection, DnsLookup, Fine, Flagged, Heuristics, WatchReason, FINE_MAX};
+pub use conflict::overridden;
 pub use engine::{FirewallController, MonitorSink, NetworkMonitor};
 pub use enrich::{
     Annotation, AnnotationValue, EnrichTarget, Enricher, IpSet, Observer, Severity, TargetKind,
@@ -37,7 +39,7 @@ pub use model::{
 };
 pub use panel::{Panel, Widget};
 pub use rule::{
-    active_profile, effective_mode, parse_backup, BackupRule, Cidr, FirewallMode, NetworkIdentity,
+    active_profile, clean_note, effective_mode, parse_backup, BackupRule, BlockCount, Cidr, FirewallMode, NetworkIdentity, Overridden,
     PortRange, Profile, ProfileState, ProposalState, Quota, QuotaAction, QuotaLimit, QuotaPeriod, RateCap, Rule, RuleAction, RuleLifetime, RuleProposal,
     RuleScope, StoredRule,
     BACKUP_MAX_BYTES,

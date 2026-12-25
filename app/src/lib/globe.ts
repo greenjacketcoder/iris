@@ -43,9 +43,12 @@ export function ring(outline: number[]): Ring {
   return { points, middle, reach: Math.sqrt(Math.max(0, 1 - near * near)) };
 }
 
-// the middle of a country's largest piece, to turn the globe to
+// the middle of a country's largest piece
+export const center = (shape: Ring[]) => shape.reduce((a, b) => (b.reach > a.reach ? b : a)).middle;
+
+// the same in degrees, to turn the globe to
 export function middle(shape: Ring[]) {
-  const [x, y, z] = shape.reduce((a, b) => (b.reach > a.reach ? b : a)).middle;
+  const [x, y, z] = center(shape);
   return { lon: Math.atan2(y, x) / RAD, lat: Math.asin(z) / RAD };
 }
 
@@ -88,5 +91,43 @@ export function trace(path: Path, shape: Ring[], view: View, x: number, y: numbe
       else path.moveTo(x + radius * across, row);
     }
     if (!open) path.closePath();
+  }
+}
+
+// how far a line to the other side of the world rises, in parts of the radius
+export const LIFT = 0.12;
+const STEPS = 48;
+
+// The shortest way from one place to another as points in the air above it,
+// higher the further it goes. Both ends are on the ground.
+export function arc(from: number[], to: number[]): number[] {
+  const angle = Math.acos(Math.max(-1, Math.min(1, from[0] * to[0] + from[1] * to[1] + from[2] * to[2])));
+  const points: number[] = [];
+  for (let i = 0; i <= STEPS; i++) {
+    const part = i / STEPS;
+    const height = (1 + LIFT * angle / Math.PI * Math.sin(part * Math.PI)) / Math.sin(angle);
+    const a = Math.sin((1 - part) * angle) * height;
+    const b = Math.sin(part * angle) * height;
+    points.push(a * from[0] + b * to[0], a * from[1] + b * to[1], a * from[2] + b * to[2]);
+  }
+  return points;
+}
+
+// Add such a line to a path, leaving out what the globe is in front of.
+export function traceArc(path: Path, points: number[], view: View, x: number, y: number, radius: number) {
+  const cosLon = Math.cos(view.lon * RAD), sinLon = Math.sin(view.lon * RAD);
+  const cosLat = Math.cos(view.lat * RAD), sinLat = Math.sin(view.lat * RAD);
+  let drawing = false;
+  for (let i = 0; i < points.length; i += 3) {
+    const out = cosLon * points[i] + sinLon * points[i + 1];
+    const across = cosLon * points[i + 1] - sinLon * points[i];
+    const up = cosLat * points[i + 2] - sinLat * out;
+    const seen = cosLat * out + sinLat * points[i + 2] >= 0 || across * across + up * up >= 1;
+    if (seen) {
+      const row = Math.round((y - radius * up) * 4) / 4;
+      if (drawing) path.lineTo(x + radius * across, row);
+      else path.moveTo(x + radius * across, row);
+    }
+    drawing = seen;
   }
 }

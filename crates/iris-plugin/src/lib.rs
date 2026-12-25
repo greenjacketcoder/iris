@@ -87,7 +87,8 @@ impl PluginCtx {
 
     /// suggest a firewall rule with a human-readable reason. needs the
     /// `emit:rule-proposals` capability. the suggestion only ever reaches the
-    /// user's review list; the plugin learns nothing about its fate.
+    /// user's review list; the plugin learns nothing about its fate. once
+    /// accepted, the rule's note is the reason, not `rule.label`.
     pub fn propose_rule(&self, rule: iris_core::Rule, reason: impl Into<String>) {
         let _ = self.tx.try_send(PluginMessage::ProposeRule {
             rule,
