@@ -6,7 +6,7 @@
 
 use iris_core::feed::{parse_exception, parse_feed_url, parse_hash, parse_list, Exception, CUSTOM_FEEDS_MAX, EXCEPTIONS_MAX};
 use iris_core::rule::Cidr;
-use iris_core::{parse_domain, parse_feed, DomainSet, FeedInfo, FeedLookup, FeedKind, FeedState, ThreatRanges, FEEDS};
+use iris_core::{parse_domain, parse_feed, AddedFeed, DomainSet, FeedChoices, FeedInfo, FeedLookup, FeedKind, FeedState, ThreatRanges, FEEDS};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::net::IpAddr;
@@ -29,6 +29,25 @@ pub struct Source {
     pub url: Option<String>,
     #[serde(default)]
     pub custom: bool,
+}
+
+/// the address of a list added by URL, checked and normalized
+fn custom_url(url: &str, kind: FeedKind) -> anyhow::Result<String> {
+    if kind == FeedKind::Hash {
+        anyhow::bail!("a list added by URL must hold addresses or domains");
+    }
+    parse_feed_url(url).map_err(anyhow::Error::msg)
+}
+
+fn custom_source(id: String, url: String, kind: FeedKind) -> Source {
+    let name = url.trim_start_matches("https://").chars().take(80).collect();
+    Source { id, name, kind, url: Some(url), custom: true }
+}
+
+/// an address or network to block for every app, checked and normalized
+fn blocked_entry(entry: &str) -> anyhow::Result<String> {
+    let entry = entry.trim();
+    iris_core::feed::parse_feed_entry(entry).map(|cidr| cidr.to_string()).map_err(|why| anyhow::anyhow!("{entry}: {why}"))
 }
 
 /// what one lookup entry asks about
@@ -305,9 +324,7 @@ impl FeedBook {
     /// block `entry`, a public address or network, for every app, or lift
     /// that block. false when nothing changed
     pub fn set_blocked(&mut self, entry: &str, blocked: bool) -> anyhow::Result<bool> {
-        let entry = iris_core::feed::parse_feed_entry(entry.trim())
-            .map_err(|why| anyhow::anyhow!("{}: {why}", entry.trim()))?
-            .to_string();
+        let entry = blocked_entry(entry)?;
         let had = self.saved.blocked.contains(&entry);
         if had == blocked {
             return Ok(false);
@@ -382,17 +399,105 @@ impl FeedBook {
     }
 
     fn save(&self) -> anyhow::Result<()> {
-        crate::durable::write_with_backup(&self.dir.join("feeds.json"), &serde_json::to_vec(&self.saved)?)
+        let (path, bytes) = self.file()?;
+        crate::durable::write_with_backup(&path, &bytes)
+    }
+
+    /// the file the switches are saved in and what belongs there
+    pub fn file(&self) -> anyhow::Result<(PathBuf, Vec<u8>)> {
+        Ok((self.dir.join("feeds.json"), serde_json::to_vec(&self.saved)?))
+    }
+
+    /// the switches, added lists, exceptions and blocks as a backup keeps them
+    pub fn choices(&self) -> FeedChoices {
+        FeedChoices {
+            daily_download: self.saved.auto_refresh,
+            lists: FEEDS.iter().map(|feed| (feed.id.to_string(), self.meta(feed.id).enabled)).collect(),
+            added: self
+                .saved
+                .custom
+                .iter()
+                .filter_map(|feed| Some(AddedFeed { url: feed.url.clone()?, kind: feed.kind, enabled: self.meta(&feed.id).enabled }))
+                .collect(),
+            exceptions: self.saved.exceptions.clone(),
+            blocked: self.saved.blocked.clone(),
+        }
+    }
+
+    /// a book with exactly these choices, nothing saved yet. the lists already
+    /// on disk stay in use, and one added by URL starts empty
+    pub fn with(&self, choices: &FeedChoices) -> anyhow::Result<FeedBook> {
+        let mut saved = Saved { auto_refresh: choices.daily_download, feeds: self.saved.feeds.clone(), ..Saved::default() };
+        for (id, enabled) in &choices.lists {
+            anyhow::ensure!(FEEDS.iter().any(|feed| feed.id == id), "no threat feed named {id}");
+            saved.feeds.entry(id.clone()).or_default().enabled = *enabled;
+        }
+        // before the loops, which compare each entry with all before it
+        anyhow::ensure!(choices.added.len() <= CUSTOM_FEEDS_MAX, "at most {CUSTOM_FEEDS_MAX} lists can be added by URL");
+        anyhow::ensure!(choices.exceptions.len() <= EXCEPTIONS_MAX, "at most {EXCEPTIONS_MAX} exceptions can be kept");
+        anyhow::ensure!(choices.blocked.len() <= EXCEPTIONS_MAX, "at most {EXCEPTIONS_MAX} addresses can be blocked");
+        for feed in &choices.added {
+            let url = custom_url(&feed.url, feed.kind)?;
+            anyhow::ensure!(saved.custom.iter().all(|other| other.url.as_deref() != Some(&url)), "{url} is listed twice");
+            let source = match self.saved.custom.iter().find(|old| old.url.as_deref() == Some(&url) && old.kind == feed.kind) {
+                Some(old) => old.clone(),
+                None => {
+                    // an id the old book used still has its list on disk
+                    let free = |id: &String| self.source(id).is_err() && saved.custom.iter().all(|other| other.id != *id);
+                    let id = (1..).map(|n| format!("custom-{n}")).find(free).expect("a free id");
+                    saved.feeds.remove(&id);
+                    custom_source(id, url, feed.kind)
+                }
+            };
+            saved.feeds.entry(source.id.clone()).or_default().enabled = feed.enabled;
+            saved.custom.push(source);
+        }
+        for gone in self.saved.custom.iter().filter(|old| saved.custom.iter().all(|feed| feed.id != old.id)) {
+            saved.feeds.remove(&gone.id);
+        }
+        for entry in &choices.exceptions {
+            let entry = parse_exception(entry).map_err(anyhow::Error::msg)?.to_string();
+            if !saved.exceptions.contains(&entry) {
+                saved.exceptions.push(entry);
+            }
+        }
+        for entry in &choices.blocked {
+            let entry = blocked_entry(entry)?;
+            if !saved.blocked.contains(&entry) {
+                saved.blocked.push(entry);
+            }
+        }
+        let mut book = FeedBook {
+            dir: self.dir.clone(),
+            saved,
+            ranges: ThreatRanges::default(),
+            enforced: ThreatRanges::default(),
+            domains: DomainSet::default(),
+            allowed_domains: DomainSet::default(),
+        };
+        book.merge();
+        Ok(book)
+    }
+
+    /// delete the saved lists of `old`'s added feeds that this book dropped
+    pub fn forget_lists_of(&self, old: &FeedBook) {
+        for feed in old.saved.custom.iter().filter(|old| self.source(&old.id).is_err()) {
+            self.delete_list(&feed.id);
+        }
+    }
+
+    fn delete_list(&self, id: &str) {
+        match std::fs::remove_file(self.list_path(id)) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => tracing::warn!(feed = id, "could not delete a removed list: {error}"),
+            _ => {}
+        }
     }
 
     /// add a list the user names by URL, of `kind` addresses or domains. it
     /// stays empty until imported, or downloaded by the opt-in daily refresh.
     /// returns its id
     pub fn add_custom(&mut self, url: &str, kind: FeedKind) -> anyhow::Result<String> {
-        if kind == FeedKind::Hash {
-            anyhow::bail!("a list added by URL must hold addresses or domains");
-        }
-        let url = parse_feed_url(url).map_err(anyhow::Error::msg)?;
+        let url = custom_url(url, kind)?;
         if self.saved.custom.iter().any(|feed| feed.url.as_deref() == Some(url.as_str())) {
             anyhow::bail!("that list is already added");
         }
@@ -400,8 +505,7 @@ impl FeedBook {
             anyhow::bail!("there are already {CUSTOM_FEEDS_MAX} lists added by URL");
         }
         let id = (1..).map(|n| format!("custom-{n}")).find(|id| self.source(id).is_err()).expect("a free id");
-        let name = url.trim_start_matches("https://").chars().take(80).collect();
-        self.saved.custom.push(Source { id: id.clone(), name, kind, url: Some(url), custom: true });
+        self.saved.custom.push(custom_source(id.clone(), url, kind));
         self.saved.feeds.remove(&id);
         self.save()?;
         Ok(id)
@@ -416,10 +520,7 @@ impl FeedBook {
         }
         self.saved.feeds.remove(id);
         self.save()?;
-        match std::fs::remove_file(self.list_path(id)) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => tracing::warn!(feed = id, "could not delete a removed list: {error}"),
-            _ => {}
-        }
+        self.delete_list(id);
         self.merge();
         Ok(())
     }

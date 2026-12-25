@@ -1,5 +1,7 @@
-import { createSignal, For, onMount, Show } from "solid-js";
+import { createEffect, createSignal, For, on, Show } from "solid-js";
 import { invoke } from "../lib/host";
+import { restores } from "../lib/backup";
+import { engine } from "../lib/engine";
 import { logUnlessOffline } from "../lib/errors";
 import { Icon } from "../components/Icon";
 import { Suspicious } from "./Suspicious";
@@ -135,7 +137,8 @@ export function Threats() {
     });
   };
 
-  onMount(() => void readFeeds());
+  // now, after a settings file is restored, and when the engine comes back
+  createEffect(on([restores, engine.online], () => void readFeeds()));
 
   return (
     <section>

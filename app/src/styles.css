@@ -2676,6 +2676,71 @@ html {
   white-space: pre-wrap;
   word-break: break-all;
 }
+/* what a settings file would change: the lines scroll, the question stays put */
+.restore-preview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s3);
+  margin: var(--s2) 0;
+  padding: var(--s4);
+  border: 1px solid var(--line2);
+  border-radius: var(--r);
+  background: var(--plate);
+}
+.restore-preview:focus-visible {
+  outline: 2px solid var(--steel);
+  outline-offset: 2px;
+}
+.restore-preview :is(h3, h4, ul) {
+  margin: 0;
+  padding: 0;
+}
+.restore-preview h3 {
+  font-size: var(--fz-h);
+  font-weight: 500;
+  color: var(--text-strong);
+}
+.restore-preview .tool-err {
+  margin: 0;
+}
+.restore-preview .set-confirm {
+  justify-content: flex-end;
+}
+.restore-preview .btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+#restore-about {
+  display: grid;
+  gap: var(--s2);
+}
+.restore-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s4);
+  max-height: 320px;
+  overflow-y: auto;
+  padding: var(--s3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--recess);
+}
+.restore-list li {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  align-items: start;
+  gap: var(--s3);
+  padding: var(--s2) 0;
+  border-bottom: 1px solid var(--line);
+  font-size: var(--fz-ui);
+  overflow-wrap: anywhere;
+}
+.restore-list li:last-child {
+  border-bottom: 0;
+}
+.restore-list .decision-mark {
+  justify-self: start;
+}
 .num-field {
   margin-left: auto;
   flex: none;

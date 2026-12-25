@@ -4,7 +4,7 @@
 //! that lapse when the period starts over, or slowed by a cap laid over its own
 //! until then; the machine-wide quota only warns.
 
-use iris_core::{AppId, Granularity, Quota, QuotaAction, QuotaLimit, QuotaPeriod};
+use iris_core::{amount, AppId, BackupQuota, Granularity, Quota, QuotaAction, QuotaLimit, QuotaPeriod};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -27,6 +27,22 @@ struct Entry {
     blocks: Vec<i64>,
     #[serde(skip)]
     counted: Counted,
+}
+
+impl Entry {
+    fn new(app: Option<AppId>, limit: QuotaLimit) -> Entry {
+        Entry { app, limit, fired: None, blocks: Vec::new(), counted: Counted::default() }
+    }
+}
+
+fn check(limit: &QuotaLimit) -> anyhow::Result<()> {
+    anyhow::ensure!(limit.bytes > 0, "a quota must be above zero; block the app instead");
+    anyhow::ensure!((1..=28).contains(&limit.reset_day), "the reset day must be from 1 to 28");
+    anyhow::ensure!(
+        limit.action != QuotaAction::Throttle { bytes_per_sec: 0 },
+        "a quota's slower speed must be above zero; block the app instead"
+    );
+    Ok(())
 }
 
 /// bytes of the whole minutes from `period` up to `through`, so each check
@@ -79,15 +95,35 @@ impl QuotaBook {
             .collect()
     }
 
+    /// the quotas as a backup keeps them, without what was used
+    pub fn choices(&self) -> Vec<BackupQuota> {
+        self.entries.iter().map(|entry| BackupQuota { app: entry.app.clone(), limit: entry.limit }).collect()
+    }
+
+    /// a book holding exactly `quotas`, nothing saved yet. an unchanged quota
+    /// keeps its count
+    pub fn with(&self, quotas: &[BackupQuota]) -> anyhow::Result<QuotaBook> {
+        let mut apps = std::collections::HashSet::new();
+        let mut entries: Vec<Entry> = Vec::new();
+        for BackupQuota { app, limit } in quotas {
+            check(limit)?;
+            anyhow::ensure!(apps.insert(app), "two quotas are for the same app");
+            let same = self.entries.iter().find(|entry| entry.app == *app && entry.limit == *limit);
+            entries.push(same.cloned().unwrap_or_else(|| Entry::new(app.clone(), *limit)));
+        }
+        Ok(QuotaBook { entries, path: self.path.clone() })
+    }
+
+    /// the file this book is saved in and what belongs there
+    pub fn file(&self) -> anyhow::Result<Option<(PathBuf, Vec<u8>)>> {
+        let Some(path) = &self.path else { return Ok(None) };
+        Ok(Some((path.clone(), serde_json::to_vec_pretty(&self.entries)?)))
+    }
+
     /// set or clear one quota; returns the rule ids its old self put in force
     pub fn set(&mut self, app: Option<AppId>, limit: Option<QuotaLimit>) -> anyhow::Result<Vec<i64>> {
         if let Some(limit) = &limit {
-            anyhow::ensure!(limit.bytes > 0, "a quota must be above zero; block the app instead");
-            anyhow::ensure!((1..=28).contains(&limit.reset_day), "the reset day must be from 1 to 28");
-            anyhow::ensure!(
-                limit.action != QuotaAction::Throttle { bytes_per_sec: 0 },
-                "a quota's slower speed must be above zero; block the app instead"
-            );
+            check(limit)?;
         }
         let lifted = self
             .entries
@@ -97,7 +133,7 @@ impl QuotaBook {
             .collect();
         self.entries.retain(|entry| entry.app != app);
         if let Some(limit) = limit {
-            self.entries.push(Entry { app, limit, fired: None, blocks: Vec::new(), counted: Counted::default() });
+            self.entries.push(Entry::new(app, limit));
         }
         self.save()?;
         Ok(lifted)
@@ -181,8 +217,10 @@ impl QuotaBook {
     }
 
     fn save(&self) -> anyhow::Result<()> {
-        let Some(path) = &self.path else { return Ok(()) };
-        crate::durable::write_with_backup(path, &serde_json::to_vec_pretty(&self.entries)?)
+        match self.file()? {
+            Some((path, bytes)) => crate::durable::write_with_backup(&path, &bytes),
+            None => Ok(()),
+        }
     }
 }
 
@@ -206,15 +244,6 @@ impl Reached {
             None if self.percent >= 100 => format!("Data plan used up: {used} of {limit} this period"),
             None => format!("Data plan {}% used: {used} of {limit} this period", self.percent),
         }
-    }
-}
-
-/// data plans are quoted decimally, so this matches the meter in the UI
-pub(crate) fn amount(bytes: u64) -> String {
-    if bytes >= 1_000_000_000 {
-        format!("{:.1} GB", bytes as f64 / 1e9)
-    } else {
-        format!("{:.0} MB", bytes as f64 / 1e6)
     }
 }
 

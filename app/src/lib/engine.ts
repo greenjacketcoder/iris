@@ -145,9 +145,9 @@ function refreshHealth() {
     .catch(() => setHealth(null));
 }
 
-// the one install, uninstall or restore that is running. the banner and Settings
-// both start them, and two at once would undo each other
-export const [engineTask, setEngineTask] = createSignal<"" | "install" | "uninstall" | "restore">("");
+// the one install, uninstall, restore of the internet or of a settings backup that
+// is running. several views start them, and two at once would undo each other
+export const [engineTask, setEngineTask] = createSignal<"" | "install" | "uninstall" | "restore" | "backup">("");
 
 let started = false;
 let tickCadenceMs = 1000;

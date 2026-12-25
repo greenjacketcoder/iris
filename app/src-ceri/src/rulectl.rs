@@ -289,15 +289,14 @@ pub async fn clear_connection_log() -> Result<(), String> {
     mutate(EngineCmd::ClearConnectionLog, vec!["--clear-connection-log".into()]).await
 }
 
-/// pick a rules backup file and restore it in one elevated run (a single prompt
-/// for the whole file). returns the rule count, or None if the picker was
-/// cancelled.
-pub async fn rule_import() -> Result<Option<usize>, String> {
+/// pick a backup file, of all settings or an older one of only rules, and ask
+/// the engine what restoring it would change. None if the picker was cancelled
+pub async fn backup_open() -> Result<Option<iris_core::BackupPreview>, String> {
     let picked = crate::runtime()
         .spawn_blocking(|| {
             ceri::FileDialog {
-                filters: vec![ceri::FileFilter { name: "rules backup".into(), extensions: vec!["json".into()] }],
-                // the export drops its file in Downloads, so start the picker there
+                filters: vec![ceri::FileFilter { name: "Iris backup".into(), extensions: vec!["json".into()] }],
+                // the backup lands in Downloads, so start the picker there
                 default_path: ceri::dirs::downloads(),
                 ..ceri::FileDialog::default()
             }
@@ -307,17 +306,30 @@ pub async fn rule_import() -> Result<Option<usize>, String> {
         .map_err(|e| format!("file picker failed: {e}"))??;
 
     let Some(path) = picked.and_then(|files| files.into_iter().next()) else { return Ok(None) };
-
-    // parse before elevating so a malformed file fails with a precise error here
-    // instead of a prompt followed by a bare exit code
     let meta = std::fs::metadata(&path).map_err(|e| format!("cannot read the file: {e}"))?;
     if meta.len() > iris_core::BACKUP_MAX_BYTES {
-        return Err("that file is too large to be a rules backup".into());
+        return Err("that file is too large to be an Iris backup".into());
     }
     let json = std::fs::read_to_string(&path).map_err(|e| format!("cannot read the file: {e}"))?;
-    let count = iris_core::parse_backup(&json)?.len();
+    crate::ipc::preview_backup(json).await.map(Some)
+}
 
-    let args = vec!["--rule-import".into(), path.to_string_lossy().into_owned()];
-    crate::elevate::run_engine(args).await?;
-    Ok(Some(count))
+/// put the previewed backup `id` in force: all of it, or none if any part fails
+pub async fn backup_restore(id: u64) -> Result<(), String> {
+    crate::ipc::while_restoring(async {
+        if try_unelevated(EngineCmd::RestoreBackup(id)).await? {
+            return Ok(());
+        }
+        crate::elevate::run_engine(vec!["--restore-backup".into(), id.to_string()]).await.map_err(|error| {
+            if error == crate::elevate::DECLINED {
+                return format!("{error}, so nothing was changed");
+            }
+            // the elevated run hands back only an exit code, also when it
+            // stopped waiting for an engine that is still at it
+            "Iris could not confirm the restore. If the engine refused it, nothing was changed and the Alerts tab says \
+             why. If not, choose the file again to see what is still different."
+                .into()
+        })
+    })
+    .await
 }

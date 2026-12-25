@@ -86,6 +86,7 @@ const WEIGHT_NETWORK_PERMIT: u64 = 0x0800;
 const WEIGHT_ASK_FALLBACK: u64 = 0x0100;
 
 /// filter names, which also identify a previous run's filters to adopt
+const RULE_LABEL: &str = "Iris rule";
 const ASK_LABEL: &str = "Iris ask mode";
 const LOCKDOWN_LABEL: &str = "Iris lockdown";
 const FEED_LABEL: &str = "Iris threat feed";
@@ -205,9 +206,21 @@ pub struct Wfp {
     lockdown_filters: Vec<(u64, Direction)>,
     /// the all-app blocks behind the enabled threat feeds
     feed_filters: Vec<(u64, Direction)>,
-    /// a transaction is open: changes take effect together at commit, and the
-    /// drop subscription, which cannot change inside one, follows then
-    in_transaction: bool,
+    /// set while a transaction is open, to the filter lists as they stood when
+    /// it began: changes take effect together at commit, and the drop
+    /// subscription, which cannot change inside one, follows then
+    before: Option<FilterLists>,
+}
+
+/// the lists of filters in force, kept so an aborted transaction can put them
+/// back beside the filters Windows puts back
+struct FilterLists {
+    ask_filters: Vec<(u64, Direction)>,
+    network_permits: Vec<u64>,
+    network_permitted: bool,
+    rule_blocks: HashMap<u64, Direction>,
+    lockdown_filters: Vec<(u64, Direction)>,
+    feed_filters: Vec<(u64, Direction)>,
 }
 
 // a WFP engine handle is safe to use from any thread; the rule store guards all
@@ -247,7 +260,7 @@ impl Wfp {
                 rule_blocks: HashMap::new(),
                 lockdown_filters: Vec::new(),
                 feed_filters: Vec::new(),
-                in_transaction: false,
+                before: None,
             };
             // uninstall and --clear-firewall open the engine only to remove our
             // objects, so a failed add must not stop them; reset reports it at startup
@@ -323,30 +336,54 @@ impl Wfp {
         if !ok(rc) {
             return Err(EngineError::Os(format!("FwpmTransactionBegin0 failed: {rc:#x}")));
         }
-        self.in_transaction = true;
+        self.before = Some(FilterLists {
+            ask_filters: self.ask_filters.clone(),
+            network_permits: self.network_permits.clone(),
+            network_permitted: self.network_permitted,
+            rule_blocks: self.rule_blocks.clone(),
+            lockdown_filters: self.lockdown_filters.clone(),
+            feed_filters: self.feed_filters.clone(),
+        });
         Ok(())
     }
 
     /// commit the open transaction, or abort it if the commit fails; then point
     /// the drop subscription at the filters now in force
     pub fn commit(&mut self) -> EngineResult<()> {
-        self.in_transaction = false;
         let rc = unsafe { FwpmTransactionCommit0(self.engine) };
         if !ok(rc) {
-            let _ = unsafe { FwpmTransactionAbort0(self.engine) };
+            self.abort();
             return Err(EngineError::Os(format!("FwpmTransactionCommit0 failed: {rc:#x}")));
         }
+        self.before = None;
         self.watch_blocks();
         Ok(())
+    }
+
+    /// undo every change since [`Self::begin`]
+    pub fn abort(&mut self) {
+        let Some(before) = self.before.take() else { return };
+        let rc = unsafe { FwpmTransactionAbort0(self.engine) };
+        if !ok(rc) {
+            tracing::error!("FwpmTransactionAbort0 failed: {rc:#x}");
+        }
+        self.ask_filters = before.ask_filters;
+        self.network_permits = before.network_permits;
+        self.network_permitted = before.network_permitted;
+        self.rule_blocks = before.rule_blocks;
+        self.lockdown_filters = before.lockdown_filters;
+        self.feed_filters = before.feed_filters;
+        self.watch_blocks();
     }
 
     /// take over the ask-mode, lockdown and threat-feed filters a previous run left in
     /// force, so switching the mode off removes them and the mode reported is
     /// the one enforced. used when the rules file is unreadable and the old
-    /// filters stay on purpose, instead of a reset
-    pub fn adopt_catch_alls(&mut self) {
+    /// filters stay on purpose, instead of a reset. returns the ids of its rule
+    /// filters, for when the rules they stood for are replaced
+    pub fn adopt_catch_alls(&mut self) -> Vec<u64> {
         let (mut ask, mut lockdown, mut feed) = (Vec::new(), Vec::new(), Vec::new());
-        let mut network = Vec::new();
+        let (mut network, mut rules) = (Vec::new(), Vec::new());
         unsafe {
             self.each_filter(|filter, direction| {
                 let name = if filter.displayData.name.is_null() {
@@ -360,6 +397,7 @@ impl Wfp {
                     LOCKDOWN_LABEL => lockdown.push(adopted),
                     FEED_LABEL => feed.push(adopted),
                     NETWORK_LABEL => network.push(filter.filterId),
+                    RULE_LABEL => rules.push(filter.filterId),
                     _ => {}
                 }
             });
@@ -376,6 +414,7 @@ impl Wfp {
         self.feed_filters = feed;
         self.network_permits = network;
         self.watch_blocks();
+        rules
     }
 
     /// take iris out of the filtering engine entirely: every filter, then the
@@ -528,7 +567,7 @@ impl Wfp {
                 }
                 conditions.extend(scope_conditions(scope, &mut values));
 
-                let mut name = wide("Iris rule");
+                let mut name = wide(RULE_LABEL);
                 let mut filter: FWPM_FILTER0 = std::mem::zeroed();
                 filter.displayData = FWPM_DISPLAY_DATA0 {
                     name: PWSTR(name.as_mut_ptr()),
@@ -602,7 +641,7 @@ impl Wfp {
     fn sync_events(&mut self) -> Result<(), String> {
         // net-event collection is an engine option, which cannot change inside
         // a transaction; commit syncs instead
-        if self.in_transaction {
+        if self.before.is_some() {
             return Ok(());
         }
         let block: Vec<(u64, Direction)> = self
@@ -738,6 +777,14 @@ impl Wfp {
             }
         }
         Ok(())
+    }
+
+    /// try again to hear about denied connections when ask mode went on without
+    /// that, as a new app would then be held with no prompt
+    pub fn retry_prompts(&mut self) {
+        if self.ask_mode_active() && self.events.is_none() {
+            self.watch_blocks();
+        }
     }
 
     /// ask mode is on without its DNS and DHCP permits, so both are held

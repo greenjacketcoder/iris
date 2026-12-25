@@ -408,6 +408,22 @@ mod tests {
     }
 
     #[test]
+    fn a_backup_and_its_preview_survive_a_binary_frame() {
+        use crate::message::Reply;
+        use iris_core::{BackupChange, BackupPreview, BackupSection};
+        let asked = ClientMessage::PreviewBackup { req: 4, json: "{\"iris_settings\":1}".into() };
+        let mut buffer = Vec::new();
+        write_frame(&mut buffer, &asked).unwrap();
+        assert_eq!(read_frame::<_, ClientMessage>(&mut Cursor::new(buffer)).unwrap(), Some(asked));
+        let line = BackupChange { what: "Mode".into(), path: None, before: Some("Ask".into()), after: None };
+        let preview = BackupPreview { id: 7, sections: vec![BackupSection { title: "Firewall mode".into(), changes: vec![line] }], notes: vec!["note".into()] };
+        let reply = ServerMessage::Reply { req: 4, result: Reply::BackupPreview(preview) };
+        let mut buffer = Vec::new();
+        write_frame(&mut buffer, &reply).unwrap();
+        assert_eq!(read_frame::<_, ServerMessage>(&mut Cursor::new(buffer)).unwrap(), Some(reply));
+    }
+
+    #[test]
     fn host_names_and_the_new_watchers_survive_a_binary_frame() {
         use crate::message::Reply;
         let asked = ClientMessage::HostNames { req: 4, addrs: vec!["192.0.2.7".parse().unwrap()] };

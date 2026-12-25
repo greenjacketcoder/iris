@@ -13,11 +13,13 @@ use iris_ipc::message::{ClientMessage, PluginInfo, Reply, ServerMessage, PROTOCO
 use iris_ipc::transport;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
+use std::future::Future;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex, OnceLock};
 use std::time::Duration;
 use ceri::AppHandle;
 use tokio::sync::{mpsc, oneshot};
+use tokio::time::Instant;
 
 #[derive(Serialize, Deserialize, Clone, Default)]
 pub struct Status {
@@ -192,6 +194,9 @@ pub enum EngineCmd {
     /// block (true) or unblock an address for every app
     AddressBlock(bool, String),
     SearchHistory(iris_core::HistoryQuery),
+    GetBackup,
+    PreviewBackup(String),
+    RestoreBackup(u64),
     GetRetention,
     SetRetention(iris_core::Retention),
     ClearConnectionLog,
@@ -231,6 +236,31 @@ pub fn set_tick_details(app: AppHandle, enabled: bool, cadence_ms: u64) {
     }
 }
 
+/// the engine sends at least one tick a second, so this long without a frame
+/// means the connection is dead
+const SILENCE: Duration = Duration::from_secs(15);
+/// longer than any restore takes, with its approval prompt
+const RESTORE_MAX: Duration = Duration::from_secs(600);
+/// until when silence means nothing: a restore holds up the engine's ticks
+static BUSY_UNTIL: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// run a restore without taking the engine's silence for a dead connection. one
+/// that really ends still shows at once, as its pipe closes
+pub async fn while_restoring<T>(work: impl Future<Output = T>) -> T {
+    let busy_for = |time| *BUSY_UNTIL.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now() + time);
+    busy_for(RESTORE_MAX);
+    let result = work.await;
+    // the frames held up meanwhile get the usual time to arrive
+    busy_for(SILENCE);
+    result
+}
+
+/// when a connection that last sent something at `last_inbound` counts as dead
+fn dead_at(last_inbound: Instant) -> Instant {
+    let busy = *BUSY_UNTIL.lock().unwrap_or_else(|e| e.into_inner());
+    (last_inbound + SILENCE).max(busy.unwrap_or(last_inbound))
+}
+
 async fn dispatch(cmd: EngineCmd) -> Result<Reply, String> {
     // fail fast when the engine is known to be offline, so a UI action during an
     // outage returns at once instead of buffering on a queue nobody is draining
@@ -239,12 +269,14 @@ async fn dispatch(cmd: EngineCmd) -> Result<Reply, String> {
     }
     let tx = COMMANDER.get().ok_or("ipc not ready")?.0.clone();
     let (resp, rx) = oneshot::channel();
+    // a restore changes many settings in one go
+    let wait = Duration::from_secs(if matches!(cmd, EngineCmd::RestoreBackup(_)) { 300 } else { 10 });
     tx.send(Command { cmd, resp })
         .await
         .map_err(|_| "engine offline".to_string())?;
     // backstop the wait: if the engine drops mid-request the reconnect can take a
     // moment, but the UI promise must never hang forever
-    match tokio::time::timeout(Duration::from_secs(10), rx).await {
+    match tokio::time::timeout(wait, rx).await {
         Ok(Ok(reply)) => Ok(reply),
         Ok(Err(_)) => Err("engine offline".into()),
         Err(_) => Err("engine timed out".into()),
@@ -327,6 +359,24 @@ pub async fn heuristics() -> Result<iris_core::Heuristics, String> {
 pub async fn search_history(query: iris_core::HistoryQuery) -> Result<iris_core::HistoryPage, String> {
     match dispatch(EngineCmd::SearchHistory(query)).await? {
         Reply::History(page) => Ok(page),
+        Reply::Error(error) => Err(error),
+        _ => Err("unexpected reply".into()),
+    }
+}
+
+/// the text of a backup file with every setting
+pub async fn settings_backup() -> Result<String, String> {
+    match dispatch(EngineCmd::GetBackup).await? {
+        Reply::Text(json) => Ok(json),
+        Reply::Error(error) => Err(error),
+        _ => Err("unexpected reply".into()),
+    }
+}
+
+/// what restoring a backup file's text would change
+pub(crate) async fn preview_backup(json: String) -> Result<iris_core::BackupPreview, String> {
+    match dispatch(EngineCmd::PreviewBackup(json)).await? {
+        Reply::BackupPreview(preview) => Ok(preview),
         Reply::Error(error) => Err(error),
         _ => Err("unexpected reply".into()),
     }
@@ -878,9 +928,8 @@ async fn session(app: &AppHandle, rx: &mut mpsc::Receiver<Command>) -> anyhow::R
     let mut last_tick_emit = 0;
     let mut tray_mode = None;
     let mut full_feed = true;
-    // the engine sends at least one tick per second, so a silent connection is
-    // detectable; a hung transport would otherwise read as online forever
-    let mut last_inbound = tokio::time::Instant::now();
+    // a hung transport would otherwise read as online forever
+    let mut last_inbound = Instant::now();
     let mut pending: HashMap<u64, oneshot::Sender<Reply>> = HashMap::new();
     let mut incoming_rx = transport::incoming::<_, ServerMessage>(recv);
 
@@ -888,7 +937,7 @@ async fn session(app: &AppHandle, rx: &mut mpsc::Receiver<Command>) -> anyhow::R
         tokio::select! {
             incoming = incoming_rx.recv() => {
                 let Some(incoming) = incoming else { break };
-                last_inbound = tokio::time::Instant::now();
+                last_inbound = Instant::now();
                 let msg = incoming?;
                 if let ServerMessage::Tick(StatsTick { total_rate_recv, total_rate_sent, mode, .. })
                 | ServerMessage::Totals { total_rate_recv, total_rate_sent, mode, .. } = &msg
@@ -1036,6 +1085,9 @@ async fn session(app: &AppHandle, rx: &mut mpsc::Receiver<Command>) -> anyhow::R
                     EngineCmd::RemoveCustomFeed(id) => ClientMessage::RemoveCustomFeed { req, id },
                     EngineCmd::AddressBlock(blocked, entry) => ClientMessage::SetAddressBlock { req, entry, blocked },
                     EngineCmd::SearchHistory(query) => ClientMessage::SearchHistory { req, query },
+                    EngineCmd::GetBackup => ClientMessage::GetBackup { req },
+                    EngineCmd::PreviewBackup(json) => ClientMessage::PreviewBackup { req, json },
+                    EngineCmd::RestoreBackup(id) => ClientMessage::RestoreBackup { req, id },
                     EngineCmd::GetRetention => ClientMessage::GetRetention { req },
                     EngineCmd::SetRetention(retention) => ClientMessage::SetRetention { req, retention },
                     EngineCmd::ClearConnectionLog => ClientMessage::ClearConnectionLog { req },
@@ -1052,8 +1104,11 @@ async fn session(app: &AppHandle, rx: &mut mpsc::Receiver<Command>) -> anyhow::R
                     return Err(e.into());
                 }
             }
-            _ = tokio::time::sleep_until(last_inbound + Duration::from_secs(15)) => {
-                anyhow::bail!("engine went quiet (no frames for 15s)");
+            _ = tokio::time::sleep_until(dead_at(last_inbound)) => {
+                // a restore may have begun during the wait
+                if Instant::now() >= dead_at(last_inbound) {
+                    anyhow::bail!("engine went quiet (no frames for {}s)", SILENCE.as_secs());
+                }
             }
         }
     }
@@ -1165,6 +1220,19 @@ fn set_status(app: &AppHandle, online: bool, version: Option<String>, mismatch: 
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn silence_during_a_restore_is_not_a_dead_connection() {
+        let quiet = super::Instant::now();
+        assert_eq!(super::dead_at(quiet), quiet + super::SILENCE);
+        super::while_restoring(async {
+            assert!(super::dead_at(quiet) > quiet + super::Duration::from_secs(330), "outlasts the elevated run");
+        })
+        .await;
+        // and the usual limit from there on
+        let after = super::dead_at(quiet);
+        assert!(after >= quiet + super::SILENCE && after <= super::Instant::now() + super::SILENCE);
+    }
+
     use super::{clear_last_tick, emit_compact, graph_buckets, host_summary, moment, take_last_tick, usage_totals};
     use iris_core::{AppId, AppSample, ByteCounts, FirewallMode, ProcSample, StatsTick};
 
