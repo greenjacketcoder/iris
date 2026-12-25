@@ -61,6 +61,176 @@ describe("Usage data plan", () => {
   });
 });
 
+describe("Usage of a past day", () => {
+  const now = new Date(2026, 11, 25, 15, 30).getTime();
+  const at = (day: number) => new Date(2026, 11, day).getTime();
+  const dayField = () => root.querySelector<HTMLInputElement>('input[aria-label="Pick a day"]')!;
+  const named = (label: string) => root.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+  const pressed = () => Array.from(root.querySelectorAll('[aria-label="period"] [aria-pressed="true"]'), (b) => b.textContent);
+  const pick = (value: string) => {
+    dayField().value = value;
+    dayField().dispatchEvent(new Event("change", { bubbles: true }));
+    dayField().dispatchEvent(new Event("blur"));
+  };
+
+  it("asks for that whole day, compares it with the one before, and returns to today", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(now);
+    const ranges: unknown[] = [];
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command !== "get_usage_totals") return [];
+      ranges.push(args);
+      return [total("/browser")];
+    });
+    mount();
+    expect(dayField().value).toBe("2026-12-25");
+    expect(named("Next day").disabled).toBe(true);
+    named("Previous day").click();
+    expect(dayField().value).toBe("2026-12-24");
+    expect(pressed()).toEqual([]);
+    expect(ranges.at(-1)).toEqual({ fromMs: at(24), toMs: at(25) });
+    const exportButton = root.querySelector<HTMLButtonElement>('[title^="Export"]')!;
+    await vi.waitFor(() => expect(exportButton.disabled).toBe(false));
+    exportButton.click();
+    expect(invoke).toHaveBeenCalledWith("save_download", expect.objectContaining({ name: "iris-usage-2026-12-24.csv" }));
+
+    Array.from(root.querySelectorAll("button")).find((b) => b.textContent === "Compare")!.click();
+    await vi.waitFor(() => expect(root.textContent).toContain("This day vs the day before"));
+    expect(ranges.at(-1)).toEqual({ fromMs: at(23), toMs: at(24) });
+    named("Next day").click();
+    expect([dayField().value, pressed()]).toEqual(["2026-12-25", ["Day"]]);
+  });
+
+  it("takes a typed day, ignores one after today or no longer kept, and a period button leaves the day", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(now);
+    vi.mocked(invoke).mockResolvedValue([]);
+    mount();
+    pick("2026-12-01");
+    await vi.waitFor(() => expect(root.textContent).toContain("no traffic saved for this day"));
+    for (const ignored of ["", "2026-11-10", "2026-12-26"]) {
+      pick(ignored);
+      expect([dayField().value, pressed()]).toEqual(["2026-12-01", []]);
+    }
+    pick("2026-11-11");
+    expect([dayField().value, named("Previous day").disabled]).toEqual(["2026-11-11", true]);
+    pick("2026-12-25");
+    expect([dayField().value, pressed()]).toEqual(["2026-12-25", ["Day"]]);
+    pick("2026-12-01");
+    root.querySelectorAll<HTMLButtonElement>('[aria-label="period"] button')[1].click();
+    expect([dayField().value, pressed()]).toEqual(["", ["Week"]]);
+    named("Previous day").click();
+    expect(dayField().value).toBe("2026-12-24");
+  });
+
+  it("moves on to the new day at midnight", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(at(26) - 60_000);
+    vi.mocked(invoke).mockResolvedValue([]);
+    mount();
+    expect([dayField().value, dayField().max]).toEqual(["2026-12-25", "2026-12-25"]);
+    clock.mockReturnValue(at(26) + 60_000);
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect([dayField().value, dayField().max, pressed()]).toEqual(["2026-12-26", "2026-12-26", ["Day"]]);
+    expect(invoke).toHaveBeenLastCalledWith(expect.anything(), { fromMs: at(26), toMs: at(26) + 60_000 });
+  });
+
+  it("does not compare the oldest day with one that is already being deleted", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(now);
+    vi.mocked(invoke).mockImplementation(async (command) => (command === "get_usage_totals" ? [total("/browser")] : []));
+    mount();
+    pick("2026-11-11");
+    const compare = Array.from(root.querySelectorAll("button")).find((b) => b.textContent === "Compare")!;
+    await vi.waitFor(() => expect(compare.disabled).toBe(false));
+    compare.click();
+    await vi.waitFor(() => expect(root.textContent).toContain("No earlier traffic recorded"));
+  });
+
+  it("gives an hour that spans midnight to one day only", async () => {
+    vi.stubEnv("TZ", "Asia/Kolkata");
+    try {
+      expect(new Date(now).getTimezoneOffset()).toBe(-330);
+      vi.spyOn(Date, "now").mockReturnValue(at(25) + 3_600_000);
+      localStorage.setItem("usage.view", JSON.stringify("countries"));
+      vi.mocked(invoke).mockResolvedValue([]);
+      mount();
+      named("Previous day").click();
+      const asked = (command: string) => vi.mocked(invoke).mock.calls.findLast(([name]) => name === command)![1];
+      expect(asked("get_usage_totals")).toEqual({ fromMs: at(24), toMs: at(25) });
+      expect(asked("get_place_usage")).toEqual({ fromMs: at(24), toMs: at(25) - 1_800_000 });
+    } finally {
+      vi.unstubAllEnvs();
+      localStorage.removeItem("usage.view");
+    }
+  });
+});
+
+describe("Usage by country", () => {
+  afterEach(() => localStorage.removeItem("usage.view"));
+  const line = (place: string | null, app: string, host: string, recv: number, sent = 0) => ({ place, app, host, bytes: { sent, recv } });
+  const entries = () => Array.from(root.querySelectorAll(".map-list button"), (b) => b.textContent);
+  const view = (label: string) =>
+    Array.from(root.querySelectorAll<HTMLButtonElement>(".usage-view button")).find((b) => b.textContent === label)!;
+  const country = (name: string) =>
+    Array.from(root.querySelectorAll<HTMLButtonElement>(".map-list button")).find((b) => b.textContent!.startsWith(name))!;
+
+  it("shows measured traffic per place, and each one's apps and hosts", async () => {
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command === "windows_country") return "";
+      if (command === "get_usage_totals") return [total("/browser")];
+      if (command !== "get_place_usage") return [];
+      return [
+        line("Japan", "/browser", "a.example", 100),
+        line("Canada", "/browser", "b.example", 2_000, 48),
+        line("Canada", "", "", 1_000),
+        line("Private network", "/files", "192.168.1.9", 500),
+        line(null, "/browser", "198.51.100.1", 7),
+      ];
+    });
+    mount();
+    await vi.waitFor(() => expect(root.querySelector(".row.usage")).not.toBeNull());
+    expect(invoke).not.toHaveBeenCalledWith("get_place_usage", expect.anything());
+    view("Countries").click();
+    await vi.waitFor(() => expect(entries()).toHaveLength(4), { timeout: 15000 });
+    expect(entries()[0]).toMatch(/^Canada↓ .+ ↑ 48 B/);
+    expect(entries()[1]).toMatch(/^Japan/);
+    expect(entries()[2]).toMatch(/^Local network↓ 500 B ↑ 0 B · Devices on your network or VPN500 B$/);
+    expect(entries()[3]).toContain("Unknown location↓ 7 B");
+    expect(root.querySelector(".map-caption")!.textContent).toMatch(/^All locations · .+B · 500 B local$/);
+    expect(root.querySelector(".map-key")!.textContent).toMatch(/More traffic .+ Excludes traffic inside this PC/);
+    expect(root.querySelector(".row.usage")).toBeNull();
+
+    country("Canada").click();
+    const rows = Array.from(root.querySelectorAll(".map-list > div"), (row) => row.textContent);
+    expect(rows[0]).toMatch(/^browserb\.example2/);
+    expect(rows[1]).toMatch(/^Other apps and hosts/);
+  }, 20000);
+
+  it("keeps the chosen country from day to day, and says so when a day can't be read", async () => {
+    localStorage.setItem("usage.view", JSON.stringify("countries"));
+    let answer: () => Promise<unknown> = async () => [line("Canada", "/a", "a.example", 10)];
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command === "windows_country") return "";
+      return command === "get_place_usage" ? answer() : [];
+    });
+    mount();
+    await vi.waitFor(() => expect(country("Canada")).toBeDefined(), { timeout: 15000 });
+    country("Canada").click();
+    const next = Promise.withResolvers<unknown>();
+    answer = () => next.promise;
+    root.querySelector<HTMLButtonElement>('[aria-label="Previous day"]')!.click();
+    expect(root.querySelector('[aria-busy="true"] .map-caption')!.textContent).toContain("Canada · 10 B");
+    next.resolve([line("Canada", "/a", "a.example", 20), line("Japan", "/a", "b.example", 1)]);
+    await vi.waitFor(() => expect(root.querySelector(".map-caption")!.textContent).toBe("Canada · 20 B"));
+    expect(root.querySelector('[aria-busy="true"]')).toBeNull();
+
+    answer = async () => { throw new Error("offline"); };
+    root.querySelector<HTMLButtonElement>('[aria-label="Previous day"]')!.click();
+    await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toContain("Couldn't load the countries"));
+    expect(root.querySelector(".map-list")).toBeNull();
+    answer = async () => [];
+    root.querySelector<HTMLButtonElement>('[role="alert"] button')!.click();
+    await vi.waitFor(() => expect(root.querySelector(".map-list")?.textContent).toBe("No traffic saved"));
+  }, 20000);
+});
+
 describe("Usage selection", () => {
   it("compares adjacent weeks and uses two retained halves for a month", async () => {
     const ranges: { fromMs: number; toMs: number }[] = [];
@@ -115,7 +285,7 @@ describe("Usage selection", () => {
       }
     });
     mount();
-    const exportButton = root.querySelector<HTMLButtonElement>(".actions .btn")!;
+    const exportButton = root.querySelector<HTMLButtonElement>('[title^="Export"]')!;
     await vi.waitFor(() => expect(exportButton.disabled).toBe(false));
     expect(root.textContent).toContain("Wi-Fi");
 
@@ -146,7 +316,7 @@ describe("Usage selection", () => {
       return [];
     });
     mount();
-    const button = root.querySelector<HTMLButtonElement>(".actions .btn")!;
+    const button = root.querySelector<HTMLButtonElement>('[title^="Export"]')!;
     await vi.waitFor(() => expect(button.disabled).toBe(false));
     button.click();
     expect(invoke).toHaveBeenCalledWith("save_download", {
@@ -167,7 +337,7 @@ describe("Usage selection", () => {
     });
     mount();
     await vi.waitFor(() => expect(root.textContent).toContain("Couldn't load history"));
-    expect(root.querySelector<HTMLButtonElement>(".actions .btn")!.disabled).toBe(true);
+    expect(root.querySelector<HTMLButtonElement>('[title^="Export"]')!.disabled).toBe(true);
   });
 
   it("shows no totals while loading or after a failure, and real zeros once loaded", async () => {

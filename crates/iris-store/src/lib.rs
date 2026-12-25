@@ -17,6 +17,7 @@ use std::path::Path;
 
 mod connections;
 mod history;
+mod places;
 mod rule_blocks;
 pub use history::HistorySearch;
 
@@ -198,7 +199,7 @@ CREATE TABLE IF NOT EXISTS settings (
 const HOST_USAGE_LIMIT: i64 = 500;
 
 /// bump when the schema changes; drives the migration ladder in [`Store::migrate`]
-const SCHEMA_VERSION: i64 = 16;
+const SCHEMA_VERSION: i64 = 17;
 
 const USAGE_UPSERT: &str = "INSERT INTO usage(path, bucket, sent, recv) VALUES (?1, ?2, ?3, ?4)
      ON CONFLICT(path, bucket) DO UPDATE SET sent = sent + ?3, recv = recv + ?4";
@@ -206,8 +207,8 @@ const ADAPTER_USAGE_UPSERT: &str =
     "INSERT INTO adapter_usage(kind, bucket, sent, recv) VALUES (?1, ?2, ?3, ?4)
      ON CONFLICT(kind, bucket) DO UPDATE SET sent = sent + ?3, recv = recv + ?4";
 const HOST_USAGE_UPSERT: &str =
-    "INSERT INTO host_usage(path, host, bucket, sent, recv) VALUES (?1, ?2, ?3, ?4, ?5)
-     ON CONFLICT(path, host, bucket) DO UPDATE SET sent = sent + ?4, recv = recv + ?5";
+    "INSERT INTO host_usage(path, host, bucket, sent, recv, place) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+     ON CONFLICT(path, host, bucket) DO UPDATE SET sent = sent + ?4, recv = recv + ?5, place = COALESCE(?6, place)";
 
 pub struct Store {
     conn: Connection,
@@ -240,6 +241,8 @@ struct HostCounts {
     bytes: (i64, i64),
     /// this hour's row is in SQLite, so only `bytes` is missing from it
     stored: bool,
+    /// where the host is, until the row is stored
+    place: Option<String>,
 }
 
 /// which of the held host rows a write takes
@@ -302,7 +305,7 @@ impl Unwritten {
             let mut statement = conn.prepare_cached(HOST_USAGE_UPSERT)?;
             for (path, host, counts) in hosts {
                 let (sent, recv) = counts.bytes;
-                statement.execute(params![path, host, self.hour, sent, recv])?;
+                statement.execute(params![path, host, self.hour, sent, recv, counts.place])?;
             }
         }
         Ok(())
@@ -317,6 +320,7 @@ impl Unwritten {
                 *counts = HostCounts {
                     bytes: (0, 0),
                     stored: true,
+                    place: None,
                 };
             }
         }
@@ -580,6 +584,10 @@ impl Store {
         if version < 16 {
             self.conn.execute_batch(rule_blocks::SCHEMA_V16_RULE_BLOCKS)?;
         }
+        if version < 17 {
+            self.conn.execute_batch(places::SCHEMA_V17_HOST_PLACE)?;
+            places::locate_saved(&self.conn)?;
+        }
         if version < SCHEMA_VERSION {
             self.conn
                 .pragma_update(None, "user_version", SCHEMA_VERSION)?;
@@ -834,6 +842,12 @@ impl Store {
 
     /// add one tick's per-host traffic to the current hour's buckets
     pub fn record_host_usage(&mut self, at_ms: u64, rows: &[HostUsage]) {
+        self.record_host_usage_with(at_ms, rows, |_| None)
+    }
+
+    /// as [`Store::record_host_usage`], with where each row went. `place` is
+    /// asked once per app, host and hour
+    pub fn record_host_usage_with(&mut self, at_ms: u64, rows: &[HostUsage], place: impl Fn(&HostUsage) -> Option<String>) {
         let hour = Granularity::Hour.bucket_start(at_ms) as i64;
         if self.unwritten.get_mut().hour != hour {
             self.write_unwritten();
@@ -853,7 +867,7 @@ impl Store {
             };
             let counts = match app.get_mut(&row.host) {
                 Some(counts) => counts,
-                None => app.entry(row.host.clone()).or_default(),
+                None => app.entry(row.host.clone()).or_insert(HostCounts { place: place(row), ..HostCounts::default() }),
             };
             add_bytes(&mut counts.bytes, row.bytes.sent, row.bytes.recv);
         }
@@ -2707,7 +2721,7 @@ mod tests {
         // roll back to v12's alert table, then upgrade again
         s.conn
             .execute_batch(
-                "ALTER TABLE alerts DROP COLUMN triage; PRAGMA user_version = 12;
+                "ALTER TABLE alerts DROP COLUMN triage; ALTER TABLE host_usage DROP COLUMN place; PRAGMA user_version = 12;
                  INSERT INTO alerts(at_ms, kind, acknowledged) VALUES (1, '{\"kind\":\"plugin\",\"source\":\"a\",\"message\":\"b\"}', 1);
                  INSERT INTO alerts(at_ms, kind, acknowledged) VALUES (2, '{\"kind\":\"plugin\",\"source\":\"a\",\"message\":\"c\"}', 0);",
             )

@@ -206,6 +206,7 @@ pub enum EngineCmd {
     GetDiagnostics,
     ListAlertsBetween(u64, u64),
     GetHostHistory(String),
+    GetPlaceUsage(u64, u64),
     HostNames(Vec<std::net::IpAddr>),
 }
 pub struct Command {
@@ -741,6 +742,14 @@ async fn list_alerts_between(from_ms: u64, to_ms: u64) -> Result<Vec<Alert>, Str
     }
 }
 
+pub async fn get_place_usage(from_ms: u64, to_ms: u64) -> Result<Vec<iris_core::PlaceUsage>, String> {
+    match dispatch(EngineCmd::GetPlaceUsage(from_ms, to_ms)).await? {
+        Reply::PlaceUsage(rows) => Ok(rows),
+        Reply::Error(error) => Err(error),
+        _ => Err("unexpected reply".into()),
+    }
+}
+
 pub async fn get_host_history(path: String) -> Result<Vec<HostHistory>, String> {
     match dispatch(EngineCmd::GetHostHistory(path)).await? {
         Reply::HostHistory(rows) => Ok(rows),
@@ -1125,6 +1134,7 @@ async fn session(app: &AppHandle, rx: &mut mpsc::Receiver<Command>) -> anyhow::R
                     EngineCmd::GetDiagnostics => ClientMessage::GetDiagnostics { req },
                     EngineCmd::ListAlertsBetween(from_ms, to_ms) =>
                         ClientMessage::ListAlertsBetween { req, from_ms, to_ms },
+                    EngineCmd::GetPlaceUsage(from_ms, to_ms) => ClientMessage::GetPlaceUsage { req, from_ms, to_ms },
                     EngineCmd::GetHostHistory(path) =>
                         ClientMessage::GetHostHistory { req, app: iris_core::AppId::from_path(&path) },
                     EngineCmd::HostNames(addrs) => ClientMessage::HostNames { req, addrs },

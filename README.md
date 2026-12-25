@@ -276,6 +276,7 @@ the mode is Ask or Lockdown, blocking comes back then.
   that are not on the map sit under the countries: **This PC** is programs
   talking to each other, **Local network** is devices on your network or VPN,
   and **Unknown location** is internet addresses without a known country. All map data ships with Iris.
+  This map shows connections open now. For past days, see **Countries** in Usage.
 - **Graph**: bandwidth over time, total and per app, with a live split by
   adapter (Ethernet, Wi-Fi, VPN). Click a point, or focus the graph and press
   Enter, to see which apps were active then, the hosts they talked to and any
@@ -286,7 +287,12 @@ the mode is Ask or Lockdown, blocking comes back then.
   today against yesterday through the same local time, or the last week
   against the previous week. Month compares the latest 15 days with the
   preceding 15 because Iris retains 45 days. Gaps in monitoring can affect
-  comparisons. Each app's host history
+  comparisons. Pick any of the last 45 days, or step through them with **‹**
+  and **›**. Choose **Countries** to see traffic by country, on the flat map or
+  the globe: stronger color and thicker lines mean more data. Select a country
+  for the apps and hosts behind it. Traffic inside this PC is not included.
+  Countries are estimates from the local IP database. Traffic saved before 0.7.2
+  has a country only where the connection log knows it. Each app's host history
   lists every host and address it has talked to, with first and last seen and
   total data; open it from Usage or Protect.
 - **Alerts**: a new program reaching the network for the first time, a watched
@@ -405,6 +411,7 @@ IP or CIDR per line (with `#` comments) in `%ProgramData%\Iris\watchlist.txt`.
 | Firewall | Tested on Windows. Blocking and unblocking work, and a block survives a Windows restart and an upgrade while other apps stay online. |
 | Rule notes, conflict warnings and block counts | Tested in the installed app against the Windows firewall, including after an engine restart. Notes on rules from a plugin are only unit-tested |
 | Settings backup and app groups | **Not tested in the installed app yet.** Unit tests cover them, including failures forced at each step |
+| Past days and traffic by country in Usage | **Not tested in the installed app yet.** Unit tests cover them, including the upgrade of saved history |
 | DNS and DHCP in Ask mode | Tested on Windows 11: name lookup and address renewal work in Ask mode while another program on the DNS port is held. Not yet run on Windows 10 |
 | Activity and Usage | Process details, signature checks, connection rankings and period comparisons tested on Windows. The new process details opened in the installed app; script names are only unit-tested |
 | Threat feeds | Tested on Windows with a controlled address: blocking, exceptions, logging and range export work, and a failed download keeps the existing blocks. Entries touching private, Tailscale, loopback or multicast space are refused |
@@ -429,7 +436,7 @@ Iris never phones home.
 - **No automatic network requests.** Out of the box, neither the engine nor the
   app contacts any server: no update checks, no license checks, no online
   lookups. The one exception is a switch you turn on yourself (below).
-- **Everything stays on your machine.** Traffic history, the connection log,
+- **Everything stays on your machine.** Traffic history with its countries, the connection log,
   alerts, DNS lookups and each block rule's count live in a local SQLite database
   under `%ProgramData%\Iris`. Rules and their notes are in `rules.json`, and app
   groups in `groups.json`, in the same folder. You can turn the connection log

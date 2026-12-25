@@ -1355,12 +1355,13 @@ html {
   background: linear-gradient(to right, color-mix(in srgb, var(--in) 45%, var(--line2)), var(--in));
 }
 .map-key label {
+  white-space: nowrap;
   display: flex;
   align-items: center;
   gap: var(--s2);
   margin-left: auto;
 }
-.map-key .map-start { width: 220px; }
+.map-key .map-start { width: 180px; }
 .map-list {
   height: 0;
   min-height: 100%;
@@ -1385,7 +1386,7 @@ html {
   border-bottom: 1px solid var(--line);
 }
 .map-list button:hover, .map-list button:focus-visible { background: var(--key-hover); }
-.map-list strong { font-family: var(--mono); }
+.map-list strong { font-family: var(--mono); white-space: nowrap; }
 .map-list small { display: block; color: var(--muted); }
 .map-list .map-section { color: var(--muted); font-size: var(--fz-sm); background: var(--recess); }
 .activity-ranks .sub {
@@ -2707,7 +2708,7 @@ html {
   align-items: center;
   justify-content: flex-end;
 }
-:is(.restore-preview, .app-groups) .btn:disabled {
+:is(.restore-preview, .app-groups, .usage-day) .btn:disabled {
   opacity: 0.55;
   cursor: default;
 }
@@ -3123,6 +3124,16 @@ button.row.usage {
 button.row.usage[aria-expanded="true"] {
   background: var(--surf);
 }
+.usage-day {
+  display: flex;
+  gap: var(--s1);
+}
+.usage-view {
+  margin-bottom: var(--s3);
+}
+.usage-stale {
+  opacity: 0.5;
+}
 .usage-hosts {
   display: flex;
   flex-direction: column;
@@ -3301,7 +3312,7 @@ button.drill-row:hover .name {
   width: 100%;
 }
 
-/* the graph's day picker and its focusable plot */
+/* the day picker in Graph and Usage, and the graph's focusable plot */
 .day-pick {
   height: 32px;
   padding: 0 var(--s2);
