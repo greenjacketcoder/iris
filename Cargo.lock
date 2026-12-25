@@ -767,7 +767,7 @@ checksum = "cf370abdafd54d13e54a620e8c3e1145f28e46cc9d704bc6d94414559df41763"
 
 [[package]]
 name = "iris-app"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "anyhow",
  "base64",
@@ -787,7 +787,7 @@ dependencies = [
 
 [[package]]
 name = "iris-core"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -796,7 +796,7 @@ dependencies = [
 
 [[package]]
 name = "iris-ipc"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "bincode",
  "interprocess",
@@ -810,7 +810,7 @@ dependencies = [
 
 [[package]]
 name = "iris-platform-win"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "anyhow",
  "ferrisetw",
@@ -821,7 +821,7 @@ dependencies = [
 
 [[package]]
 name = "iris-plugin"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "anyhow",
  "iris-core",
@@ -832,7 +832,7 @@ dependencies = [
 
 [[package]]
 name = "iris-service"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "anyhow",
  "ceri-build",
@@ -855,7 +855,7 @@ dependencies = [
 
 [[package]]
 name = "iris-store"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "iris-core",
  "rusqlite",
