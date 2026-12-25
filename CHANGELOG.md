@@ -7,7 +7,8 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
-- Settings can back up every setting to one file: rules, firewall mode, network profiles, speed limits, data plan and quotas, threat feed choices with their exceptions and blocked addresses, and the suspicious behaviour switches. Before, only rules could be saved. Timed rules and rules that belong to a network profile are included.
+- App groups in Protect: give a few apps one name, then block, allow or open them together. Iris first lists every rule the choice touches, then changes all of them or none. Making, editing or deleting a group changes no rule.
+- Settings can back up every setting to one file: rules, app groups, firewall mode, network profiles, speed limits, data plan and quotas, threat feed choices with their exceptions and blocked addresses, and the suspicious behaviour switches. Before, only rules could be saved. Timed rules and rules that belong to a network profile are included.
 - Restoring a file first shows what it would add, change and remove, and warns when it changes the firewall mode. Nothing changes until you select Restore.
 
 ### Changed

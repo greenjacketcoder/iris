@@ -48,6 +48,7 @@ const paths: Record<string, () => JSX.Element> = {
     </>
   ),
   plus: () => <path d="M8 3v10M3 8h10" />,
+  edit: () => <path d="M2.6 13.4 3.3 10.4 10.8 2.9l2.3 2.3-7.5 7.5-3 .7ZM9.2 4.5l2.3 2.3" />,
   chevron: () => <path d="m4 6 4 4 4-4" />,
   sun: () => (
     <>

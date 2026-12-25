@@ -2704,9 +2704,10 @@ html {
   margin: 0;
 }
 .restore-preview .set-confirm {
+  align-items: center;
   justify-content: flex-end;
 }
-.restore-preview .btn:disabled {
+:is(.restore-preview, .app-groups) .btn:disabled {
   opacity: 0.55;
   cursor: default;
 }
@@ -3063,6 +3064,35 @@ html {
 }
 .scoped-life {
   text-align: right;
+}
+/* app groups: rows like Settings, then the editor or the preview */
+.app-groups {
+  margin-bottom: var(--s3);
+}
+.app-groups :is(.set-name, small) {
+  overflow-wrap: anywhere;
+}
+.app-groups .field {
+  flex: 1;
+}
+.app-groups .field input {
+  width: 100%;
+}
+/* a filter must not move the table below */
+.app-groups .picker-list {
+  height: 240px;
+}
+.app-groups .picker-row input {
+  flex: none;
+  margin: 0;
+  accent-color: var(--steel);
+}
+.app-groups .picker-row .app-ico {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  flex: none;
 }
 /* what a rule's note and conflict look like in the list above and in the
    app's rules panel */

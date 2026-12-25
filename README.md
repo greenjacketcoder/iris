@@ -230,8 +230,12 @@ the mode is Ask or Lockdown, blocking comes back then.
   names the one that decides. Counting starts with 0.7.1. Turning Internet back
   on, or choosing Open, removes the rule, or pauses it if it has a note, so that
   blocking the app again brings back the note and the count.
+- **App groups**: name a few apps in Protect, then block, allow or open them
+  together. It does what the Internet switch does for one app, after a list of
+  every rule it will touch, and changes all of them or none. An app added to a
+  group later keeps its own rules until you choose for the group again.
 - **Backup**: Settings saves every setting to one JSON file: rules with their
-  notes, the firewall mode, network profiles, speed limits, the data plan and
+  notes, app groups, the firewall mode, network profiles, speed limits, the data plan and
   quotas, threat feed choices and the suspicious behaviour switches. Restoring
   shows what would change first, then puts all of it in force or none of it.
   Timed rules that are still running stay until they end, except a quota's block
