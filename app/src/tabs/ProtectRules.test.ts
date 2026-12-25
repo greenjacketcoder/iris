@@ -143,3 +143,25 @@ it("pauses a block with a note when Internet goes back on, and brings it back wh
   internet().click();
   await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("rule_add", { path: "/plain", direction: "outbound", action: "block" }));
 });
+
+it("imports a file only after its preview is confirmed, then shows the new rules", async () => {
+  const answer = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async (name, args) => {
+    if (name === "backup_open") {
+      return { id: 9, notes: [], sections: [{ title: "Rules", changes: [{ what: "new", path: "/new", before: null, after: "Block" }] }] };
+    }
+    if (name === "backup_restore") listed = [stored(9, "/new")];
+    return answer(name, args);
+  });
+  const importButton = root.querySelector<HTMLButtonElement>('[title="Import rules"]')!;
+  const dialog = () => root.querySelector('[role="dialog"]');
+  importButton.click();
+  await vi.waitFor(() => expect(dialog()?.textContent).toContain("/new"));
+  expect(invoke).not.toHaveBeenCalledWith("backup_restore", expect.anything());
+  Array.from(dialog()!.querySelectorAll("button")).find((b) => b.textContent === "Restore")!.click();
+  await vi.waitFor(() => expect(root.querySelector(".tool-note")?.textContent).toBe("Restored from the file."));
+  expect(invoke).toHaveBeenCalledWith("backup_restore", { id: 9 });
+  expect(dialog()).toBeNull();
+  expect(rulesButton("new")).not.toBeNull();
+  expect(document.activeElement).toBe(importButton);
+});

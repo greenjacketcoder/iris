@@ -1,6 +1,7 @@
-import { createSignal, For, onMount, Show } from "solid-js";
+import { createEffect, createSignal, For, on, Show } from "solid-js";
 import { Icon } from "../components/Icon";
 import { fileName } from "../lib/path";
+import { restores } from "../lib/backup";
 import { shownUnlessOffline } from "../lib/errors";
 import { CHECK_NAMES, getHeuristics, removeFine, setHeuristics, type Heuristics } from "../lib/respond";
 
@@ -70,13 +71,15 @@ function AutoResponse(props: { label: string; on: boolean; disabled: boolean; ch
 export function Suspicious() {
   const [checks, setChecks] = createSignal<Heuristics>();
   const [msg, setMsg] = createSignal("");
-  onMount(async () => {
+  const load = async () => {
     try {
       setChecks(await getHeuristics());
     } catch (error) {
       setMsg(shownUnlessOffline(error));
     }
-  });
+  };
+  // now, and again after a settings file is restored
+  createEffect(on(restores, () => void load()));
   const change = async (next: Heuristics) => {
     setMsg("");
     try {

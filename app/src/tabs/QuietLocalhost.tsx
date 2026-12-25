@@ -1,5 +1,6 @@
-import { createSignal, onMount, Show } from "solid-js";
+import { createEffect, createSignal, on as watch, Show } from "solid-js";
 import { invoke } from "../lib/host";
+import { restores } from "../lib/backup";
 import { shownUnlessOffline } from "../lib/errors";
 
 type Heuristics = Record<string, boolean> & { quiet_localhost?: boolean };
@@ -18,13 +19,15 @@ export function QuietLocalhost() {
   const [confirming, setConfirming] = createSignal(false);
   const [msg, setMsg] = createSignal("");
   const on = () => checks()?.quiet_localhost ?? false;
-  onMount(async () => {
+  const load = async () => {
     try {
       setChecks(await invoke<Heuristics>("heuristics"));
     } catch (error) {
       setMsg(shownUnlessOffline(error));
     }
-  });
+  };
+  // now, and again after a settings file is restored
+  createEffect(watch(restores, () => void load()));
   const apply = async (quiet: boolean) => {
     const current = checks();
     if (!current) return;

@@ -22,12 +22,19 @@ pub struct CapStore {
     /// quota throttles in force, by app
     throttles: HashMap<AppId, u64>,
     backend: platform::Backend,
+    /// where the list is saved; a store without one stays in memory and leaves
+    /// the os shaper alone, for tests
+    path: Option<PathBuf>,
+    /// the app whose next cap change fails
+    #[cfg(test)]
+    pub refuse: Option<AppId>,
 }
 
 impl CapStore {
     /// load the saved caps and put them in force
     pub fn open() -> CapStore {
-        let caps: Vec<RateCap> = crate::durable::load_or_default(&caps_path(), "speed caps");
+        let path = caps_path();
+        let caps: Vec<RateCap> = crate::durable::load_or_default(&path, "speed caps");
         let mut backend = platform::Backend::default();
         if let Err(error) = backend.clear() {
             tracing::warn!("could not clear stale upload caps: {error}");
@@ -37,13 +44,20 @@ impl CapStore {
                 tracing::warn!(app = cap.app.as_str(), "could not apply upload cap: {error}");
             }
         }
-        CapStore { caps, throttles: HashMap::new(), backend }
+        CapStore {
+            caps,
+            throttles: HashMap::new(),
+            backend,
+            path: Some(path),
+            #[cfg(test)]
+            refuse: None,
+        }
     }
 
     /// no caps and an idle backend, for tests that must not touch the os shaper
     #[cfg(test)]
     pub fn empty() -> CapStore {
-        CapStore { caps: Vec::new(), throttles: HashMap::new(), backend: platform::Backend::default() }
+        CapStore { caps: Vec::new(), throttles: HashMap::new(), backend: platform::Backend::default(), path: None, refuse: None }
     }
 
     /// follow the default route when it moves to another interface
@@ -74,9 +88,7 @@ impl CapStore {
         up_bytes_per_sec: Option<u64>,
         down_bytes_per_sec: Option<u64>,
     ) -> anyhow::Result<()> {
-        if up_bytes_per_sec == Some(0) || down_bytes_per_sec == Some(0) {
-            anyhow::bail!("a cap must be above zero; block the app instead");
-        }
+        check(up_bytes_per_sec, down_bytes_per_sec)?;
         let cap = RateCap { app: app.clone(), up_bytes_per_sec, down_bytes_per_sec };
         let capped = up_bytes_per_sec.is_some() || down_bytes_per_sec.is_some();
         let limits = effective(&app, capped.then_some(&cap), self.throttles.get(&app).copied());
@@ -85,7 +97,35 @@ impl CapStore {
         if capped {
             self.caps.push(cap);
         }
-        crate::durable::write_with_backup(&caps_path(), &serde_json::to_vec_pretty(&self.caps)?)
+        match &self.path {
+            Some(path) => crate::durable::write_with_backup(path, &serde_json::to_vec_pretty(&self.caps)?),
+            None => Ok(()),
+        }
+    }
+
+    /// make the caps exactly `wanted`, touching only the ones that differ. when
+    /// one fails, the ones already changed are put back
+    // shortcut: an upload cap costs a powershell run of a second or two, so a
+    // backup with dozens of new ones holds the rule lock for that long
+    pub fn set_all(&mut self, wanted: &[RateCap]) -> anyhow::Result<()> {
+        let before = self.caps.clone();
+        let changed = differing(&before, wanted);
+        for (done, app) in changed.iter().enumerate() {
+            if let Err(error) = self.set_from(wanted, app) {
+                for app in &changed[..=done] {
+                    if let Err(error) = self.set_from(&before, app) {
+                        crate::durable::note(format!("could not put the speed limit of {} back: {error}", app.file_name()));
+                    }
+                }
+                anyhow::bail!("the speed limit of {}: {error}", app.file_name());
+            }
+        }
+        Ok(())
+    }
+
+    fn set_from(&mut self, caps: &[RateCap], app: &AppId) -> anyhow::Result<()> {
+        let cap = caps.iter().rfind(|cap| cap.app == *app);
+        self.set(app.clone(), cap.and_then(|cap| cap.up_bytes_per_sec), cap.and_then(|cap| cap.down_bytes_per_sec))
     }
 
     /// hold each app in `wanted` to its rate and give every app no longer in
@@ -108,11 +148,30 @@ impl CapStore {
     }
 
     fn enforce(&mut self, app: &AppId, limits: Option<RateCap>) -> anyhow::Result<()> {
+        #[cfg(test)]
+        if self.path.is_none() {
+            anyhow::ensure!(self.refuse.take_if(|refused| refused == app).is_none(), "cap refused");
+            return Ok(());
+        }
         match limits {
             Some(cap) => self.backend.apply(&cap),
             None => self.backend.remove(app),
         }
     }
+}
+
+pub fn check(up_bytes_per_sec: Option<u64>, down_bytes_per_sec: Option<u64>) -> anyhow::Result<()> {
+    if up_bytes_per_sec == Some(0) || down_bytes_per_sec == Some(0) {
+        anyhow::bail!("a cap must be above zero; block the app instead");
+    }
+    Ok(())
+}
+
+/// the apps whose cap is not the same in both lists
+fn differing(a: &[RateCap], b: &[RateCap]) -> Vec<AppId> {
+    let cap = |list: &[RateCap], app: &AppId| list.iter().rfind(|cap| cap.app == *app).cloned();
+    let apps: std::collections::BTreeSet<&str> = a.iter().chain(b).map(|cap| cap.app.as_str()).collect();
+    apps.into_iter().map(|app| AppId(app.into())).filter(|app| cap(a, app) != cap(b, app)).collect()
 }
 
 /// the limits in force for an app: the lower of its saved cap and a quota

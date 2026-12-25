@@ -205,9 +205,21 @@ pub struct Wfp {
     lockdown_filters: Vec<(u64, Direction)>,
     /// the all-app blocks behind the enabled threat feeds
     feed_filters: Vec<(u64, Direction)>,
-    /// a transaction is open: changes take effect together at commit, and the
-    /// drop subscription, which cannot change inside one, follows then
-    in_transaction: bool,
+    /// set while a transaction is open, to the filter lists as they stood when
+    /// it began: changes take effect together at commit, and the drop
+    /// subscription, which cannot change inside one, follows then
+    before: Option<FilterLists>,
+}
+
+/// the lists of filters in force, kept so an aborted transaction can put them
+/// back beside the filters Windows puts back
+struct FilterLists {
+    ask_filters: Vec<(u64, Direction)>,
+    network_permits: Vec<u64>,
+    network_permitted: bool,
+    rule_blocks: HashMap<u64, Direction>,
+    lockdown_filters: Vec<(u64, Direction)>,
+    feed_filters: Vec<(u64, Direction)>,
 }
 
 // a WFP engine handle is safe to use from any thread; the rule store guards all
@@ -247,7 +259,7 @@ impl Wfp {
                 rule_blocks: HashMap::new(),
                 lockdown_filters: Vec::new(),
                 feed_filters: Vec::new(),
-                in_transaction: false,
+                before: None,
             };
             // uninstall and --clear-firewall open the engine only to remove our
             // objects, so a failed add must not stop them; reset reports it at startup
@@ -323,21 +335,44 @@ impl Wfp {
         if !ok(rc) {
             return Err(EngineError::Os(format!("FwpmTransactionBegin0 failed: {rc:#x}")));
         }
-        self.in_transaction = true;
+        self.before = Some(FilterLists {
+            ask_filters: self.ask_filters.clone(),
+            network_permits: self.network_permits.clone(),
+            network_permitted: self.network_permitted,
+            rule_blocks: self.rule_blocks.clone(),
+            lockdown_filters: self.lockdown_filters.clone(),
+            feed_filters: self.feed_filters.clone(),
+        });
         Ok(())
     }
 
     /// commit the open transaction, or abort it if the commit fails; then point
     /// the drop subscription at the filters now in force
     pub fn commit(&mut self) -> EngineResult<()> {
-        self.in_transaction = false;
         let rc = unsafe { FwpmTransactionCommit0(self.engine) };
         if !ok(rc) {
-            let _ = unsafe { FwpmTransactionAbort0(self.engine) };
+            self.abort();
             return Err(EngineError::Os(format!("FwpmTransactionCommit0 failed: {rc:#x}")));
         }
+        self.before = None;
         self.watch_blocks();
         Ok(())
+    }
+
+    /// undo every change since [`Self::begin`]
+    pub fn abort(&mut self) {
+        let Some(before) = self.before.take() else { return };
+        let rc = unsafe { FwpmTransactionAbort0(self.engine) };
+        if !ok(rc) {
+            tracing::error!("FwpmTransactionAbort0 failed: {rc:#x}");
+        }
+        self.ask_filters = before.ask_filters;
+        self.network_permits = before.network_permits;
+        self.network_permitted = before.network_permitted;
+        self.rule_blocks = before.rule_blocks;
+        self.lockdown_filters = before.lockdown_filters;
+        self.feed_filters = before.feed_filters;
+        self.watch_blocks();
     }
 
     /// take over the ask-mode, lockdown and threat-feed filters a previous run left in
@@ -602,7 +637,7 @@ impl Wfp {
     fn sync_events(&mut self) -> Result<(), String> {
         // net-event collection is an engine option, which cannot change inside
         // a transaction; commit syncs instead
-        if self.in_transaction {
+        if self.before.is_some() {
             return Ok(());
         }
         let block: Vec<(u64, Direction)> = self

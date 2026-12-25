@@ -7,6 +7,16 @@ pub fn now_ms() -> u64 {
         .map_or(0, |elapsed| elapsed.as_millis() as u64)
 }
 
+/// a data amount for the user. data plans are quoted decimally, so this matches
+/// the meter in the UI
+pub fn amount(bytes: u64) -> String {
+    if bytes >= 1_000_000_000 {
+        format!("{:.1} GB", bytes as f64 / 1e9)
+    } else {
+        format!("{:.0} MB", bytes as f64 / 1e6)
+    }
+}
+
 /// this PC's own loopback, IPv4-mapped forms included. LAN, link-local and
 /// multicast addresses are elsewhere, so they never count
 pub fn is_loopback(addr: std::net::IpAddr) -> bool {

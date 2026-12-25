@@ -8,7 +8,7 @@ use std::net::IpAddr;
 
 /// bump when the wire shape changes incompatibly. the UI refuses to drive a
 /// service whose protocol differs, so a partial update never mismatches schemas.
-pub const PROTOCOL_VERSION: u32 = 29;
+pub const PROTOCOL_VERSION: u32 = 30;
 
 /// conditions that quietly undermine the engine, for the UI to surface
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -342,6 +342,21 @@ pub enum ClientMessage {
         entry: String,
         blocked: bool,
     },
+    /// the text of a backup file with every setting. read-only
+    GetBackup {
+        req: u64,
+    },
+    /// what restoring a backup file's text would change. read-only: nothing
+    /// changes until [`Self::RestoreBackup`] names the preview
+    PreviewBackup {
+        req: u64,
+        json: String,
+    },
+    /// put the previewed backup in force, all of it or none. privileged
+    RestoreBackup {
+        req: u64,
+        id: u64,
+    },
     /// one page of the logs and the saved traffic per host. read-only
     SearchHistory {
         req: u64,
@@ -469,6 +484,7 @@ pub enum Reply {
     HostHistory(Vec<HostHistory>),
     /// one entry per asked address, in order; none when iris saw no lookup
     HostNames(Vec<Option<String>>),
+    BackupPreview(iris_core::BackupPreview),
     /// the connection decision was already answered, or expired, so there is
     /// nothing left to decide
     NotPending,

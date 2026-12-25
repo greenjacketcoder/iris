@@ -677,6 +677,26 @@ async fn handle(
                         .unwrap_or_default();
                         reply(&mut send, req, Reply::History(page)).await?;
                     }
+                    ClientMessage::GetBackup { req } => {
+                        let result = match read_rules(&rules, RuleStore::backup_json).await {
+                            Some(Ok(json)) => Reply::Text(json),
+                            Some(Err(error)) => Reply::Error(format!("could not make the backup: {error}")),
+                            None => rules_unavailable(),
+                        };
+                        reply(&mut send, req, result).await?;
+                    }
+                    ClientMessage::PreviewBackup { req, json } => {
+                        let result = preview_backup(&rules, json).await;
+                        reply(&mut send, req, result).await?;
+                    }
+                    ClientMessage::RestoreBackup { req, id } => {
+                        let result = if peer.may_manage_rules() {
+                            restore_backup(&rules, id).await
+                        } else {
+                            Reply::Error(NEEDS_ELEVATION.into())
+                        };
+                        reply(&mut send, req, result).await?;
+                    }
                     ClientMessage::GetRetention { req } => {
                         let result = read_store(&store, Store::retention).await.map_or_else(store_unavailable, Reply::Retention);
                         reply(&mut send, req, result).await?;
@@ -1180,6 +1200,15 @@ async fn handle_admin(
                 let result = change_feeds(&rules, move |rules| rules.set_heuristics(heuristics)).await;
                 reply(&mut send, req, result).await?;
             }
+            ClientMessage::RestoreBackup { req, id } => {
+                let result = restore_backup(&rules, id).await;
+                // the elevated run can only hand the app an exit code, so the
+                // reason goes out as an alert
+                if let Reply::Error(error) = &result {
+                    crate::durable::note(format!("did not restore the backup, and your settings are as they were. {error}"));
+                }
+                reply(&mut send, req, result).await?;
+            }
             ClientMessage::SetRetention { req, retention } => {
                 let result = set_retention(&store, retention).await;
                 reply(&mut send, req, result).await?;
@@ -1377,6 +1406,26 @@ async fn change_feeds(
     .unwrap_or_else(|_| Reply::Error("the change failed".into()))
 }
 
+async fn preview_backup(rules: &Arc<Mutex<RuleStore>>, json: String) -> Reply {
+    let rules = rules.clone();
+    tokio::task::spawn_blocking(move || {
+        match rules.lock().unwrap_or_else(|error| error.into_inner()).preview_restore(&json, now_ms()) {
+            Ok(preview) => Reply::BackupPreview(preview),
+            Err(error) => Reply::Error(error.to_string()),
+        }
+    })
+    .await
+    .unwrap_or_else(|_| rules_unavailable())
+}
+
+async fn restore_backup(rules: &Arc<Mutex<RuleStore>>, id: u64) -> Reply {
+    let result = change_feeds(rules, move |rules| rules.restore(id, now_ms())).await;
+    if result == Reply::Ok {
+        tracing::info!("settings restored from a backup");
+    }
+    result
+}
+
 /// read the rule store off the reactor: a cap or mode change can hold its
 /// lock for a powershell round-trip, which must not stall an async worker
 async fn read_rules<T: Send + 'static>(rules: &Arc<Mutex<RuleStore>>, read: fn(&RuleStore) -> T) -> Option<T> {
@@ -1495,6 +1544,9 @@ fn req_of(m: &ClientMessage) -> Option<u64> {
         | ClientMessage::SetAlertTriage { req, .. }
         | ClientMessage::SetHeuristics { req, .. }
         | ClientMessage::SearchHistory { req, .. }
+        | ClientMessage::GetBackup { req }
+        | ClientMessage::PreviewBackup { req, .. }
+        | ClientMessage::RestoreBackup { req, .. }
         | ClientMessage::GetRetention { req }
         | ClientMessage::SetRetention { req, .. }
         | ClientMessage::GetDiagnostics { req }

@@ -192,6 +192,9 @@ pub enum EngineCmd {
     /// block (true) or unblock an address for every app
     AddressBlock(bool, String),
     SearchHistory(iris_core::HistoryQuery),
+    GetBackup,
+    PreviewBackup(String),
+    RestoreBackup(u64),
     GetRetention,
     SetRetention(iris_core::Retention),
     ClearConnectionLog,
@@ -239,12 +242,14 @@ async fn dispatch(cmd: EngineCmd) -> Result<Reply, String> {
     }
     let tx = COMMANDER.get().ok_or("ipc not ready")?.0.clone();
     let (resp, rx) = oneshot::channel();
+    // a restore changes many settings in one go
+    let wait = Duration::from_secs(if matches!(cmd, EngineCmd::RestoreBackup(_)) { 300 } else { 10 });
     tx.send(Command { cmd, resp })
         .await
         .map_err(|_| "engine offline".to_string())?;
     // backstop the wait: if the engine drops mid-request the reconnect can take a
     // moment, but the UI promise must never hang forever
-    match tokio::time::timeout(Duration::from_secs(10), rx).await {
+    match tokio::time::timeout(wait, rx).await {
         Ok(Ok(reply)) => Ok(reply),
         Ok(Err(_)) => Err("engine offline".into()),
         Err(_) => Err("engine timed out".into()),
@@ -327,6 +332,24 @@ pub async fn heuristics() -> Result<iris_core::Heuristics, String> {
 pub async fn search_history(query: iris_core::HistoryQuery) -> Result<iris_core::HistoryPage, String> {
     match dispatch(EngineCmd::SearchHistory(query)).await? {
         Reply::History(page) => Ok(page),
+        Reply::Error(error) => Err(error),
+        _ => Err("unexpected reply".into()),
+    }
+}
+
+/// the text of a backup file with every setting
+pub async fn settings_backup() -> Result<String, String> {
+    match dispatch(EngineCmd::GetBackup).await? {
+        Reply::Text(json) => Ok(json),
+        Reply::Error(error) => Err(error),
+        _ => Err("unexpected reply".into()),
+    }
+}
+
+/// what restoring a backup file's text would change
+pub(crate) async fn preview_backup(json: String) -> Result<iris_core::BackupPreview, String> {
+    match dispatch(EngineCmd::PreviewBackup(json)).await? {
+        Reply::BackupPreview(preview) => Ok(preview),
         Reply::Error(error) => Err(error),
         _ => Err("unexpected reply".into()),
     }
@@ -1036,6 +1059,9 @@ async fn session(app: &AppHandle, rx: &mut mpsc::Receiver<Command>) -> anyhow::R
                     EngineCmd::RemoveCustomFeed(id) => ClientMessage::RemoveCustomFeed { req, id },
                     EngineCmd::AddressBlock(blocked, entry) => ClientMessage::SetAddressBlock { req, entry, blocked },
                     EngineCmd::SearchHistory(query) => ClientMessage::SearchHistory { req, query },
+                    EngineCmd::GetBackup => ClientMessage::GetBackup { req },
+                    EngineCmd::PreviewBackup(json) => ClientMessage::PreviewBackup { req, json },
+                    EngineCmd::RestoreBackup(id) => ClientMessage::RestoreBackup { req, id },
                     EngineCmd::GetRetention => ClientMessage::GetRetention { req },
                     EngineCmd::SetRetention(retention) => ClientMessage::SetRetention { req, retention },
                     EngineCmd::ClearConnectionLog => ClientMessage::ClearConnectionLog { req },

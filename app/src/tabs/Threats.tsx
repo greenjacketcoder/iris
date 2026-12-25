@@ -1,5 +1,6 @@
-import { createSignal, For, onMount, Show } from "solid-js";
+import { createEffect, createSignal, For, on, Show } from "solid-js";
 import { invoke } from "../lib/host";
+import { restores } from "../lib/backup";
 import { logUnlessOffline } from "../lib/errors";
 import { Icon } from "../components/Icon";
 import { Suspicious } from "./Suspicious";
@@ -135,7 +136,8 @@ export function Threats() {
     });
   };
 
-  onMount(() => void readFeeds());
+  // now, and again after a settings file is restored
+  createEffect(on(restores, () => void readFeeds()));
 
   return (
     <section>
