@@ -165,7 +165,7 @@ export default function NetworkMap(props: {
         </Show>
         <div class="map-key">
           {props.measured ? "Less" : "Fewer"} <i /> More {props.measured ? "traffic" : "connections"} · Approximate locations
-          {props.measured ? "" : " · Earlier days are in Usage"}
+          {props.measured ? " · Excludes traffic inside this PC" : " · Earlier days are in Usage"}
           <Show when={shape() === "globe"}>
             <label>Lines from
               <span class="decision-select map-start">

@@ -33,7 +33,9 @@ pub(super) fn locate_saved(conn: &Connection) -> rusqlite::Result<()> {
         })
         .collect();
     conn.execute(
-        "UPDATE host_usage SET place = local.value FROM json_each(?1) AS local WHERE local.key = host_usage.host AND place IS NULL",
+        // joined to the JSON itself, SQLite would read all of it again for every row
+        "WITH local AS MATERIALIZED (SELECT key AS host, value AS scope FROM json_each(?1))
+         UPDATE host_usage SET place = local.scope FROM local WHERE local.host = host_usage.host AND host_usage.place IS NULL",
         [serde_json::Value::Object(local).to_string()],
     )?;
     Ok(())
@@ -95,9 +97,9 @@ mod tests {
         let mut store = Store::open_in_memory().unwrap();
         let asked = RefCell::new(Vec::new());
         let mut record = |at, rows: &[HostUsage]| {
-            store.record_host_usage_with(at, rows, |host| {
-                asked.borrow_mut().push(host.to_string());
-                (host == "a.example").then(|| "Canada".into())
+            store.record_host_usage_with(at, rows, |row| {
+                asked.borrow_mut().push(row.host.clone());
+                (row.host == "a.example").then(|| "Canada".into())
             })
         };
         record(HOUR, &[row("x", "a.example", 1, 2), row("x", "b.example", 3, 4)]);
@@ -152,6 +154,7 @@ mod tests {
         }
         let store = Store::open(&path).unwrap();
         let places: Vec<_> = lines(&store, 0, 2 * HOUR).into_iter().map(|(place, _, host, ..)| (host, place)).collect();
+        store.close();
         drop(store);
         std::fs::remove_file(&path).unwrap();
         let known = |host: &str| places.iter().find(|(name, _)| name == host).unwrap().1.as_deref();

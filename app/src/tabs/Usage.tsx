@@ -4,7 +4,7 @@ import { invoke, revealItemInDir } from "../lib/host";
 import { Icon } from "../components/Icon";
 import { AppIcon } from "../components/AppIcon";
 import { dayRange } from "../lib/alerts";
-import { firstDay, isoDay, openAppHosts, RETENTION_DAYS } from "../lib/drill";
+import { BUCKET_MS, dayWindow, firstDay, isoDay, openAppHosts, RETENTION_DAYS } from "../lib/drill";
 import { adapterLabel, engine, type AdapterKind } from "../lib/engine";
 import { persisted } from "../lib/persist";
 import { bytes, sentence } from "../lib/format";
@@ -13,6 +13,7 @@ import { formatGb, quota } from "../lib/quota";
 import { blockHosts, blocksHosts, refreshRules } from "../lib/rules";
 import { isAddress } from "../lib/feeds";
 import { csvCell } from "../lib/csv";
+import { visibleClock } from "../lib/visibleClock";
 
 const NetworkMap = lazy(() => import("../components/NetworkMap"));
 
@@ -63,8 +64,17 @@ function range({ span, day, now }: Period): { fromMs: number; toMs: number } {
   return from !== null && to !== null ? { fromMs: from, toMs: to } : { fromMs: since(span, now), toMs: now };
 }
 
+/// the range for history kept by the hour. midnight falls inside an hour in some
+/// time zones, and that hour then belongs to the day it starts, not to both
+function hourlyRange(period: Period) {
+  const { fromMs, toMs } = range(period);
+  return { fromMs, toMs: period.day ? toMs - (toMs % BUCKET_MS.hour) : toMs };
+}
+
 function Comparison(props: Period & { sent: number; recv: number }) {
   const [previous] = createResource(() => ({ span: props.span, day: props.day, now: props.now }), async ({ span, day, now }) => {
+    // the day before the oldest one is already partly deleted
+    if (day && day <= firstDay(now)) return null;
     const start = since(span, now);
     const yesterday = new Date(now);
     yesterday.setDate(yesterday.getDate() - 1);
@@ -110,20 +120,23 @@ export function Usage() {
   const [view, setView] = persisted<"apps" | "countries">("usage.view", "apps");
   const [compare, setCompare] = createSignal(false);
   const [retries, setRetries] = createSignal(0);
-  const period = createMemo(() => ({ span: span(), day: day(), online: engine.online(), retries: retries(), now: Date.now() }));
+  // the window can stay open past midnight
+  const [today, setToday] = createSignal(isoDay(Date.now()));
+  visibleClock(30_000, (now) => setToday(isoDay(now)));
+  const period = createMemo(() => ({ span: span(), day: day(), today: today(), online: engine.online(), retries: retries(), now: Date.now() }));
   // the day on screen, "" while that is a week or month
-  const shownDay = () => day() || (span() === "day" ? isoDay(period().now) : "");
+  const shownDay = () => day() || (span() === "day" ? today() : "");
   const chooseSpan = (next: Span) => {
     setDay("");
     setSpan(next);
   };
   const chooseDay = (next: string) => {
-    if (dayRange(next, next)[0] === null || next < firstDay(Date.now())) return;
-    // today is what Day shows, and nothing is saved after it
-    if (next >= isoDay(Date.now())) chooseSpan("day");
+    if (!dayWindow(next, period().now)) return;
+    // today is what Day shows
+    if (next === today()) chooseSpan("day");
     else setDay(next);
   };
-  const stepDay = (days: number) => chooseDay(dayAfter(shownDay() || isoDay(Date.now()), days));
+  const stepDay = (days: number) => chooseDay(dayAfter(shownDay() || today(), days));
 
   // key on the engine's online state too, so history loads once the service
   // connects even if this tab was opened during startup
@@ -155,7 +168,7 @@ export function Usage() {
     () => view() === "countries" && period(),
     async (shown): Promise<PlaceUsage[] | null> => {
       try {
-        return await invoke<PlaceUsage[]>("get_place_usage", range(shown));
+        return await invoke<PlaceUsage[]>("get_place_usage", hourlyRange(shown));
       } catch {
         return null;
       }
@@ -183,7 +196,7 @@ export function Usage() {
     },
     async ({ path, ...shown }): Promise<HostSummary | null> => {
       try {
-        return await invoke<HostSummary>("get_host_summary", { path, ...range(shown) });
+        return await invoke<HostSummary>("get_host_summary", { path, ...hourlyRange(shown) });
       } catch {
         return null;
       }
@@ -300,8 +313,8 @@ export function Usage() {
               class="day-pick"
               type="date"
               aria-label="Pick a day"
-              min={firstDay(Date.now())}
-              max={isoDay(Date.now())}
+              min={firstDay(period().now)}
+              max={today()}
               value={shownDay()}
               onChange={(event) => chooseDay(event.currentTarget.value)}
               onBlur={(event) => (event.currentTarget.value = shownDay())}

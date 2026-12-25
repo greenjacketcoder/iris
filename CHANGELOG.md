@@ -9,9 +9,9 @@ All notable changes to this project are documented here. The format follows
 ### Added
 - App groups in Protect: give a few apps one name, then block, allow or open them together. Iris first lists every rule the choice touches, then changes all of them or none. Making, editing or deleting a group changes no rule.
 - Settings can back up every setting to one file: rules, app groups, firewall mode, network profiles, speed limits, data plan and quotas, threat feed choices with their exceptions and blocked addresses, and the suspicious behaviour switches. Before, only rules could be saved. Timed rules and rules that belong to a network profile are included.
-- Usage shows traffic by country. Choose Countries for a map or globe of how much data went to and came from each country in the chosen period, and select a country for its apps and hosts. It counts all TCP and UDP traffic, unlike the map in Activity, which shows the connections open now. Iris now saves a country with each app's hourly traffic, looked up on this PC. Traffic saved before this version has a country only where the connection log knows it.
-- Usage can show any of the last 45 days. Pick a day, or step back and forward one day at a time.
 - Restoring a file first shows what it would add, change and remove, and warns when it changes the firewall mode. Nothing changes until you select Restore.
+- Usage shows traffic by country. Choose Countries for a map or globe of how much data went to and came from each country in the chosen period, and select a country for its apps and hosts. It counts TCP and UDP traffic, but not traffic inside this PC. The map in Activity still shows the connections open now. Iris now saves a country with each app's hourly traffic, looked up on this PC. Traffic saved before this version has a country only where the connection log knows it.
+- Usage can show any of the last 45 days. Pick a day, or step back and forward one day at a time.
 
 ### Changed
 - A restore puts everything in the file in force, or changes nothing. Importing rules used to stop halfway when Windows refused one, and leave the rules before it changed. Older rules files still work and show the same preview.

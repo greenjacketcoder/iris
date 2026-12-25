@@ -845,9 +845,9 @@ impl Store {
         self.record_host_usage_with(at_ms, rows, |_| None)
     }
 
-    /// as [`Store::record_host_usage`], with where each host is. `place` is
+    /// as [`Store::record_host_usage`], with where each row went. `place` is
     /// asked once per app, host and hour
-    pub fn record_host_usage_with(&mut self, at_ms: u64, rows: &[HostUsage], place: impl Fn(&str) -> Option<String>) {
+    pub fn record_host_usage_with(&mut self, at_ms: u64, rows: &[HostUsage], place: impl Fn(&HostUsage) -> Option<String>) {
         let hour = Granularity::Hour.bucket_start(at_ms) as i64;
         if self.unwritten.get_mut().hour != hour {
             self.write_unwritten();
@@ -867,7 +867,7 @@ impl Store {
             };
             let counts = match app.get_mut(&row.host) {
                 Some(counts) => counts,
-                None => app.entry(row.host.clone()).or_insert(HostCounts { place: place(&row.host), ..HostCounts::default() }),
+                None => app.entry(row.host.clone()).or_insert(HostCounts { place: place(row), ..HostCounts::default() }),
             };
             add_bytes(&mut counts.bytes, row.bytes.sent, row.bytes.recv);
         }

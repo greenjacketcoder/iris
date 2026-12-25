@@ -288,11 +288,11 @@ the mode is Ask or Lockdown, blocking comes back then.
   against the previous week. Month compares the latest 15 days with the
   preceding 15 because Iris retains 45 days. Gaps in monitoring can affect
   comparisons. Pick any of the last 45 days, or step through them with **‹**
-  and **›**. Choose **Countries** to see the same traffic by country, on the
-  flat map or the globe: stronger color and thicker lines mean more data. Select
-  a country for the apps and hosts behind it. Countries are estimates from the
-  local IP database. Traffic saved before 0.7.2 has a country only where the
-  connection log knows it. Each app's host history
+  and **›**. Choose **Countries** to see traffic by country, on the flat map or
+  the globe: stronger color and thicker lines mean more data. Select a country
+  for the apps and hosts behind it. Traffic inside this PC is not included.
+  Countries are estimates from the local IP database. Traffic saved before 0.7.2
+  has a country only where the connection log knows it. Each app's host history
   lists every host and address it has talked to, with first and last seen and
   total data; open it from Usage or Protect.
 - **Alerts**: a new program reaching the network for the first time, a watched

@@ -100,25 +100,65 @@ describe("Usage of a past day", () => {
     expect([dayField().value, pressed()]).toEqual(["2026-12-25", ["Day"]]);
   });
 
-  it("takes a typed day, never one after today or no longer kept, and a period button leaves the day", async () => {
+  it("takes a typed day, ignores one after today or no longer kept, and a period button leaves the day", async () => {
     vi.spyOn(Date, "now").mockReturnValue(now);
     vi.mocked(invoke).mockResolvedValue([]);
     mount();
     pick("2026-12-01");
     await vi.waitFor(() => expect(root.textContent).toContain("no traffic saved for this day"));
-    for (const ignored of ["", "2026-11-10"]) {
+    for (const ignored of ["", "2026-11-10", "2026-12-26"]) {
       pick(ignored);
       expect([dayField().value, pressed()]).toEqual(["2026-12-01", []]);
     }
     pick("2026-11-11");
     expect([dayField().value, named("Previous day").disabled]).toEqual(["2026-11-11", true]);
-    pick("2027-01-01");
+    pick("2026-12-25");
     expect([dayField().value, pressed()]).toEqual(["2026-12-25", ["Day"]]);
     pick("2026-12-01");
     root.querySelectorAll<HTMLButtonElement>('[aria-label="period"] button')[1].click();
     expect([dayField().value, pressed()]).toEqual(["", ["Week"]]);
     named("Previous day").click();
     expect(dayField().value).toBe("2026-12-24");
+  });
+
+  it("moves on to the new day at midnight", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(at(26) - 60_000);
+    vi.mocked(invoke).mockResolvedValue([]);
+    mount();
+    expect([dayField().value, dayField().max]).toEqual(["2026-12-25", "2026-12-25"]);
+    clock.mockReturnValue(at(26) + 60_000);
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect([dayField().value, dayField().max, pressed()]).toEqual(["2026-12-26", "2026-12-26", ["Day"]]);
+    expect(invoke).toHaveBeenLastCalledWith(expect.anything(), { fromMs: at(26), toMs: at(26) + 60_000 });
+  });
+
+  it("does not compare the oldest day with one that is already being deleted", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(now);
+    vi.mocked(invoke).mockImplementation(async (command) => (command === "get_usage_totals" ? [total("/browser")] : []));
+    mount();
+    pick("2026-11-11");
+    const compare = Array.from(root.querySelectorAll("button")).find((b) => b.textContent === "Compare")!;
+    await vi.waitFor(() => expect(compare.disabled).toBe(false));
+    compare.click();
+    await vi.waitFor(() => expect(root.textContent).toContain("No earlier traffic recorded"));
+  });
+
+  it("gives an hour that spans midnight to one day only", async () => {
+    vi.stubEnv("TZ", "Asia/Kolkata");
+    try {
+      expect(new Date(now).getTimezoneOffset()).toBe(-330);
+      vi.spyOn(Date, "now").mockReturnValue(at(25) + 3_600_000);
+      localStorage.setItem("usage.view", JSON.stringify("countries"));
+      vi.mocked(invoke).mockResolvedValue([]);
+      mount();
+      named("Previous day").click();
+      const asked = (command: string) => vi.mocked(invoke).mock.calls.findLast(([name]) => name === command)![1];
+      expect(asked("get_usage_totals")).toEqual({ fromMs: at(24), toMs: at(25) });
+      expect(asked("get_place_usage")).toEqual({ fromMs: at(24), toMs: at(25) - 1_800_000 });
+    } finally {
+      vi.unstubAllEnvs();
+      localStorage.removeItem("usage.view");
+    }
   });
 });
 
@@ -154,7 +194,7 @@ describe("Usage by country", () => {
     expect(entries()[2]).toMatch(/^Local network↓ 500 B ↑ 0 B · Devices on your network or VPN500 B$/);
     expect(entries()[3]).toContain("Unknown location↓ 7 B");
     expect(root.querySelector(".map-caption")!.textContent).toMatch(/^All locations · .+B · 500 B local$/);
-    expect(root.querySelector(".map-key")!.textContent).toContain("More traffic");
+    expect(root.querySelector(".map-key")!.textContent).toMatch(/More traffic .+ Excludes traffic inside this PC/);
     expect(root.querySelector(".row.usage")).toBeNull();
 
     country("Canada").click();
