@@ -1,6 +1,7 @@
 import { createEffect, createSignal, on as watch, Show } from "solid-js";
 import { invoke } from "../lib/host";
 import { restores } from "../lib/backup";
+import { engine } from "../lib/engine";
 import { shownUnlessOffline } from "../lib/errors";
 
 type Heuristics = Record<string, boolean> & { quiet_localhost?: boolean };
@@ -26,15 +27,14 @@ export function QuietLocalhost() {
       setMsg(shownUnlessOffline(error));
     }
   };
-  // now, and again after a settings file is restored
-  createEffect(watch(restores, () => void load()));
+  // now, after a settings file is restored, and when the engine comes back
+  createEffect(watch([restores, engine.online], () => void load()));
   const apply = async (quiet: boolean) => {
-    const current = checks();
-    if (!current) return;
-    const next = { ...current, quiet_localhost: quiet };
     setConfirming(false);
     setMsg("");
     try {
+      // read fresh, so a restore that has just finished is kept
+      const next = { ...(await invoke<Heuristics>("heuristics")), quiet_localhost: quiet };
       await invoke("set_heuristics", { heuristics: next });
       setChecks(next);
     } catch (error) {

@@ -86,6 +86,7 @@ const WEIGHT_NETWORK_PERMIT: u64 = 0x0800;
 const WEIGHT_ASK_FALLBACK: u64 = 0x0100;
 
 /// filter names, which also identify a previous run's filters to adopt
+const RULE_LABEL: &str = "Iris rule";
 const ASK_LABEL: &str = "Iris ask mode";
 const LOCKDOWN_LABEL: &str = "Iris lockdown";
 const FEED_LABEL: &str = "Iris threat feed";
@@ -378,10 +379,11 @@ impl Wfp {
     /// take over the ask-mode, lockdown and threat-feed filters a previous run left in
     /// force, so switching the mode off removes them and the mode reported is
     /// the one enforced. used when the rules file is unreadable and the old
-    /// filters stay on purpose, instead of a reset
-    pub fn adopt_catch_alls(&mut self) {
+    /// filters stay on purpose, instead of a reset. returns the ids of its rule
+    /// filters, for when the rules they stood for are replaced
+    pub fn adopt_catch_alls(&mut self) -> Vec<u64> {
         let (mut ask, mut lockdown, mut feed) = (Vec::new(), Vec::new(), Vec::new());
-        let mut network = Vec::new();
+        let (mut network, mut rules) = (Vec::new(), Vec::new());
         unsafe {
             self.each_filter(|filter, direction| {
                 let name = if filter.displayData.name.is_null() {
@@ -395,6 +397,7 @@ impl Wfp {
                     LOCKDOWN_LABEL => lockdown.push(adopted),
                     FEED_LABEL => feed.push(adopted),
                     NETWORK_LABEL => network.push(filter.filterId),
+                    RULE_LABEL => rules.push(filter.filterId),
                     _ => {}
                 }
             });
@@ -411,6 +414,7 @@ impl Wfp {
         self.feed_filters = feed;
         self.network_permits = network;
         self.watch_blocks();
+        rules
     }
 
     /// take iris out of the filtering engine entirely: every filter, then the
@@ -563,7 +567,7 @@ impl Wfp {
                 }
                 conditions.extend(scope_conditions(scope, &mut values));
 
-                let mut name = wide("Iris rule");
+                let mut name = wide(RULE_LABEL);
                 let mut filter: FWPM_FILTER0 = std::mem::zeroed();
                 filter.displayData = FWPM_DISPLAY_DATA0 {
                     name: PWSTR(name.as_mut_ptr()),
@@ -773,6 +777,14 @@ impl Wfp {
             }
         }
         Ok(())
+    }
+
+    /// try again to hear about denied connections when ask mode went on without
+    /// that, as a new app would then be held with no prompt
+    pub fn retry_prompts(&mut self) {
+        if self.ask_mode_active() && self.events.is_none() {
+            self.watch_blocks();
+        }
     }
 
     /// ask mode is on without its DNS and DHCP permits, so both are held

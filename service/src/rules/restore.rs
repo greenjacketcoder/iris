@@ -3,7 +3,6 @@
 
 use super::*;
 use iris_core::{backup, parse_backup_file, BackupFile, BackupPreview, BackupRule, SettingsBackup, BACKUP_MAX_BYTES, SETTINGS_FORMAT};
-use std::collections::hash_map::Entry;
 
 /// a backup whose effect the user was shown, waiting for their answer
 pub(super) struct Staged {
@@ -78,6 +77,12 @@ impl RuleStore {
         if plan.enforced != self.mode() {
             notes.insert(0, mode_note(plan.enforced).into());
         }
+        if !self.leftover.is_empty() {
+            notes.push("Iris could not read its rules when it started, so the old ones are still in force. This replaces them.".into());
+        }
+        // the feed entries as they will be kept: a network typed as an address
+        // inside it shows as the whole network
+        let next = SettingsBackup { feeds: plan.feeds.choices(), ..next };
         let sections = backup::changes(&current, &next, now_ms);
         // unique across engine restarts too, so an old preview never matches
         let id = now_ms.max(self.staged.as_ref().map_or(0, |staged| staged.id + 1));
@@ -115,7 +120,7 @@ impl RuleStore {
             crate::caps::check(cap.up_bytes_per_sec, cap.down_bytes_per_sec)?;
         }
         let feeds = self.feeds.with(&next.feeds)?;
-        let (quotas, lifted) = self.quotas.with(&next.quotas)?;
+        let quotas = self.quotas.with(&next.quotas)?;
         let profiles = SavedProfiles { profiles: next.profiles.clone(), manual: next.pinned_profile.clone() };
         let profile = active_profile(&profiles.profiles, profiles.manual.as_deref(), self.network.as_ref());
         let enforced = effective_mode(next.mode, profile);
@@ -123,18 +128,15 @@ impl RuleStore {
 
         let slot = |rule: &Rule| (rule.app.clone(), rule.direction, rule.scope, rule.profile.clone());
         let mut old: HashMap<_, &StoredRule> = self.rules.iter().map(|stored| (slot(&stored.rule), stored)).collect();
-        let (mut rules, mut apply, mut drop) = (Vec::with_capacity(next.rules.len()), Vec::new(), Vec::new());
+        let (mut rules, mut apply, mut drop) = (Vec::with_capacity(next.rules.len()), Vec::new(), self.leftover.clone());
         let mut next_id = self.next_id;
         for entry in &next.rules {
             let rule = entry.to_rule();
-            let before = match old.entry(slot(&rule)) {
-                // the block of a quota that changes or goes: left in `old`, so
-                // its filters are dropped below
-                Entry::Occupied(before) if lifted.contains(&before.get().id) => continue,
-                Entry::Occupied(before) => Some(before.remove()),
-                Entry::Vacant(_) => None,
-            };
-            let same = before.filter(|before| before.rule.action == rule.action);
+            let before = old.remove(&slot(&rule));
+            // the user's rule in the slot of a block iris made is a new one: the
+            // quota book later lifts its own blocks by id
+            let same = before
+                .filter(|before| before.rule.action == rule.action && before.rule.made_by_iris() == rule.made_by_iris());
             let wanted = entry.enabled && rule.applies_in(active.as_deref());
             let was_wanted = same.is_some_and(|same| same.enabled && same.rule.applies_in(self.active.as_deref()));
             let keep = wanted && was_wanted;
@@ -227,6 +229,7 @@ impl RuleStore {
         self.feeds = plan.feeds;
         self.heuristics = plan.heuristics;
         self.unsettled = false;
+        self.leftover.clear();
         self.network_held &= plan.enforced == FirewallMode::Ask;
         Ok(())
     }
@@ -271,6 +274,7 @@ mod tests {
         let home = Profile { name: "Home".into(), networks: Vec::new(), mode: Some(FirewallMode::Ask) };
         store.set_profiles(vec![home, Profile { name: "Away".into(), networks: Vec::new(), mode: None }], Some("Home".into())).unwrap();
         store.set_cap(app("kept"), Some(1024), None).unwrap();
+        store.set_cap(app("same"), Some(2048), None).unwrap();
         store.set_quota(None, Some(quota(9_000_000_000))).unwrap();
         store.set_quota(Some(app("kept")), Some(quota(5_000_000_000))).unwrap();
         store.import_feed("et-compromised", "198.51.100.1\n203.0.113.7\n", 0).unwrap();
@@ -300,13 +304,16 @@ mod tests {
                 rule(Rule { lifetime: RuleLifetime::Until { at_ms: NOW + 60_000 }, ..allow("soon") }),
                 rule(block("missing")),
             ],
-            speed_limits: vec![iris_core::RateCap { app: app("new"), up_bytes_per_sec: None, down_bytes_per_sec: Some(4096) }],
+            speed_limits: vec![
+                iris_core::RateCap { app: app("new"), up_bytes_per_sec: None, down_bytes_per_sec: Some(4096) },
+                iris_core::RateCap { app: app("same"), up_bytes_per_sec: Some(2048), down_bytes_per_sec: None },
+            ],
             quotas: vec![BackupQuota { app: Some(app("new")), limit: quota(1_000_000) }],
             feeds: iris_core::FeedChoices {
                 daily_download: true,
                 lists: BTreeMap::from([("et-compromised".into(), false)]),
                 added: vec![AddedFeed { url: "https://lists.example/names.txt".into(), kind: FeedKind::Domain, enabled: true }],
-                exceptions: vec!["example.com".into()],
+                exceptions: vec!["198.51.100.0/24".into(), "example.com".into()],
                 blocked: vec!["192.0.2.0/24".into()],
             },
             suspicious: iris_core::Heuristics { beaconing: false, ..Default::default() },
@@ -450,6 +457,7 @@ mod tests {
             SettingsBackup { suspicious: iris_core::Heuristics { fine: vec![fine; iris_core::FINE_MAX + 1], ..Default::default() }, ..other() },
             SettingsBackup { feeds: iris_core::FeedChoices { blocked: vec!["0.0.0.0/0".into()], ..other().feeds }, ..other() },
             SettingsBackup { feeds: iris_core::FeedChoices { exceptions: vec!["not an address".into()], ..other().feeds }, ..other() },
+            SettingsBackup { feeds: iris_core::FeedChoices { exceptions: vec!["example.com".into(); 100_000], ..other().feeds }, ..other() },
             SettingsBackup {
                 feeds: iris_core::FeedChoices { added: vec![AddedFeed { url: "http://192.168.0.1/x".into(), kind: FeedKind::Ip, enabled: true }], ..other().feeds },
                 ..other()
@@ -500,12 +508,71 @@ mod tests {
         store.restore(preview.id, NOW).unwrap();
         assert_eq!((blocked(&store, QUOTA_NOTE), blocked(&store, ISOLATION_NOTE), blocked(&store, "mine")), (2, 2, 1));
         assert!(store.rules.iter().any(|stored| stored.rule.app == app("session")));
-        // a backup without that quota lifts its blocks, not the isolation
+        // a backup without that quota lifts its blocks, not the isolation, and
+        // the preview says so
         let preview = stage(&mut store, &other());
+        assert!(preview.notes.contains(&"4 temporary rules running now stay until they end.".into()), "{:?}", preview.notes);
+        let rules = &preview.sections.iter().find(|section| section.title == "Rules").unwrap().changes;
+        let lifted = rules.iter().filter(|rule| rule.after.is_none() && rule.before.as_ref().unwrap().contains(QUOTA_NOTE)).count();
+        assert_eq!(lifted, 2);
         store.restore(preview.id, NOW).unwrap();
         assert_eq!((blocked(&store, QUOTA_NOTE), blocked(&store, ISOLATION_NOTE)), (0, 2));
         let owned: std::collections::BTreeSet<u64> = store.rules.iter().flat_map(|stored| stored.filter_ids.clone()).collect();
         assert_eq!(store.wfp.as_ref().unwrap().live, owned, "no filter is left without a rule");
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_rule_from_the_file_in_a_quota_blocks_place_is_kept_as_the_users() {
+        let every_port = RuleScope { ports: Some(iris_core::PortRange { start: 0, end: u16::MAX }), ..RuleScope::default() };
+        let mine = Rule { scope: every_port, ..block("kept") };
+        for quota_stays in [true, false] {
+            let dir = scratch(&format!("restore-quota-slot-{quota_stays}"));
+            let mut store = full(&dir);
+            store.check_quotas(NOW, |_, _, _| 6_000_000_000);
+            let held = store.rules.iter().find(|stored| stored.rule.same_slot(&mine)).expect("the block's slot");
+            assert!(held.rule.made_by_iris());
+            let from_file = BackupRule::from(&StoredRule { rule: mine.clone(), ..held.clone() });
+            let quotas = if quota_stays { store.settings().quotas } else { Vec::new() };
+            let preview = stage(&mut store, &SettingsBackup { rules: vec![from_file], quotas, ..other() });
+            store.restore(preview.id, NOW).unwrap();
+            // the quota going later must not take the user's rule with it
+            store.set_quota(Some(app("kept")), None).unwrap();
+            let stored = store.rules.iter().find(|stored| stored.rule == mine).expect("the user's rule");
+            assert!(!stored.filter_ids.is_empty(), "it is in force");
+            drop(store);
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_restore_replaces_the_filters_of_rules_that_could_not_be_read() {
+        let dir = scratch("restore-leftover");
+        let mut store = open(&dir);
+        store.wfp.as_mut().unwrap().live.insert(900);
+        store.leftover = vec![900];
+        let preview = stage(&mut store, &other());
+        assert!(preview.notes.iter().any(|note| note.contains("could not read its rules")));
+        store.wfp.as_mut().unwrap().fail_commit = true;
+        assert!(store.restore(preview.id, NOW).is_err());
+        assert!(store.wfp.as_ref().unwrap().live.contains(&900), "still in force after a failed restore");
+        store.wfp.as_mut().unwrap().fail_commit = false;
+        store.restore(preview.id, NOW).unwrap();
+        assert!(!store.wfp.as_ref().unwrap().live.contains(&900));
+        assert!(stage(&mut store, &other()).notes.iter().all(|note| !note.contains("could not read its rules")));
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_preview_shows_a_feed_exception_as_it_will_be_kept() {
+        let dir = scratch("restore-wide-exception");
+        let mut store = full(&dir);
+        let feeds = iris_core::FeedChoices { exceptions: vec!["198.51.100.7/0".into()], ..other().feeds };
+        let preview = stage(&mut store, &SettingsBackup { feeds, ..other() });
+        let lines: Vec<&str> = preview.sections.iter().flat_map(|section| &section.changes).map(|line| line.what.as_str()).collect();
+        assert!(lines.iter().any(|line| line.starts_with("0.0.0.0/0")), "{lines:?}");
         drop(store);
         std::fs::remove_dir_all(&dir).unwrap();
     }

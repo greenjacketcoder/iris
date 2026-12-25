@@ -53,7 +53,10 @@ export function Backup() {
             and suspicious behaviour switches. History, display and notification choices, plugins and the downloaded
             threat lists are left out.
           </span>
-          <span class="set-desc">The file names your apps and networks, so keep it private.</span>
+          <span class="set-desc">
+            The file names your apps and networks, and holds the full address of any threat list you added. Keep it
+            private.
+          </span>
         </div>
       </div>
       <div class="set-actions">

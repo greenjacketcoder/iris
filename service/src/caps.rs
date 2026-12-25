@@ -67,8 +67,12 @@ impl CapStore {
         }
     }
 
+    /// the saved caps, sorted by app
     pub fn list(&self) -> Vec<RateCap> {
-        self.caps.clone()
+        let mut caps = self.caps.clone();
+        // a cap set again moves to the end, which is no change to anyone
+        caps.sort_by(|a, b| a.app.as_str().cmp(b.app.as_str()));
+        caps
     }
 
     /// keep download caps on the capped apps' live connections

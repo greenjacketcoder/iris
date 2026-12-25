@@ -86,8 +86,12 @@ export function Settings() {
       logUnlessOffline("firewall_mode", error);
     }
   };
-  // now, and again after a settings file is restored
-  createEffect(on(restores, () => void readMode()));
+  // now, after a settings file is restored, and when the engine comes back: a
+  // profile change saves the whole list, so an old copy would undo the file's
+  createEffect(on([restores, engine.online], () => {
+    void readMode();
+    void refreshProfiles();
+  }));
 
   createEffect(() => {
     const live = engine.tick()?.mode;
@@ -157,7 +161,6 @@ export function Settings() {
     } catch {
       /* non-windows or unreadable */
     }
-    void refreshProfiles();
   });
 
   const toggleGrant = async () => {

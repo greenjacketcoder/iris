@@ -13,11 +13,13 @@ use iris_ipc::message::{ClientMessage, PluginInfo, Reply, ServerMessage, PROTOCO
 use iris_ipc::transport;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
+use std::future::Future;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex, OnceLock};
 use std::time::Duration;
 use ceri::AppHandle;
 use tokio::sync::{mpsc, oneshot};
+use tokio::time::Instant;
 
 #[derive(Serialize, Deserialize, Clone, Default)]
 pub struct Status {
@@ -232,6 +234,31 @@ pub fn set_tick_details(app: AppHandle, enabled: bool, cadence_ms: u64) {
             app.emit_to("main", "engine-tick", tick);
         }
     }
+}
+
+/// the engine sends at least one tick a second, so this long without a frame
+/// means the connection is dead
+const SILENCE: Duration = Duration::from_secs(15);
+/// longer than any restore takes, with its approval prompt
+const RESTORE_MAX: Duration = Duration::from_secs(600);
+/// until when silence means nothing: a restore holds up the engine's ticks
+static BUSY_UNTIL: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// run a restore without taking the engine's silence for a dead connection. one
+/// that really ends still shows at once, as its pipe closes
+pub async fn while_restoring<T>(work: impl Future<Output = T>) -> T {
+    let busy_for = |time| *BUSY_UNTIL.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now() + time);
+    busy_for(RESTORE_MAX);
+    let result = work.await;
+    // the frames held up meanwhile get the usual time to arrive
+    busy_for(SILENCE);
+    result
+}
+
+/// when a connection that last sent something at `last_inbound` counts as dead
+fn dead_at(last_inbound: Instant) -> Instant {
+    let busy = *BUSY_UNTIL.lock().unwrap_or_else(|e| e.into_inner());
+    (last_inbound + SILENCE).max(busy.unwrap_or(last_inbound))
 }
 
 async fn dispatch(cmd: EngineCmd) -> Result<Reply, String> {
@@ -901,9 +928,8 @@ async fn session(app: &AppHandle, rx: &mut mpsc::Receiver<Command>) -> anyhow::R
     let mut last_tick_emit = 0;
     let mut tray_mode = None;
     let mut full_feed = true;
-    // the engine sends at least one tick per second, so a silent connection is
-    // detectable; a hung transport would otherwise read as online forever
-    let mut last_inbound = tokio::time::Instant::now();
+    // a hung transport would otherwise read as online forever
+    let mut last_inbound = Instant::now();
     let mut pending: HashMap<u64, oneshot::Sender<Reply>> = HashMap::new();
     let mut incoming_rx = transport::incoming::<_, ServerMessage>(recv);
 
@@ -911,7 +937,7 @@ async fn session(app: &AppHandle, rx: &mut mpsc::Receiver<Command>) -> anyhow::R
         tokio::select! {
             incoming = incoming_rx.recv() => {
                 let Some(incoming) = incoming else { break };
-                last_inbound = tokio::time::Instant::now();
+                last_inbound = Instant::now();
                 let msg = incoming?;
                 if let ServerMessage::Tick(StatsTick { total_rate_recv, total_rate_sent, mode, .. })
                 | ServerMessage::Totals { total_rate_recv, total_rate_sent, mode, .. } = &msg
@@ -1078,8 +1104,11 @@ async fn session(app: &AppHandle, rx: &mut mpsc::Receiver<Command>) -> anyhow::R
                     return Err(e.into());
                 }
             }
-            _ = tokio::time::sleep_until(last_inbound + Duration::from_secs(15)) => {
-                anyhow::bail!("engine went quiet (no frames for 15s)");
+            _ = tokio::time::sleep_until(dead_at(last_inbound)) => {
+                // a restore may have begun during the wait
+                if Instant::now() >= dead_at(last_inbound) {
+                    anyhow::bail!("engine went quiet (no frames for {}s)", SILENCE.as_secs());
+                }
             }
         }
     }
@@ -1191,6 +1220,19 @@ fn set_status(app: &AppHandle, online: bool, version: Option<String>, mismatch: 
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn silence_during_a_restore_is_not_a_dead_connection() {
+        let quiet = super::Instant::now();
+        assert_eq!(super::dead_at(quiet), quiet + super::SILENCE);
+        super::while_restoring(async {
+            assert!(super::dead_at(quiet) > quiet + super::Duration::from_secs(330), "outlasts the elevated run");
+        })
+        .await;
+        // and the usual limit from there on
+        let after = super::dead_at(quiet);
+        assert!(after >= quiet + super::SILENCE && after <= super::Instant::now() + super::SILENCE);
+    }
+
     use super::{clear_last_tick, emit_compact, graph_buckets, host_summary, moment, take_last_tick, usage_totals};
     use iris_core::{AppId, AppSample, ByteCounts, FirewallMode, ProcSample, StatsTick};
 

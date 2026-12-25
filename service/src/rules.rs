@@ -54,6 +54,9 @@ pub struct RuleStore {
     heuristics: iris_core::Heuristics,
     /// the backup file last previewed, until it is restored
     staged: Option<restore::Staged>,
+    /// the filters of rules that could not be read at start-up. they stay in
+    /// force until a restore replaces the rules
+    leftover: Vec<u64>,
 }
 
 fn mode_path(rules: &Path) -> PathBuf {
@@ -145,6 +148,7 @@ impl RuleStore {
         // intended rules, so leaving the last-good filters enforcing and starting
         // with an empty in-memory set is the fail-safe. otherwise wipe stale
         // filters and re-apply from the file (the single source of truth).
+        let mut leftover = Vec::new();
         let persisted: Vec<Persisted> = match loaded {
             Loaded::Ok(v) => {
                 #[cfg(has_platform)]
@@ -163,7 +167,7 @@ impl RuleStore {
             Loaded::Corrupt => {
                 #[cfg(has_platform)]
                 if let Some(w) = wfp.as_mut() {
-                    w.adopt_catch_alls();
+                    leftover = w.adopt_catch_alls();
                 }
                 Vec::new()
             }
@@ -260,6 +264,7 @@ impl RuleStore {
             feeds,
             heuristics,
             staged: None,
+            leftover,
         };
         store.sync_throttles(now);
         // persist the drops above so a session rule cannot return on a crash.
@@ -764,6 +769,9 @@ impl RuleStore {
         if let Err(error) = self.observe_network(network) {
             tracing::warn!("could not switch network profile: {error}");
         }
+        if let Some(wfp) = self.wfp.as_mut() {
+            wfp.retry_prompts();
+        }
         if let Some(message) = self.retry_network_permits() {
             crate::durable::note(message);
         }
@@ -1082,7 +1090,11 @@ mod fake {
             }
         }
 
-        pub fn adopt_catch_alls(&mut self) {}
+        pub fn adopt_catch_alls(&mut self) -> Vec<u64> {
+            Vec::new()
+        }
+
+        pub fn retry_prompts(&mut self) {}
 
         pub fn apply(
             &mut self,

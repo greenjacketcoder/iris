@@ -4,6 +4,7 @@
 //! the restore can never disagree.
 
 use crate::feed::feed_source;
+use crate::rule::QUOTA_NOTE;
 use crate::util::amount;
 use crate::{
     parse_backup, AppId, BackupRule, Direction, FeedKind, FirewallMode, Heuristics, Profile, QuotaAction, QuotaLimit,
@@ -155,8 +156,8 @@ fn slot(rule: &BackupRule) -> Slot {
 /// about it.
 ///
 /// a settings file replaces everything but the rules with an end, which keep
-/// running unless the file has a rule in the same slot. a rules file adds its
-/// rules and removes none
+/// running unless the file has a rule in the same slot, or changes the quota
+/// that put them there. a rules file adds its rules and removes none
 pub fn restored(current: &SettingsBackup, file: &BackupFile, now_ms: u64) -> (SettingsBackup, Vec<String>) {
     let (rules, whole) = match file {
         BackupFile::Rules(rules) => (rules, None),
@@ -165,10 +166,19 @@ pub fn restored(current: &SettingsBackup, file: &BackupFile, now_ms: u64) -> (Se
     let live: Vec<&BackupRule> = rules.iter().filter(|rule| !rule.lifetime.expired(now_ms)).collect();
     let ended = rules.len() - live.len();
     let taken: HashSet<Slot> = live.iter().map(|rule| slot(rule)).collect();
+    let quota_goes = |rule: &BackupRule, next: &SettingsBackup| {
+        let rule = rule.to_rule();
+        rule.made_by_iris()
+            && rule.label.as_deref() == Some(QUOTA_NOTE)
+            && !current.quotas.iter().any(|quota| quota.app.as_ref() == Some(&rule.app) && next.quotas.contains(quota))
+    };
+    let stays = |rule: &BackupRule, next: &SettingsBackup| {
+        !rule.lifetime.is_permanent() && !taken.contains(&slot(rule)) && !quota_goes(rule, next)
+    };
     let mut merged: Vec<BackupRule> = current
         .rules
         .iter()
-        .filter(|rule| whole.is_none() || (!rule.lifetime.is_permanent() && !taken.contains(&slot(rule))))
+        .filter(|rule| whole.is_none_or(|next| stays(rule, next)))
         .cloned()
         .collect();
     let staying = if whole.is_some() { merged.len() } else { 0 };
@@ -546,7 +556,19 @@ mod tests {
             "1 timed rule in the file already ended, so it is left out.",
             "1 temporary rule running now stays until it ends.",
         ]);
+        // a quota's block goes with its quota, and stays with an unchanged one
+        let quota = |bytes| BackupQuota {
+            app: Some(AppId::from_path(r"c:\apps\game.exe")),
+            limit: QuotaLimit { period: QuotaPeriod::Month, bytes, reset_day: 1, action: QuotaAction::Block },
+        };
+        let spent = BackupRule { label: Some(QUOTA_NOTE.into()), ..until(rule(r"c:\apps\game.exe", RuleAction::Block), NOW + 1) };
+        let current = SettingsBackup { quotas: vec![quota(5)], ..settings(vec![spent.clone(), timed.clone()]) };
+        for (quotas, stay) in [(vec![quota(5)], 2), (vec![quota(6)], 1), (Vec::new(), 1)] {
+            let (next, _) = restored(&current, &file(SettingsBackup { quotas, ..settings(Vec::new()) }), NOW);
+            assert_eq!(next.rules, [spent.clone(), timed.clone()][2 - stay..]);
+        }
         // a file rule in the same slot takes the running one's place
+        let current = settings(vec![timed]);
         let (next, notes) = restored(&current, &file(settings(vec![rule(r"c:\apps\timed.exe", RuleAction::Allow)])), NOW);
         assert_eq!(next.rules, [rule(r"c:\apps\timed.exe", RuleAction::Allow)]);
         assert_eq!(notes, Vec::<String>::new());

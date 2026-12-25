@@ -20,11 +20,12 @@ export function RestorePreview(props: { preview: BackupPreview; close: (restored
   closeOnEscape(() => panel, cancel);
   onMount(() => panel.focus());
   const restore = async () => {
+    setError("");
+    const done = restoreBackup(props.preview.id);
     // the buttons switch off while it runs, and a disabled button drops the focus
     panel.focus();
-    setError("");
     try {
-      await restoreBackup(props.preview.id);
+      await done;
     } catch (reason) {
       setError(String(reason));
       return;
@@ -49,8 +50,12 @@ export function RestorePreview(props: { preview: BackupPreview; close: (restored
             </div>
           </div>
         </Show>
-        <span class="set-desc">
-          {empty() ? "This file matches your current settings." : "Nothing changes until you select Restore."}
+        <span class="set-desc" role="status">
+          {restoring()
+            ? "Restoring your settings. This can take a few minutes."
+            : empty()
+              ? "This file matches your current settings."
+              : "Nothing changes until you select Restore."}
         </span>
       </div>
       <Show when={!empty()}>

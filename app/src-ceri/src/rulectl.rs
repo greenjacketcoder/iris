@@ -316,14 +316,20 @@ pub async fn backup_open() -> Result<Option<iris_core::BackupPreview>, String> {
 
 /// put the previewed backup `id` in force: all of it, or none if any part fails
 pub async fn backup_restore(id: u64) -> Result<(), String> {
-    if try_unelevated(EngineCmd::RestoreBackup(id)).await? {
-        return Ok(());
-    }
-    crate::elevate::run_engine(vec!["--restore-backup".into(), id.to_string()]).await.map_err(|error| {
-        if error == crate::elevate::DECLINED {
-            return format!("{error}, so nothing was changed");
+    crate::ipc::while_restoring(async {
+        if try_unelevated(EngineCmd::RestoreBackup(id)).await? {
+            return Ok(());
         }
-        // the elevated run hands back only an exit code
-        "The backup was not restored. If the engine refused it, the Alerts tab says why.".into()
+        crate::elevate::run_engine(vec!["--restore-backup".into(), id.to_string()]).await.map_err(|error| {
+            if error == crate::elevate::DECLINED {
+                return format!("{error}, so nothing was changed");
+            }
+            // the elevated run hands back only an exit code, also when it
+            // stopped waiting for an engine that is still at it
+            "Iris could not confirm the restore. If the engine refused it, nothing was changed and the Alerts tab says \
+             why. If not, choose the file again to see what is still different."
+                .into()
+        })
     })
+    .await
 }

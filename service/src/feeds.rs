@@ -432,7 +432,10 @@ impl FeedBook {
             anyhow::ensure!(FEEDS.iter().any(|feed| feed.id == id), "no threat feed named {id}");
             saved.feeds.entry(id.clone()).or_default().enabled = *enabled;
         }
+        // before the loops, which compare each entry with all before it
         anyhow::ensure!(choices.added.len() <= CUSTOM_FEEDS_MAX, "at most {CUSTOM_FEEDS_MAX} lists can be added by URL");
+        anyhow::ensure!(choices.exceptions.len() <= EXCEPTIONS_MAX, "at most {EXCEPTIONS_MAX} exceptions can be kept");
+        anyhow::ensure!(choices.blocked.len() <= EXCEPTIONS_MAX, "at most {EXCEPTIONS_MAX} addresses can be blocked");
         for feed in &choices.added {
             let url = custom_url(&feed.url, feed.kind)?;
             anyhow::ensure!(saved.custom.iter().all(|other| other.url.as_deref() != Some(&url)), "{url} is listed twice");
@@ -464,8 +467,6 @@ impl FeedBook {
                 saved.blocked.push(entry);
             }
         }
-        anyhow::ensure!(saved.exceptions.len() <= EXCEPTIONS_MAX, "at most {EXCEPTIONS_MAX} exceptions can be kept");
-        anyhow::ensure!(saved.blocked.len() <= EXCEPTIONS_MAX, "at most {EXCEPTIONS_MAX} addresses can be blocked");
         let mut book = FeedBook {
             dir: self.dir.clone(),
             saved,

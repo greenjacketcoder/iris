@@ -100,19 +100,18 @@ impl QuotaBook {
         self.entries.iter().map(|entry| BackupQuota { app: entry.app.clone(), limit: entry.limit }).collect()
     }
 
-    /// a book holding exactly `quotas`, nothing saved yet, with the rule ids
-    /// the quotas it drops had put in force. an unchanged quota keeps its count
-    pub fn with(&self, quotas: &[BackupQuota]) -> anyhow::Result<(QuotaBook, Vec<i64>)> {
+    /// a book holding exactly `quotas`, nothing saved yet. an unchanged quota
+    /// keeps its count
+    pub fn with(&self, quotas: &[BackupQuota]) -> anyhow::Result<QuotaBook> {
+        let mut apps = std::collections::HashSet::new();
         let mut entries: Vec<Entry> = Vec::new();
         for BackupQuota { app, limit } in quotas {
             check(limit)?;
-            anyhow::ensure!(entries.iter().all(|entry| entry.app != *app), "two quotas are for the same app");
+            anyhow::ensure!(apps.insert(app), "two quotas are for the same app");
             let same = self.entries.iter().find(|entry| entry.app == *app && entry.limit == *limit);
             entries.push(same.cloned().unwrap_or_else(|| Entry::new(app.clone(), *limit)));
         }
-        let kept = |old: &Entry| entries.iter().any(|entry| entry.app == old.app && entry.limit == old.limit);
-        let lifted = self.entries.iter().filter(|entry| !kept(entry)).flat_map(|entry| entry.blocks.clone()).collect();
-        Ok((QuotaBook { entries, path: self.path.clone() }, lifted))
+        Ok(QuotaBook { entries, path: self.path.clone() })
     }
 
     /// the file this book is saved in and what belongs there

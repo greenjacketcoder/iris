@@ -118,7 +118,7 @@ pub struct Peer {
 
 /// what a peer that is not the installed app is told when it tries to answer
 /// a prompt or settle an alert
-const NOT_THE_APP: &str = "only the installed Iris app can answer prompts and change alerts";
+const NOT_THE_APP: &str = "only the installed Iris app can answer prompts, change alerts and open a backup";
 
 impl Peer {
     /// whether this peer may answer prompts, acknowledge, triage or forget:
@@ -281,13 +281,15 @@ async fn handle(
                     // answering a prompt, acknowledging, triaging, forgetting
                     // an app and cutting a connection need no grant, so only
                     // the installed app may send them: otherwise the process a
-                    // prompt holds back could answer its own prompt
+                    // prompt holds back could answer its own prompt. opening a
+                    // backup replaces the one the user is looking at
                     ClientMessage::DecideAlert { req, .. }
                     | ClientMessage::AckAlert { req, .. }
                     | ClientMessage::SetAlertTriage { req, .. }
                     | ClientMessage::ForgetApp { req, .. }
                     | ClientMessage::ForgetApps { req, .. }
                     | ClientMessage::KillConnection { req, .. }
+                    | ClientMessage::PreviewBackup { req, .. }
                         if !peer.is_installed_app() =>
                     {
                         reply(&mut send, req, Reply::Error(NOT_THE_APP.into())).await?;
@@ -1202,11 +1204,6 @@ async fn handle_admin(
             }
             ClientMessage::RestoreBackup { req, id } => {
                 let result = restore_backup(&rules, id).await;
-                // the elevated run can only hand the app an exit code, so the
-                // reason goes out as an alert
-                if let Reply::Error(error) = &result {
-                    crate::durable::note(format!("did not restore the backup, and your settings are as they were. {error}"));
-                }
                 reply(&mut send, req, result).await?;
             }
             ClientMessage::SetRetention { req, retention } => {
@@ -1420,8 +1417,13 @@ async fn preview_backup(rules: &Arc<Mutex<RuleStore>>, json: String) -> Reply {
 
 async fn restore_backup(rules: &Arc<Mutex<RuleStore>>, id: u64) -> Reply {
     let result = change_feeds(rules, move |rules| rules.restore(id, now_ms())).await;
-    if result == Reply::Ok {
-        tracing::info!("settings restored from a backup");
+    match &result {
+        // an elevated run can only hand the app an exit code, and the user may
+        // have left the page, so the reason goes out as an alert
+        Reply::Error(error) => {
+            crate::durable::note(format!("did not restore the backup, and your settings are as they were. {error}"));
+        }
+        _ => tracing::info!("settings restored from a backup"),
     }
     result
 }

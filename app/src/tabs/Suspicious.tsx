@@ -2,6 +2,7 @@ import { createEffect, createSignal, For, on, Show } from "solid-js";
 import { Icon } from "../components/Icon";
 import { fileName } from "../lib/path";
 import { restores } from "../lib/backup";
+import { engine } from "../lib/engine";
 import { shownUnlessOffline } from "../lib/errors";
 import { CHECK_NAMES, getHeuristics, removeFine, setHeuristics, type Heuristics } from "../lib/respond";
 
@@ -78,11 +79,13 @@ export function Suspicious() {
       setMsg(shownUnlessOffline(error));
     }
   };
-  // now, and again after a settings file is restored
-  createEffect(on(restores, () => void load()));
-  const change = async (next: Heuristics) => {
+  // now, after a settings file is restored, and when the engine comes back
+  createEffect(on([restores, engine.online], () => void load()));
+  const change = async (part: Partial<Heuristics>) => {
     setMsg("");
     try {
+      // read fresh, so a restore that has just finished is kept
+      const next = { ...(await getHeuristics()), ...part };
       await setHeuristics(next);
       setChecks(next);
     } catch (error) {
@@ -91,11 +94,7 @@ export function Suspicious() {
   };
   const toggle = (id: Switch) => {
     const current = checks();
-    if (current) void change({ ...current, [id]: !current[id] });
-  };
-  const setAuto = (id: AutoSwitch, on: boolean) => {
-    const current = checks();
-    if (current) void change({ ...current, [id]: on });
+    if (current) void change({ [id]: !current[id] });
   };
   const unfine = async (fine: Heuristics["fine"][number]) => {
     setMsg("");
@@ -137,7 +136,7 @@ export function Suspicious() {
                   label={check.name}
                   on={checks()?.[auto()] ?? false}
                   disabled={!checks() || !(checks()?.[check.id] ?? true)}
-                  choose={(on) => setAuto(auto(), on)}
+                  choose={(on) => void change({ [auto()]: on })}
                 />
               )}
             </Show>
@@ -163,7 +162,7 @@ export function Suspicious() {
           label="a threat feed"
           on={checks()?.isolate_threat_feed ?? false}
           disabled={!checks()}
-          choose={(on) => setAuto("isolate_threat_feed", on)}
+          choose={(on) => void change({ isolate_threat_feed: on })}
         />
       </div>
       <Show when={(checks()?.fine ?? []).length > 0}>

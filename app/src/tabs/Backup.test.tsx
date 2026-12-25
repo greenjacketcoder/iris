@@ -8,7 +8,16 @@ import { capFor, rules } from "../lib/rules";
 import { Settings } from "./Settings";
 import { Threats } from "./Threats";
 
-vi.mock("../lib/host", () => ({ invoke: vi.fn(), listen: vi.fn(async () => () => {}), revealItemInDir: vi.fn(async () => {}) }));
+// the app registers its listeners once, so the first call is the only one
+const heard = vi.hoisted(() => new Map<string, (event: unknown) => void>());
+vi.mock("../lib/host", () => ({
+  invoke: vi.fn(),
+  listen: async (name: string, handler: (event: unknown) => void) => {
+    heard.set(name, handler);
+    return () => {};
+  },
+  revealItemInDir: vi.fn(async () => {}),
+}));
 
 const root = document.createElement("div");
 let dispose: () => void;
@@ -86,6 +95,18 @@ it("reads every restored setting again without a reload", async () => {
   expect(quota.plan()?.limit.reset_day).toBe(3);
   expect(checked("Known-bad ports")).toBe("false");
   expect(checked("Ignore apps that only talk to this PC")).toBe("true");
+  expect(root.textContent).toContain("203.0.113.9");
+});
+
+it("reads the settings again when the engine comes back, in case a restore finished meanwhile", async () => {
+  await vi.waitFor(() => expect([mode(), checked("Known-bad ports")]).toEqual(["Allow and notify", "true"]));
+  const connected = (online: boolean) => heard.get("engine-status")!({ payload: { online, version: "1", mismatch: false } });
+  connected(false);
+  restored = true;
+  connected(true);
+  await vi.waitFor(() => expect(checked("Known-bad ports")).toBe("false"));
+  expect(checked("Ignore apps that only talk to this PC")).toBe("true");
+  expect(root.querySelector('[aria-label="Home mode"]')).not.toBeNull();
   expect(root.textContent).toContain("203.0.113.9");
 });
 

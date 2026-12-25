@@ -86,6 +86,7 @@ it("stays open with the reason when a restore fails, and can be tried again", as
   restore = () => failed.promise;
   button("Restore")!.click();
   expect(button("Restoring…")!.disabled).toBe(true);
+  expect(root.querySelector('[role="status"]')!.textContent).toBe("Restoring your settings. This can take a few minutes.");
   expect(button("Cancel")!.disabled).toBe(true);
   // a running restore can't be called off
   escape();
