@@ -7,7 +7,7 @@ use crate::feed::feed_source;
 use crate::rule::QUOTA_NOTE;
 use crate::util::amount;
 use crate::{
-    parse_backup, AppId, BackupRule, Direction, FeedKind, FirewallMode, Heuristics, Profile, QuotaAction, QuotaLimit,
+    parse_backup, AppGroup, AppId, BackupRule, Direction, FeedKind, FirewallMode, Heuristics, Profile, QuotaAction, QuotaLimit,
     QuotaPeriod, RateCap, RuleAction, RuleLifetime, RuleScope, WatchReason,
 };
 use serde::{Deserialize, Serialize};
@@ -28,6 +28,7 @@ pub struct SettingsBackup {
     #[serde(default)]
     pub pinned_profile: Option<String>,
     pub rules: Vec<BackupRule>,
+    pub groups: Vec<AppGroup>,
     pub speed_limits: Vec<RateCap>,
     pub quotas: Vec<BackupQuota>,
     pub feeds: FeedChoices,
@@ -224,6 +225,36 @@ pub fn restored(current: &SettingsBackup, file: &BackupFile, now_ms: u64) -> (Se
     (next, notes)
 }
 
+/// the settings after one choice for all of `apps`, the choice Protect's
+/// internet switch makes for a single app: its outbound rule allows or blocks,
+/// or with no action goes. one with a note is paused instead, to keep the note
+pub fn decided(current: &SettingsBackup, apps: &[AppId], action: Option<RuleAction>, now_ms: u64) -> SettingsBackup {
+    if let Some(action) = action {
+        let rules = apps.iter().map(|app| BackupRule {
+            app: app.0.clone(),
+            direction: Direction::Outbound,
+            action,
+            enabled: true,
+            scope: RuleScope::default(),
+            label: None,
+            lifetime: RuleLifetime::Permanent,
+            profile: None,
+        });
+        return restored(current, &BackupFile::Rules(rules.collect()), now_ms).0;
+    }
+    let apps: HashSet<&str> = apps.iter().map(AppId::as_str).collect();
+    let goes = |rule: &BackupRule| {
+        apps.contains(rule.app.as_str())
+            && rule.direction == Direction::Outbound
+            && rule.scope.is_whole_app()
+            && rule.lifetime.is_permanent()
+            && rule.profile.is_none()
+    };
+    let rules = current.rules.iter().filter(|rule| !goes(rule) || rule.label.is_some());
+    let rules = rules.map(|rule| BackupRule { enabled: rule.enabled && !goes(rule), ..rule.clone() }).collect();
+    SettingsBackup { rules, ..current.clone() }
+}
+
 /// one setting under comparison: its name, the app's path if it is about one,
 /// and its value
 type Item<T> = (String, Option<String>, T);
@@ -258,6 +289,7 @@ pub fn changes(current: &SettingsBackup, next: &SettingsBackup, now_ms: u64) -> 
         vec![("Mode".into(), None, mode_name(settings.mode).to_string()), ("Pinned profile".into(), None, pinned)]
     };
     let rules = |settings: &SettingsBackup| settings.rules.iter().map(|rule| (rule_name(rule), Some(rule.app.clone()), rule.clone())).collect();
+    let groups = |settings: &SettingsBackup| settings.groups.iter().map(|group| (group.name.clone(), None, group.apps.clone())).collect();
     let profiles = |settings: &SettingsBackup| settings.profiles.iter().map(|profile| (profile.name.clone(), None, profile.clone())).collect();
     let limits = |settings: &SettingsBackup| {
         settings.speed_limits.iter().map(|cap| (cap.app.file_name().to_string(), Some(cap.app.0.clone()), cap.clone())).collect()
@@ -269,6 +301,7 @@ pub fn changes(current: &SettingsBackup, next: &SettingsBackup, now_ms: u64) -> 
     [
         compare("Firewall mode", mode(current), mode(next), same),
         compare("Rules", rules(current), rules(next), |rule: &BackupRule| rule_state(rule, now_ms)),
+        compare("App groups", groups(current), groups(next), apps_text),
         compare("Network profiles", profiles(current), profiles(next), profile_text),
         compare("Speed limits", limits(current), limits(next), limit_text),
         compare("Data plan and quotas", quotas(current), quotas(next), quota_text),
@@ -334,6 +367,13 @@ fn span(ms: u64) -> String {
         0..=119 => format!("{minutes} min"),
         120..=2_879 => format!("{} hours", minutes / 60),
         _ => format!("{} days", minutes / 1_440),
+    }
+}
+
+fn apps_text(apps: &Vec<AppId>) -> String {
+    match apps.as_slice() {
+        [] => "no apps".into(),
+        apps => apps.iter().map(AppId::file_name).collect::<Vec<_>>().join(", "),
     }
 }
 
@@ -449,6 +489,7 @@ mod tests {
             profiles: Vec::new(),
             pinned_profile: None,
             rules,
+            groups: Vec::new(),
             speed_limits: Vec::new(),
             quotas: Vec::new(),
             feeds: FeedChoices { lists: BTreeMap::from([("urlhaus".into(), true)]), ..FeedChoices::default() },
@@ -471,6 +512,7 @@ mod tests {
                 mode: Some(FirewallMode::Notify),
             }],
             pinned_profile: Some("Home".into()),
+            groups: vec![AppGroup { name: "Games".into(), apps: vec![app.clone()] }],
             speed_limits: vec![RateCap { app: app.clone(), up_bytes_per_sec: Some(1024), down_bytes_per_sec: None }],
             quotas: vec![BackupQuota {
                 app: Some(app.clone()),
@@ -505,7 +547,7 @@ mod tests {
         let mut json = serde_json::to_value(settings(Vec::new())).unwrap();
         json["iris_settings"] = 2.into();
         assert!(parse_backup_file(&json.to_string()).unwrap_err().contains("newer version"));
-        for section in ["mode", "profiles", "rules", "speed_limits", "quotas", "feeds", "suspicious"] {
+        for section in ["mode", "profiles", "rules", "groups", "speed_limits", "quotas", "feeds", "suspicious"] {
             let mut json = serde_json::to_value(settings(Vec::new())).unwrap();
             json.as_object_mut().unwrap().remove(section);
             assert!(parse_backup_file(&json.to_string()).unwrap_err().contains(section), "{section}");
@@ -572,6 +614,34 @@ mod tests {
         let (next, notes) = restored(&current, &file(settings(vec![rule(r"c:\apps\timed.exe", RuleAction::Allow)])), NOW);
         assert_eq!(next.rules, [rule(r"c:\apps\timed.exe", RuleAction::Allow)]);
         assert_eq!(notes, Vec::<String>::new());
+    }
+
+    #[test]
+    fn one_choice_for_several_apps_touches_only_their_internet_rules() {
+        let app = |name: &str| format!(r"c:\apps\{name}.exe");
+        let noted = BackupRule { label: Some("why".into()), ..rule(&app("a"), RuleAction::Allow) };
+        let others = [
+            BackupRule { direction: Direction::Inbound, ..rule(&app("a"), RuleAction::Allow) },
+            BackupRule { scope: RuleScope { ports: Some(PortRange { start: 80, end: 80 }), ..RuleScope::default() }, ..rule(&app("a"), RuleAction::Allow) },
+            BackupRule { profile: Some("Home".into()), ..rule(&app("a"), RuleAction::Allow) },
+            rule(&app("outside"), RuleAction::Allow),
+        ];
+        let current = settings([vec![noted.clone(), rule(&app("b"), RuleAction::Allow)], others.to_vec()].concat());
+        let apps = ["a", "b", "c"].map(|name| AppId(app(name)));
+
+        let blocked = decided(&current, &apps, Some(RuleAction::Block), NOW);
+        let blocks = |rule: &BackupRule| BackupRule { action: RuleAction::Block, ..rule.clone() };
+        assert_eq!(blocked.rules[..2], [blocks(&noted), rule(&app("b"), RuleAction::Block)]);
+        assert_eq!(blocked.rules[2..6], others);
+        assert_eq!(blocked.rules[6..], [rule(&app("c"), RuleAction::Block)]);
+        assert_eq!(decided(&blocked, &apps, Some(RuleAction::Block), NOW), blocked, "twice is once");
+
+        let open = decided(&blocked, &apps, None, NOW);
+        assert_eq!(open.rules[0], BackupRule { enabled: false, ..blocks(&noted) }, "a note is kept, paused");
+        assert_eq!(open.rules[1..], others);
+        assert_eq!(decided(&open, &apps, None, NOW), open);
+        // back again with its note
+        assert_eq!(decided(&open, &apps, Some(RuleAction::Block), NOW).rules[0], blocks(&noted));
     }
 
     #[test]

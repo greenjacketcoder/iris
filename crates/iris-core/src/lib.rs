@@ -16,6 +16,7 @@ pub mod engine;
 pub mod enrich;
 pub mod error;
 pub mod feed;
+pub mod group;
 pub mod history;
 pub mod model;
 pub mod panel;
@@ -38,6 +39,7 @@ pub use error::{EngineError, EngineResult};
 pub use domainfeed::{parse_domain, parse_domain_feed, DomainSet};
 pub use history::{HistoryEntry, HistoryKind, HistoryPage, HistoryQuery, HostTraffic, LoggedConnection, Retention};
 pub use feed::{feed_source, parse_feed, FeedInfo, FeedKind, FeedLookup, FeedSource, FeedState, ThreatRanges, FEEDS};
+pub use group::{checked_groups, AppGroup};
 pub use model::{
     AdapterKind, AdapterSample, AppId, AppSample, ByteCounts, Conn, ConnState, Direction, Endpoint,
     KnownApp, LiveConnection, ProcSample, Protocol, StatsTick,

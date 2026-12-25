@@ -62,7 +62,7 @@ it("refreshes Protect on reconnect without replacing edits or accepting older re
     expect(isBlocked("/fixture-delayed")).toBe(false);
     expect(root.querySelector('[aria-label="Remote port"]')).toBe(port);
     expect(port.value).toBe("8443");
-    expect(calls().every((name) => [...reads, "list_caps", "get_profiles", "app_icon"].includes(name))).toBe(true);
+    expect(calls().every((name) => [...reads, "list_caps", "list_groups", "get_profiles", "app_icon"].includes(name))).toBe(true);
   } finally {
     old.resolve();
     dispose();

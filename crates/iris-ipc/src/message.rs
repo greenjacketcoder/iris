@@ -352,10 +352,25 @@ pub enum ClientMessage {
         req: u64,
         json: String,
     },
-    /// put the previewed backup in force, all of it or none. privileged
+    /// put the previewed changes in force, all of them or none. privileged
     RestoreBackup {
         req: u64,
         id: u64,
+    },
+    ListGroups {
+        req: u64,
+    },
+    /// replace the app groups. changes no rule
+    SetGroups {
+        req: u64,
+        groups: Vec<iris_core::AppGroup>,
+    },
+    /// what allowing or blocking a group's apps, or with no action lifting
+    /// their rules, would change. read-only: see [`Self::RestoreBackup`]
+    PreviewGroup {
+        req: u64,
+        name: String,
+        action: Option<iris_core::RuleAction>,
     },
     /// one page of the logs and the saved traffic per host. read-only
     SearchHistory {
@@ -485,6 +500,7 @@ pub enum Reply {
     /// one entry per asked address, in order; none when iris saw no lookup
     HostNames(Vec<Option<String>>),
     BackupPreview(iris_core::BackupPreview),
+    Groups(Vec<iris_core::AppGroup>),
     /// the connection decision was already answered, or expired, so there is
     /// nothing left to decide
     NotPending,
