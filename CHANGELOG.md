@@ -6,7 +6,7 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-## [0.7.2] - 2026-12-25
+## [0.7.2] - 2026-12-26
 
 ### Added
 - App groups in Protect: give a few apps one name, then block, allow or open them together. Iris first lists every rule the choice touches, then changes all of them or none. Making, editing or deleting a group changes no rule.
