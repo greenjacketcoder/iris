@@ -193,7 +193,8 @@ impl Watcher {
             *bytes = bytes.saturating_add(row.bytes.total());
         }
         for app in &tick.apps {
-            let bytes = moved.get(app.app.as_str()).copied().unwrap_or_default();
+            // taken once: an app can have two rows when its path has two spellings
+            let bytes = moved.remove(app.app.as_str()).unwrap_or_default();
             let state = match self.spikes.get_mut(app.app.as_str()) {
                 Some(state) => state,
                 None => self.spikes.entry(app.app.0.clone()).or_default(),
@@ -456,7 +457,10 @@ mod tests {
             let bytes_out = left(bytes);
             let host = HostUsage { app: AppId::from_path("c:/apps/sync.exe"), host: "a.example".into(), bytes: ByteCounts { sent: 0, recv: bytes_out } };
             let hosts = if bytes_out > 0 { vec![host] } else { Vec::new() };
-            raised.extend(watcher.observe(&tick((n as u64 + 1) * 60_000, bytes), &hosts, None, &store));
+            // one exe started under two spellings of its path: two rows, one id
+            let mut now = tick((n as u64 + 1) * 60_000, bytes);
+            now.apps.push(now.apps[0].clone());
+            raised.extend(watcher.observe(&now, &hosts, None, &store));
         }
         raised
             .into_iter()

@@ -6,7 +6,7 @@ use ferrisetw::provider::{EventFilter, Provider};
 use ferrisetw::schema_locator::SchemaLocator;
 use ferrisetw::trace::{TraceProperties, UserTrace};
 use ferrisetw::EventRecord;
-use iris_core::{AdapterKind, Aggregator, Protocol};
+use iris_core::{is_loopback, AdapterKind, Aggregator, Protocol};
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -319,7 +319,7 @@ fn on_net_event(
 
     if let Ok(mut a) = agg.lock() {
         a.record(pid, &path, None, kind, sent, recv);
-        if let Some(remote) = remote.filter(|remote| !remote.is_loopback()) {
+        if let Some(remote) = remote.filter(|remote| !is_loopback(*remote)) {
             a.record_remote(&path, remote, local_port, protocol(record.event_id()), sent, recv);
         }
     }

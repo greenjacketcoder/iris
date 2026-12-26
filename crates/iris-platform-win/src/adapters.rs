@@ -4,7 +4,7 @@
 //! a rate-limited rebuild on a lookup miss, so a VPN that just came up is
 //! attributed within a couple of seconds.
 
-use iris_core::AdapterKind;
+use iris_core::{is_loopback, AdapterKind};
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -47,7 +47,7 @@ impl AdapterMap {
     /// for the event's direction; when it misses (the table can lag an adapter
     /// change) the other end is tried before giving up.
     pub fn kind_for(&self, local: IpAddr, other: IpAddr) -> AdapterKind {
-        if local.is_loopback() || other.is_loopback() {
+        if is_loopback(local) || is_loopback(other) {
             return AdapterKind::Loopback;
         }
         if let Some(kind) = self.lookup(local, other) {
@@ -253,6 +253,12 @@ mod tests {
             AdapterKind::Loopback
         );
         assert_eq!(classify(999, "some usb modem"), AdapterKind::Other);
+    }
+
+    #[test]
+    fn ipv4_loopback_written_as_ipv6_is_loopback() {
+        let mapped = "::ffff:127.0.0.1".parse().unwrap();
+        assert_eq!(AdapterMap::new().kind_for(mapped, mapped), AdapterKind::Loopback);
     }
 
     #[test]
