@@ -8,9 +8,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 - A regular check-ins alert names the site the app contacts, when Iris knows it, and gives longer intervals in minutes.
+- A traffic spike alert says how much the app usually moves in a busy minute, instead of how many times more this was.
 
 ### Fixed
 - Iris no longer repeats a regular check-ins alert each time the PC restarts or Iris updates, or for each address of the same site. An app gets one alert per site, or per address when Iris does not know its name, while that alert is in your history.
+- A traffic spike alert no longer counts traffic between programs on this PC. Traffic to your local network and the internet still counts.
 
 ## [0.7.2] - 2026-12-26
 
