@@ -29,6 +29,11 @@ and keeps a history of how much each one uses. Nothing leaves your machine.
 </p>
 
 <p align="center">
+  <img src="docs/app-groups.png" alt="App groups: a preview of the three rules that blocking the group Work would add or change" width="820"><br>
+  <sub>App groups: block, allow or open several apps together. Iris lists every rule it would change before it does anything</sub>
+</p>
+
+<p align="center">
   <img src="docs/host-history.png" alt="Host history: every host Firefox has talked to, with first and last seen and data" width="820"><br>
   <sub>Host history, from the globe button on a Protect row: every host an app has talked to</sub>
 </p>
@@ -64,6 +69,11 @@ and keeps a history of how much each one uses. Nothing leaves your machine.
 </p>
 
 <p align="center">
+  <img src="docs/usage-countries.png" alt="Usage by country for one past day, as a globe with lines from the United States and the apps and hosts behind its traffic" width="820"><br>
+  <sub>Usage by country, for today, a past day, a week or a month. Select a country for its apps and hosts</sub>
+</p>
+
+<p align="center">
   <img src="docs/alerts.png" alt="Alerts: new apps, threat-feed hits, suspicious behaviour, DNS and proxy changes" width="820"><br>
   <sub>Alerts: new apps, threat-feed hits, suspicious behaviour, DNS and proxy changes</sub>
 </p>
@@ -96,6 +106,11 @@ and keeps a history of how much each one uses. Nothing leaves your machine.
 <p align="center">
   <img src="docs/settings-history.png" alt="Settings: history retention, database size, the connection log and diagnostics with a redacted engine log" width="820"><br>
   <sub>Settings: how long history is kept, and diagnostics for a bug report</sub>
+</p>
+
+<p align="center">
+  <img src="docs/settings-backup.png" alt="Restoring a settings file: a warning that it turns on Ask mode, and a list of rules it would remove, add and change" width="820"><br>
+  <sub>Restore a settings file: see what it would add, change and remove first</sub>
 </p>
 
 <p align="center">
