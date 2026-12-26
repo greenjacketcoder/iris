@@ -292,8 +292,8 @@ the mode is Ask or Lockdown, blocking comes back then.
   the globe: stronger color and thicker lines mean more data. Select a country
   for the apps and hosts behind it. Traffic inside this PC is not included.
   Countries are estimates from the local IP database. Traffic saved before 0.7.2
-  has a country only where the connection log knows it, and most of its downloads
-  have none. Each app's host history
+  has a country only where the connection log knows it; the rest shows as Unknown
+  location. Each app's host history
   lists every host and address it has talked to, with first and last seen and
   total data; open it from Usage or Protect.
 - **Alerts**: a new program reaching the network for the first time, a watched
@@ -412,7 +412,7 @@ IP or CIDR per line (with `#` comments) in `%ProgramData%\Iris\watchlist.txt`.
 | Firewall | Tested on Windows. Blocking and unblocking work, and a block survives a Windows restart and an upgrade while other apps stay online. |
 | Rule notes, conflict warnings and block counts | Tested in the installed app against the Windows firewall, including after an engine restart. Notes on rules from a plugin are only unit-tested |
 | Settings backup and app groups | Tested in the installed app against the Windows firewall: a group blocks, allows and opens its apps, and a restore brings back or removes the same rules and groups. Failures forced at each step are only unit-tested |
-| Past days and traffic by country in Usage | **Not tested in the installed app yet.** Unit tests cover them, including the upgrade of saved history |
+| Past days and traffic by country in Usage | Tested in the installed app: stepping to and typing a past day, the globe, and a download counted for the right site and country over IPv4. The upgrade of saved history is only unit-tested |
 | DNS and DHCP in Ask mode | Tested on Windows 11: name lookup and address renewal work in Ask mode while another program on the DNS port is held. Not yet run on Windows 10 |
 | Activity and Usage | Process details, signature checks, connection rankings and period comparisons tested on Windows. The new process details opened in the installed app; script names are only unit-tested |
 | Threat feeds | Tested on Windows with a controlled address: blocking, exceptions, logging and range export work, and a failed download keeps the existing blocks. Entries touching private, Tailscale, loopback or multicast space are refused |

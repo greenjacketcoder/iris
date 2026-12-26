@@ -199,7 +199,7 @@ CREATE TABLE IF NOT EXISTS settings (
 const HOST_USAGE_LIMIT: i64 = 500;
 
 /// bump when the schema changes; drives the migration ladder in [`Store::migrate`]
-const SCHEMA_VERSION: i64 = 18;
+const SCHEMA_VERSION: i64 = 19;
 
 const USAGE_UPSERT: &str = "INSERT INTO usage(path, bucket, sent, recv) VALUES (?1, ?2, ?3, ?4)
      ON CONFLICT(path, bucket) DO UPDATE SET sent = sent + ?3, recv = recv + ?4";
@@ -587,7 +587,7 @@ impl Store {
         if version < 17 {
             self.conn.execute_batch(places::SCHEMA_V17_HOST_PLACE)?;
         }
-        if version < 18 {
+        if version < 19 {
             places::locate_saved(&self.conn)?;
         }
         if version < SCHEMA_VERSION {
