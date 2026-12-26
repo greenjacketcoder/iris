@@ -29,6 +29,11 @@ and keeps a history of how much each one uses. Nothing leaves your machine.
 </p>
 
 <p align="center">
+  <img src="docs/app-groups.png" alt="App groups: a preview of the three rules that blocking the group Work would add or change" width="820"><br>
+  <sub>App groups: block, allow or open several apps together. Iris lists every rule it would change before it does anything</sub>
+</p>
+
+<p align="center">
   <img src="docs/host-history.png" alt="Host history: every host Firefox has talked to, with first and last seen and data" width="820"><br>
   <sub>Host history, from the globe button on a Protect row: every host an app has talked to</sub>
 </p>
@@ -64,6 +69,11 @@ and keeps a history of how much each one uses. Nothing leaves your machine.
 </p>
 
 <p align="center">
+  <img src="docs/usage-countries.png" alt="Usage by country for one past day, as a globe with lines from the United States and the apps and hosts behind its traffic" width="820"><br>
+  <sub>Usage by country, for today, a past day, a week or a month. Select a country for its apps and hosts</sub>
+</p>
+
+<p align="center">
   <img src="docs/alerts.png" alt="Alerts: new apps, threat-feed hits, suspicious behaviour, DNS and proxy changes" width="820"><br>
   <sub>Alerts: new apps, threat-feed hits, suspicious behaviour, DNS and proxy changes</sub>
 </p>
@@ -96,6 +106,11 @@ and keeps a history of how much each one uses. Nothing leaves your machine.
 <p align="center">
   <img src="docs/settings-history.png" alt="Settings: history retention, database size, the connection log and diagnostics with a redacted engine log" width="820"><br>
   <sub>Settings: how long history is kept, and diagnostics for a bug report</sub>
+</p>
+
+<p align="center">
+  <img src="docs/settings-backup.png" alt="Restoring a settings file: a warning that it turns on Ask mode, and a list of rules it would remove, add and change" width="820"><br>
+  <sub>Restore a settings file: see what it would add, change and remove first</sub>
 </p>
 
 <p align="center">
@@ -144,7 +159,7 @@ What this version adds to the original Iris, or changes from it:
   destinations, and usage compared with an earlier period.
 - **New icon**: an aperture on a dark tile.
 
-See the [0.7.1 test record](tests/validation-0.7.1.md) and the
+See the [0.7.2 test record](tests/validation-0.7.2.md) and the
 [Windows test instructions](tests/live-windows.md).
 
 ## Quick start
@@ -406,7 +421,7 @@ IP or CIDR per line (with `#` comments) in `%ProgramData%\Iris\watchlist.txt`.
 
 | Area | Status |
 |---|---|
-| Windows upgrades | Tested 0.5.0 → 0.6.0 → 0.6.1 → 0.7.0 with existing rules, settings and history, and 0.7.0 → 0.7.1 with existing settings and history. The rules file format is the same in both |
+| Windows upgrades | Tested 0.5.0 → 0.6.0 → 0.6.1 → 0.7.0 with existing rules, settings and history, and 0.7.0 → 0.7.1 → 0.7.2 test builds with existing settings and history. The rules file format is the same in both |
 | Offline map | Tested country selection, app filtering, switching views, both themes and resizing on Windows. Checked the revised projection at three window widths. The globe is tested in the installed app. |
 | Memory use | The installed app levelled off at about 86 MB in half an hour with the window open on Activity, and stayed below 145 MB in 12 minutes of changing tabs. In simulated runs it held about 91 MB over 24 hours, and stayed under 230 MB over 8 hours of constant tab switching. |
 | Firewall | Tested on Windows. Blocking and unblocking work, and a block survives a Windows restart and an upgrade while other apps stay online. |
@@ -550,8 +565,8 @@ and `SHA256SUMS.txt` to `dist\`; it needs Inno Setup 6
 
 In development:
 
-- **Iris 0.7.2 for Windows**: the next version. See the
-  [0.7.2 milestone](https://github.com/greenjacketcoder/iris/milestone/4) for what is planned.
+- **Iris 0.8.0 for Windows**: the next version. See the
+  [0.8.0 milestone](https://github.com/greenjacketcoder/iris/milestone/5) for what is proposed.
 - **macOS version**: a separate app, with no release date yet.
 
 Later plans are in [ROADMAP.md](ROADMAP.md).
