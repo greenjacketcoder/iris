@@ -100,17 +100,12 @@ const CDN_DOMAINS: &[&str] = &[
 pub(crate) const LOCAL_SUFFIXES: &[&str] = &["lan", "local", "home", "internal", "localdomain", "home.arpa"];
 
 #[derive(Default)]
-struct Beacon {
-    contacts: VecDeque<u64>,
-    alerted: bool,
-}
-
-#[derive(Default)]
 pub struct Suspects {
     /// outbound connections seen last tick, to tell a new contact from one
     /// still open
     open: HashSet<(String, IpAddr, u16, u16)>,
-    beacons: HashMap<(String, IpAddr), Beacon>,
+    /// when an app last contacted an address, up to [`BEACON_CONTACTS`] times
+    beacons: HashMap<(String, IpAddr), VecDeque<u64>>,
     floods: HashMap<(String, String), (u64, HashSet<String>)>,
     raised: HashSet<(String, WatchReason, String)>,
 }
@@ -203,14 +198,15 @@ fn named(host: &str) -> Flagged {
 }
 
 impl Suspects {
-    /// pick up after a restart: what the `saved` name alerts already said is
-    /// not raised again
+    /// pick up after a restart: what the `saved` alerts already said is not
+    /// raised again
     pub fn remembering(saved: &[Alert]) -> Suspects {
-        let raised = saved.iter().filter_map(|alert| {
-            let AlertKind::Watch { reason, app: Some(app), detail: Some(detail), .. } = &alert.kind else { return None };
-            Some((app.0.clone(), *reason, registrable(detail.host.as_deref()?)?.into_owned()))
-        });
-        Suspects { raised: raised.collect(), ..Suspects::default() }
+        let mut suspects = Suspects::default();
+        for alert in saved {
+            let AlertKind::Watch { reason, app: Some(app), detail: Some(detail), .. } = &alert.kind else { continue };
+            suspects.first_about(app, *reason, detail.addr, detail.host.as_deref());
+        }
+        suspects
     }
 
     /// whether this is the first time `key` raises `reason`, remembering it
@@ -221,11 +217,20 @@ impl Suspects {
         self.raised.insert((app.to_string(), reason, key))
     }
 
+    /// whether neither the address nor the site of `host` raised `reason`
+    /// before, remembering both. a site may answer at many addresses, and its
+    /// name may turn up only later
+    fn first_about(&mut self, app: &AppId, reason: WatchReason, addr: Option<IpAddr>, host: Option<&str>) -> bool {
+        let site = host.and_then(registrable).map(|site| site.into_owned());
+        let about = [addr.map(|addr| addr.to_string()), site];
+        about.into_iter().flatten().fold(true, |first, key| self.first(app.as_str(), reason, key) && first)
+    }
+
     /// look over one tick's connections for bad ports and beacons
     pub fn observe_tick(&mut self, tick: &StatsTick, on: &Heuristics) -> Vec<AlertKind> {
         let mut alerts = Vec::new();
         let mut open = HashSet::new();
-        let mut contacted = HashSet::new();
+        let mut contacted: HashMap<(AppId, IpAddr), Option<String>> = HashMap::new();
         for app in &tick.apps {
             let conns = app.processes.iter().flat_map(|process| &process.conns);
             for conn in conns.filter(|conn| dialed_out(conn) && is_public(&conn.remote.addr)) {
@@ -233,7 +238,8 @@ impl Suspects {
                 let key = (app.app.0.clone(), ip, conn.local_port, port);
                 let to_cdn = conn.host.as_deref().and_then(registrable).is_some_and(|domain| is_cdn(&domain));
                 if !self.open.contains(&key) && !to_cdn {
-                    contacted.insert((app.app.clone(), ip));
+                    let host = contacted.entry((app.app.clone(), ip)).or_default();
+                    *host = host.take().or_else(|| conn.host.clone());
                 }
                 open.insert(key);
                 if !on.bad_port {
@@ -260,8 +266,8 @@ impl Suspects {
         }
         self.open = open;
         if on.beaconing {
-            for (app, ip) in contacted {
-                if let Some(alert) = self.contact(&app, ip, tick.at_ms) {
+            for ((app, ip), host) in contacted {
+                if let Some(alert) = self.contact(&app, ip, host, tick.at_ms) {
                     alerts.push(alert);
                 }
             }
@@ -269,38 +275,39 @@ impl Suspects {
         alerts
     }
 
-    /// count one new connection from `app` to `ip`, and judge the pair
-    fn contact(&mut self, app: &AppId, ip: IpAddr, now: u64) -> Option<AlertKind> {
+    /// count one new connection from `app` to `ip`, looked up as `host`, and
+    /// judge the pair
+    fn contact(&mut self, app: &AppId, ip: IpAddr, host: Option<String>, now: u64) -> Option<AlertKind> {
         let key = (app.0.clone(), ip);
         if !self.beacons.contains_key(&key) && self.beacons.len() >= BEACON_PAIRS_CAP {
             let oldest = self
                 .beacons
                 .iter()
-                .min_by_key(|(_, beacon)| beacon.contacts.back().copied().unwrap_or(0))
+                .min_by_key(|(_, contacts)| contacts.back().copied().unwrap_or(0))
                 .map(|(key, _)| key.clone());
             if let Some(oldest) = oldest {
                 self.beacons.remove(&oldest);
             }
         }
-        let beacon = self.beacons.entry(key).or_default();
-        if beacon.contacts.len() == BEACON_CONTACTS {
-            beacon.contacts.pop_front();
+        let contacts = self.beacons.entry(key).or_default();
+        if contacts.len() == BEACON_CONTACTS {
+            contacts.pop_front();
         }
-        beacon.contacts.push_back(now);
-        if beacon.alerted {
+        contacts.push_back(now);
+        let interval = steady_interval(contacts)?;
+        if !self.first_about(app, WatchReason::Beaconing, Some(ip), host.as_deref()) {
             return None;
         }
-        let interval = steady_interval(&beacon.contacts)?;
-        beacon.alerted = true;
+        let server = host.as_ref().map_or(ip.to_string(), |host| format!("{host} ({ip})"));
         Some(watch(
             WatchReason::Beaconing,
             app,
             format!(
-                "{} contacted {ip} every {} seconds, {BEACON_CONTACTS} times in a row. Malware checking in with its controller may do this; so do some update and sync tools",
+                "{} contacted {server} every {}, {BEACON_CONTACTS} times in a row. Malware checking in with its controller may do this; so do some update and sync tools",
                 app.file_name(),
-                (interval + 500) / 1000
+                in_words(interval)
             ),
-            Flagged { addr: Some(ip), ..Flagged::default() },
+            Flagged { addr: Some(ip), host, ..Flagged::default() },
         ))
     }
 
@@ -369,6 +376,14 @@ impl Suspects {
             }
         }
         alerts
+    }
+}
+
+/// an interval as an alert says it, in minutes from two of them on
+fn in_words(interval_ms: u64) -> String {
+    match (interval_ms + 500) / 1000 {
+        seconds @ 0..120 => format!("{seconds} seconds"),
+        seconds => format!("{} minutes", (seconds + 30) / 60),
     }
 }
 
@@ -508,6 +523,52 @@ mod tests {
         }
     }
 
+    /// `app` contacts `ip` every 20 minutes until it would be flagged
+    fn check_ins(suspects: &mut Suspects, ip: &str, host: Option<&str>) -> Vec<AlertKind> {
+        let mut found = Vec::new();
+        for n in 0..BEACON_CONTACTS as u64 {
+            let mut contact = tick(n * 1_205_000, &[(ip, 443, 40000 + n as u16)]);
+            contact.apps[0].processes[0].conns[0].host = host.map(String::from);
+            found.extend(suspects.observe_tick(&contact, &ALL));
+            found.extend(suspects.observe_tick(&tick(n * 1_205_000 + 1000, &[]), &ALL));
+        }
+        found
+    }
+
+    #[test]
+    fn a_check_in_alert_names_the_server() {
+        let message = |host| match &check_ins(&mut Suspects::default(), "203.0.113.7", host)[..] {
+            [AlertKind::Watch { message, detail: Some(detail), .. }] => {
+                assert_eq!((detail.addr, detail.host.as_deref()), (Some("203.0.113.7".parse().unwrap()), host));
+                message.clone()
+            }
+            other => panic!("unexpected {other:?}"),
+        };
+        let named = message(Some("push.example.com"));
+        assert!(named.starts_with("agent.exe contacted push.example.com (203.0.113.7) every 20 minutes, 6 times in a row."), "{named}");
+        let bare = message(None);
+        assert!(bare.starts_with("agent.exe contacted 203.0.113.7 every 20 minutes"), "{bare}");
+    }
+
+    #[test]
+    fn check_ins_alert_once_per_app_and_site_also_after_a_restart() {
+        let store = iris_store::Store::open_in_memory().unwrap();
+        let mut suspects = Suspects::default();
+        let named = check_ins(&mut suspects, "203.0.113.7", Some("push.example.com"));
+        let bare = check_ins(&mut suspects, "198.51.100.7", None);
+        assert_eq!((named.len(), bare.len()), (1, 1));
+        assert!(check_ins(&mut suspects, "203.0.113.8", Some("eu.example.com")).is_empty(), "the same site at another address");
+        for kind in named.iter().chain(&bare) {
+            store.insert_alert(kind, 0);
+        }
+
+        let mut restarted = Suspects::remembering(&store.told_once_alerts());
+        assert!(check_ins(&mut restarted, "203.0.113.9", Some("push.example.com")).is_empty());
+        assert!(check_ins(&mut restarted, "198.51.100.7", Some("sync.example.net")).is_empty(), "an address whose name is known only now");
+        assert_eq!(check_ins(&mut restarted, "203.0.113.20", Some("push.example.org")).len(), 1, "another site still alerts");
+        assert_eq!(check_ins(&mut restarted, "192.0.2.7", None).len(), 1, "so does another address");
+    }
+
     #[test]
     fn a_connection_held_open_is_one_contact() {
         let mut suspects = Suspects::default();
@@ -521,7 +582,7 @@ mod tests {
         let mut suspects = Suspects::default();
         let app = AppId::from_path(r"C:\Apps\agent.exe");
         for n in 0..(BEACON_PAIRS_CAP as u32 + 10) {
-            suspects.contact(&app, IpAddr::V4((0x0B00_0000 + n).into()), u64::from(n));
+            suspects.contact(&app, IpAddr::V4((0x0B00_0000 + n).into()), None, u64::from(n));
         }
         assert_eq!(suspects.beacons.len(), BEACON_PAIRS_CAP);
         assert!(!suspects.beacons.contains_key(&(app.0.clone(), IpAddr::V4(0x0B00_0000.into()))));
@@ -610,7 +671,7 @@ mod tests {
             store.insert_alert(kind, 0);
         }
 
-        let mut restarted = Suspects::remembering(&store.name_alerts());
+        let mut restarted = Suspects::remembering(&store.told_once_alerts());
         assert!(restarted.observe_lookups(&lookups(&hosts), 0, &ALL).is_empty());
         let other = reasons(&restarted.observe_lookups(&lookups(&["xjwqkzpvbrtnmhgf.example.edu"]), 0, &ALL));
         assert_eq!(other, [WatchReason::DnsRandomName], "another domain still alerts");

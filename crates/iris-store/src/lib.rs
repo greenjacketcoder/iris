@@ -1358,10 +1358,10 @@ impl Store {
         self.list_alerts_where("at_ms >= ?1 AND at_ms < ?2", [from, to], false)
     }
 
-    /// the newest 500 alerts about suspicious DNS names, so a restart does not
-    /// raise them again
-    pub fn name_alerts(&self) -> Vec<Alert> {
-        self.watch_alerts(&["dns_long_name", "dns_random_name", "dns_flood"], 0)
+    /// the newest 500 alerts that are raised once per app and site: suspicious
+    /// DNS names and regular check-ins. a restart does not raise them again
+    pub fn told_once_alerts(&self) -> Vec<Alert> {
+        self.watch_alerts(&["dns_long_name", "dns_random_name", "dns_flood", "beaconing"], 0)
     }
 
     /// the newest 500 watcher alerts raised for one of `reasons`, given by

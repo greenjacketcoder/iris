@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- A regular check-ins alert names the site the app contacts, when Iris knows it, and gives longer intervals in minutes.
+
+### Fixed
+- Iris no longer repeats a regular check-ins alert each time the PC restarts or Iris updates, or for each address of the same site. An app gets one alert per site while that alert is in your history.
+
 ## [0.7.2] - 2026-12-26
 
 ### Added
