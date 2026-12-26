@@ -159,7 +159,7 @@ What this version adds to the original Iris, or changes from it:
   destinations, and usage compared with an earlier period.
 - **New icon**: an aperture on a dark tile.
 
-See the [0.7.1 test record](tests/validation-0.7.1.md) and the
+See the [0.7.2 test record](tests/validation-0.7.2.md) and the
 [Windows test instructions](tests/live-windows.md).
 
 ## Quick start
@@ -421,7 +421,7 @@ IP or CIDR per line (with `#` comments) in `%ProgramData%\Iris\watchlist.txt`.
 
 | Area | Status |
 |---|---|
-| Windows upgrades | Tested 0.5.0 → 0.6.0 → 0.6.1 → 0.7.0 with existing rules, settings and history, and 0.7.0 → 0.7.1 with existing settings and history. The rules file format is the same in both |
+| Windows upgrades | Tested 0.5.0 → 0.6.0 → 0.6.1 → 0.7.0 with existing rules, settings and history, and 0.7.0 → 0.7.1 → 0.7.2 test builds with existing settings and history. The rules file format is the same in both |
 | Offline map | Tested country selection, app filtering, switching views, both themes and resizing on Windows. Checked the revised projection at three window widths. The globe is tested in the installed app. |
 | Memory use | The installed app levelled off at about 86 MB in half an hour with the window open on Activity, and stayed below 145 MB in 12 minutes of changing tabs. In simulated runs it held about 91 MB over 24 hours, and stayed under 230 MB over 8 hours of constant tab switching. |
 | Firewall | Tested on Windows. Blocking and unblocking work, and a block survives a Windows restart and an upgrade while other apps stay online. |
@@ -565,8 +565,8 @@ and `SHA256SUMS.txt` to `dist\`; it needs Inno Setup 6
 
 In development:
 
-- **Iris 0.7.2 for Windows**: the next version. See the
-  [0.7.2 milestone](https://github.com/greenjacketcoder/iris/milestone/4) for what is planned.
+- **Iris 0.8.0 for Windows**: the next version. See the
+  [0.8.0 milestone](https://github.com/greenjacketcoder/iris/milestone/5) for what is proposed.
 - **macOS version**: a separate app, with no release date yet.
 
 Later plans are in [ROADMAP.md](ROADMAP.md).

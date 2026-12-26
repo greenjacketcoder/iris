@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-12-25
+
 ### Added
 - App groups in Protect: give a few apps one name, then block, allow or open them together. Iris first lists every rule the choice touches, then changes all of them or none. Making, editing or deleting a group changes no rule.
 - Settings can back up every setting to one file: rules, app groups, firewall mode, network profiles, speed limits, data plan and quotas, threat feed choices with their exceptions and blocked addresses, and the suspicious behaviour switches. Before, only rules could be saved. Timed rules and rules that belong to a network profile are included.
@@ -467,7 +469,8 @@ First public release.
 
 Initial tagged build.
 
-[Unreleased]: https://github.com/greenjacketcoder/iris/compare/v0.7.1...main
+[Unreleased]: https://github.com/greenjacketcoder/iris/compare/v0.7.2...main
+[0.7.2]: https://github.com/greenjacketcoder/iris/releases/tag/v0.7.2
 [0.7.1]: https://github.com/greenjacketcoder/iris/releases/tag/v0.7.1
 [0.7.0]: https://github.com/greenjacketcoder/iris/releases/tag/v0.7.0
 [0.6.1]: https://github.com/greenjacketcoder/iris/releases/tag/v0.6.1
