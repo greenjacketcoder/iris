@@ -13,8 +13,11 @@ SHA-256 values.
 | #62 | Groups, backup and restore passed against the Windows firewall, below. | Failures forced partway through a restore have unit tests only. |
 
 After the second test build, the upgrade of saved history changed once more:
-traffic saved before 0.7.2 is no longer called local. That change has unit tests
-only, including an upgrade of a database file.
+traffic saved before 0.7.2 is no longer called local. It was checked with the
+release installer on 2026-12-26, installed over the second test build. A past day
+kept its totals and no longer showed 4.5 GiB as local. Some traffic moved between
+countries: a site that answers from several is counted under the one seen most
+recently.
 
 ## App groups
 
