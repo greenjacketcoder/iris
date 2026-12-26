@@ -61,7 +61,7 @@ export function closeDrill() {
   opener = null;
 }
 
-/// a local day as yyyy-mm-dd, the value an <input type="date"> uses
+/// a local day as yyyy-mm-dd
 export function isoDay(at: number): string {
   const d = new Date(at);
   const pad = (n: number) => String(n).padStart(2, "0");

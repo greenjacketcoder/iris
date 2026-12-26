@@ -628,6 +628,15 @@ async fn handle(
                         .unwrap_or_default();
                         reply(&mut send, req, Reply::Alerts(list)).await?;
                     }
+                    ClientMessage::GetPlaceUsage { req, from_ms, to_ms } => {
+                        let store = store.clone();
+                        let rows = tokio::task::spawn_blocking(move || {
+                            store.lock().unwrap_or_else(|e| e.into_inner()).place_usage(from_ms, to_ms)
+                        })
+                        .await
+                        .unwrap_or_default();
+                        reply(&mut send, req, Reply::PlaceUsage(rows)).await?;
+                    }
                     ClientMessage::GetHostHistory { req, app } => {
                         let store = store.clone();
                         let rows = tokio::task::spawn_blocking(move || {
@@ -1540,6 +1549,7 @@ fn req_of(m: &ClientMessage) -> Option<u64> {
         | ClientMessage::GetEnrichment { req, .. }
         | ClientMessage::GetAdapterUsage { req, .. }
         | ClientMessage::GetHostUsage { req, .. }
+        | ClientMessage::GetPlaceUsage { req, .. }
         | ClientMessage::HostAddresses { req, .. }
         | ClientMessage::HostNames { req, .. }
         | ClientMessage::ListPlugins { req }

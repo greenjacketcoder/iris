@@ -330,7 +330,9 @@ it("opens the clicked bucket at the graph's own size, and plots a picked day by 
     const input = host.querySelector<HTMLInputElement>(".day-pick")!;
     input.value = "2026-01-01";
     input.dispatchEvent(new Event("change"));
+    input.dispatchEvent(new Event("blur"));
     expect(yesterday.getAttribute("aria-pressed")).toBe("true");
+    expect(input.value).toBe("2026-12-17");
 
     host.querySelectorAll<HTMLButtonElement>(".seg button")[0].click();
     expect(yesterday.getAttribute("aria-pressed")).toBe("false");

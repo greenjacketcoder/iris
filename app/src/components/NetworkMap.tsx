@@ -1,5 +1,6 @@
 import { createComputed, createEffect, createMemo, createSignal, For, lazy, onMount, Show, Suspense } from "solid-js";
 import { Key } from "@solid-primitives/keyed";
+import { bytes } from "../lib/format";
 import { invoke } from "../lib/host";
 import { persisted } from "../lib/persist";
 import codes from "./countries.json";
@@ -7,12 +8,14 @@ import world from "./world.json";
 
 const Globe = lazy(() => import("./Globe"));
 
-interface Destination {
+export interface Destination {
   country?: string;
   scope?: string;
   app: string;
   path: string;
   host: string;
+  /** what was measured over a period; an open connection counts as one instead */
+  bytes?: { sent: number; recv: number };
 }
 
 const shapes = Object.entries(world);
@@ -34,7 +37,13 @@ const offMap: Record<string, string> = {
   [unknown]: "Internet addresses with no known country",
 };
 
-export default function NetworkMap(props: { connections: Destination[] }) {
+const size = (item: Destination) => item.bytes ? item.bytes.sent + item.bytes.recv : 1;
+
+export default function NetworkMap(props: {
+  /** the open connections, or with `measured` the traffic of a period */
+  connections: Destination[];
+  measured?: boolean;
+}) {
   const [shape, setShape] = persisted<"flat" | "globe">("activity.map", "flat");
   // where the lines on the globe start: "" is the country set in Windows
   const [start, setStart] = persisted("activity.map.start", "");
@@ -48,16 +57,21 @@ export default function NetworkMap(props: { connections: Destination[] }) {
   // the caller builds the list anew on every read
   const connections = createMemo(() => props.connections);
   const groups = createMemo(() => {
-    const countries = new Map<string, Destination[]>();
+    const countries = new Map<string, { items: Destination[]; size: number }>();
     for (const item of connections()) {
-      const name = item.country && item.country !== "Undefined" ? item.country : localScopes[item.scope ?? ""] ?? unknown;
-      const group = countries.get(name);
-      if (group) group.push(item);
-      else countries.set(name, [item]);
+      const known = item.country && item.country !== "Undefined" ? item.country : unknown;
+      const name = localScopes[item.scope ?? ""] ?? known;
+      const group = countries.get(name) ?? { items: [], size: 0 };
+      group.items.push(item);
+      group.size += size(item);
+      countries.set(name, group);
     }
     return countries;
   });
-  const count = (name: string) => groups().get(name)?.length ?? 0;
+  const count = (name: string) => groups().get(name)?.size ?? 0;
+  const all = () => [...groups().values()].reduce((sum, group) => sum + group.size, 0);
+  const amount = (total: number) => props.measured ? bytes(total) : String(total);
+  const about = (total: number) => props.measured ? bytes(total) : `${total} active`;
   const countries = createMemo(() => [...groups().keys()].filter((name) => !(name in offMap))
     .sort((a, b) => count(b) - count(a) || a.localeCompare(b)));
   const others = createMemo(() => Object.keys(offMap).filter(count));
@@ -77,11 +91,11 @@ export default function NetworkMap(props: { connections: Destination[] }) {
   };
   const details = createMemo(() => {
     const rows = new Map<string, Destination & { count: number }>();
-    for (const item of groups().get(current()) ?? []) {
+    for (const item of groups().get(current())?.items ?? []) {
       const key = item.path + "\0" + item.host;
       const row = rows.get(key);
-      if (row) row.count++;
-      else rows.set(key, { ...item, count: 1 });
+      if (row) row.count += size(item);
+      else rows.set(key, { ...item, count: size(item) });
     }
     return [...rows.values()].sort((a, b) => b.count - a.count);
   });
@@ -104,9 +118,15 @@ export default function NetworkMap(props: { connections: Destination[] }) {
     }
     return country;
   }, "");
+  const note = (name: string) => {
+    if (!props.measured) return offMap[name];
+    const total = (way: "sent" | "recv") => groups().get(name)!.items.reduce((sum, item) => sum + (item.bytes?.[way] ?? 0), 0);
+    const about = name === unknown ? "No known country, or saved before Iris 0.7.2" : offMap[name];
+    return [`↓ ${bytes(total("recv"))} ↑ ${bytes(total("sent"))}`, about].filter(Boolean).join(" · ");
+  };
   const place = (name: string) => (
     <button onClick={() => toggle(name)} onMouseEnter={() => setHover(name)} onMouseLeave={() => setHover("")}>
-      <span>{name}<Show when={offMap[name]}><small>{offMap[name]}</small></Show></span><strong>{count(name)}</strong>
+      <span>{name}<Show when={count(name) && note(name)}>{(text) => <small>{text()}</small>}</Show></span><strong>{amount(count(name))}</strong>
     </button>
   );
   return (
@@ -114,8 +134,8 @@ export default function NetworkMap(props: { connections: Destination[] }) {
       <div class="map-plot">
         <div class="map-head">
           <div class="map-caption">
-            {focus() || "All locations"} · {focus() ? count(focus()) : connections().length} active
-            {!focus() && local() ? ` · ${local()} local` : ""}
+            {focus() || "All locations"} · {about(focus() ? count(focus()) : all())}
+            {!focus() && local() ? ` · ${amount(local())} local` : ""}
           </div>
           <div class="seg" role="group" aria-label="Map shape">
             <button classList={{ on: shape() === "globe" }} aria-pressed={shape() === "globe"} onClick={() => setShape("globe")}>Globe</button>
@@ -138,13 +158,14 @@ export default function NetworkMap(props: { connections: Destination[] }) {
                 onMouseEnter={() => total() && setHover(name)}
                 onMouseLeave={() => setHover("")}
                 onClick={() => total() && toggle(name)}>
-                <title>{name} · {total()} active</title>
+                <title>{name} · {about(total())}</title>
               </path>;
             }}</For>
           </svg>
         </Show>
         <div class="map-key">
-          Fewer <i /> More connections · Approximate locations
+          {props.measured ? "Less" : "Fewer"} <i /> More {props.measured ? "traffic" : "connections"} · Approximate locations
+          {props.measured ? " · Excludes traffic inside this PC" : " · Earlier days are in Usage"}
           <Show when={shape() === "globe"}>
             <label>Lines from
               <span class="decision-select map-start">
@@ -160,7 +181,7 @@ export default function NetworkMap(props: { connections: Destination[] }) {
       </div>
       <div class="map-list" ref={list} tabIndex={-1}>
         <Show when={current()} fallback={
-          <Show when={names().length} fallback={<div>No active connections</div>}>
+          <Show when={names().length} fallback={<div>{props.measured ? "No traffic saved" : "No active connections"}</div>}>
             <For each={countries()}>{place}</For>
             <Show when={others().length}><div class="map-section">Not on the map</div></Show>
             <For each={others()}>{place}</For>
@@ -168,7 +189,7 @@ export default function NetworkMap(props: { connections: Destination[] }) {
         }>
           <button class="map-back" onClick={() => select("")}>← All locations</button>
           <Key each={details()} by={(row) => row.path + "\0" + row.host}>{(row) =>
-            <div title={row().path}><span>{row().app}<small>{row().host}</small></span><strong>{row().count}</strong></div>
+            <div title={row().path}><span>{row().app}<small>{row().host}</small></span><strong>{amount(row().count)}</strong></div>
           }</Key>
         </Show>
       </div>

@@ -47,6 +47,18 @@ pub struct HostUsage {
     pub bytes: ByteCounts,
 }
 
+/// what an app exchanged with one host, and where that host is
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlaceUsage {
+    /// a country, an [`crate::enrich::ip_scope`] for a local address, or none when
+    /// neither is known
+    pub place: Option<String>,
+    /// empty, like `host`, on the line that adds up a place's smaller hosts
+    pub app: AppId,
+    pub host: String,
+    pub bytes: ByteCounts,
+}
+
 /// one rollup row: an app's bytes within a single time bucket
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UsageBucket {
