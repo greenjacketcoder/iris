@@ -118,7 +118,7 @@ pub struct Peer {
 
 /// what a peer that is not the installed app is told when it tries to answer
 /// a prompt or settle an alert
-const NOT_THE_APP: &str = "only the installed Iris app can answer prompts, change alerts and open a backup";
+const NOT_THE_APP: &str = "only the installed Iris app can answer prompts, open a backup, and change alerts and groups";
 
 impl Peer {
     /// whether this peer may answer prompts, acknowledge, triage or forget:
@@ -281,8 +281,9 @@ async fn handle(
                     // answering a prompt, acknowledging, triaging, forgetting
                     // an app and cutting a connection need no grant, so only
                     // the installed app may send them: otherwise the process a
-                    // prompt holds back could answer its own prompt. opening a
-                    // backup replaces the one the user is looking at
+                    // prompt holds back could answer its own prompt. a preview
+                    // replaces the one the user is looking at, and an app must
+                    // not join a group the user is about to allow
                     ClientMessage::DecideAlert { req, .. }
                     | ClientMessage::AckAlert { req, .. }
                     | ClientMessage::SetAlertTriage { req, .. }
@@ -290,6 +291,8 @@ async fn handle(
                     | ClientMessage::ForgetApps { req, .. }
                     | ClientMessage::KillConnection { req, .. }
                     | ClientMessage::PreviewBackup { req, .. }
+                    | ClientMessage::PreviewGroup { req, .. }
+                    | ClientMessage::SetGroups { req, .. }
                         if !peer.is_installed_app() =>
                     {
                         reply(&mut send, req, Reply::Error(NOT_THE_APP.into())).await?;
@@ -688,7 +691,19 @@ async fn handle(
                         reply(&mut send, req, result).await?;
                     }
                     ClientMessage::PreviewBackup { req, json } => {
-                        let result = preview_backup(&rules, json).await;
+                        let result = preview(&rules, move |rules| rules.preview_restore(&json, now_ms())).await;
+                        reply(&mut send, req, result).await?;
+                    }
+                    ClientMessage::PreviewGroup { req, name, action } => {
+                        let result = preview(&rules, move |rules| rules.preview_group(&name, action, now_ms())).await;
+                        reply(&mut send, req, result).await?;
+                    }
+                    ClientMessage::ListGroups { req } => {
+                        let result = read_rules(&rules, RuleStore::groups).await.map_or_else(rules_unavailable, Reply::Groups);
+                        reply(&mut send, req, result).await?;
+                    }
+                    ClientMessage::SetGroups { req, groups } => {
+                        let result = change_feeds(&rules, move |rules| rules.set_groups(&groups)).await;
                         reply(&mut send, req, result).await?;
                     }
                     ClientMessage::RestoreBackup { req, id } => {
@@ -1403,10 +1418,13 @@ async fn change_feeds(
     .unwrap_or_else(|_| Reply::Error("the change failed".into()))
 }
 
-async fn preview_backup(rules: &Arc<Mutex<RuleStore>>, json: String) -> Reply {
+async fn preview(
+    rules: &Arc<Mutex<RuleStore>>,
+    look: impl FnOnce(&mut RuleStore) -> anyhow::Result<iris_core::BackupPreview> + Send + 'static,
+) -> Reply {
     let rules = rules.clone();
     tokio::task::spawn_blocking(move || {
-        match rules.lock().unwrap_or_else(|error| error.into_inner()).preview_restore(&json, now_ms()) {
+        match look(&mut rules.lock().unwrap_or_else(|error| error.into_inner())) {
             Ok(preview) => Reply::BackupPreview(preview),
             Err(error) => Reply::Error(error.to_string()),
         }
@@ -1421,9 +1439,9 @@ async fn restore_backup(rules: &Arc<Mutex<RuleStore>>, id: u64) -> Reply {
         // an elevated run can only hand the app an exit code, and the user may
         // have left the page, so the reason goes out as an alert
         Reply::Error(error) => {
-            crate::durable::note(format!("did not restore the backup, and your settings are as they were. {error}"));
+            crate::durable::note(format!("did not make the previewed changes, and your settings are as they were. {error}"));
         }
-        _ => tracing::info!("settings restored from a backup"),
+        _ => tracing::info!("the previewed changes are in force"),
     }
     result
 }
@@ -1549,6 +1567,9 @@ fn req_of(m: &ClientMessage) -> Option<u64> {
         | ClientMessage::GetBackup { req }
         | ClientMessage::PreviewBackup { req, .. }
         | ClientMessage::RestoreBackup { req, .. }
+        | ClientMessage::ListGroups { req }
+        | ClientMessage::SetGroups { req, .. }
+        | ClientMessage::PreviewGroup { req, .. }
         | ClientMessage::GetRetention { req }
         | ClientMessage::SetRetention { req, .. }
         | ClientMessage::GetDiagnostics { req }

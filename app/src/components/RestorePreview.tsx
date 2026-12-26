@@ -8,8 +8,15 @@ const value = ({ before, after }: BackupChange) =>
   before === null || after === null ? (after ?? before) : `${before} → ${after}`;
 
 // what restoring a settings file would change, and the question whether to.
-// close hears whether it was restored, and hands the focus back
-export function RestorePreview(props: { preview: BackupPreview; close: (restored: boolean) => void }) {
+// close hears whether it was restored, and hands the focus back. an app group
+// brings its own words: the title, the button and the line when nothing changes
+export function RestorePreview(props: {
+  preview: BackupPreview;
+  close: (restored: boolean) => void;
+  title?: string;
+  confirm?: string;
+  unchanged?: string;
+}) {
   const [error, setError] = createSignal("");
   const restoring = () => engineTask() === "backup";
   const empty = () => props.preview.sections.length === 0;
@@ -41,7 +48,7 @@ export function RestorePreview(props: { preview: BackupPreview; close: (restored
       aria-describedby="restore-about"
       tabindex="-1"
     >
-      <h3 id="restore-title">Restore from a file</h3>
+      <h3 id="restore-title">{props.title ?? "Restore from a file"}</h3>
       <div id="restore-about">
         <Show when={props.preview.notes.length > 0}>
           <div class="set-row sub set-warning restore">
@@ -52,10 +59,10 @@ export function RestorePreview(props: { preview: BackupPreview; close: (restored
         </Show>
         <span class="set-desc" role="status">
           {restoring()
-            ? "Restoring your settings. This can take a few minutes."
+            ? `${props.confirm ? "Changing the rules" : "Restoring your settings"}. This can take a few minutes.`
             : empty()
-              ? "This file matches your current settings."
-              : "Nothing changes until you select Restore."}
+              ? (props.unchanged ?? "This file matches your current settings.")
+              : `Nothing changes until you select ${props.confirm ?? "Restore"}.`}
         </span>
       </div>
       <Show when={!empty()}>
@@ -90,7 +97,7 @@ export function RestorePreview(props: { preview: BackupPreview; close: (restored
       <div class="set-confirm">
         <button class="btn" disabled={restoring()} onClick={cancel}>Cancel</button>
         <button class="btn" disabled={empty() || !!engineTask()} onClick={() => void restore()}>
-          {restoring() ? "Restoring…" : "Restore"}
+          {restoring() ? (props.confirm ? "Working…" : "Restoring…") : (props.confirm ?? "Restore")}
         </button>
       </div>
     </div>

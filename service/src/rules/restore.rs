@@ -1,15 +1,30 @@
-//! backing up every setting, and putting a backup in force: all of it, or
-//! nothing when any part fails.
+//! backing up every setting, and changing many at once from a backup or for a
+//! group of apps: all of it, or nothing when any part fails.
 
 use super::*;
 use iris_core::{backup, parse_backup_file, BackupFile, BackupPreview, BackupRule, SettingsBackup, BACKUP_MAX_BYTES, SETTINGS_FORMAT};
 
-/// a backup whose effect the user was shown, waiting for their answer
+/// a change the user was shown the effect of, waiting for their answer
 pub(super) struct Staged {
     id: u64,
-    file: BackupFile,
-    /// the settings the preview compared the file with
+    change: Change,
+    /// the settings the preview compared it with
     current: SettingsBackup,
+}
+
+enum Change {
+    File(BackupFile),
+    Group { apps: Vec<AppId>, action: Option<RuleAction> },
+}
+
+impl Change {
+    /// the settings this leads to, with what the user should know about it
+    fn made_to(&self, current: &SettingsBackup, now_ms: u64) -> (SettingsBackup, Vec<String>) {
+        match self {
+            Change::File(file) => backup::restored(current, file, now_ms),
+            Change::Group { apps, action } => (backup::decided(current, apps, *action, now_ms), Vec::new()),
+        }
+    }
 }
 
 /// the settings to put in force, checked and worked out, nothing changed yet
@@ -30,6 +45,7 @@ struct Plan {
     quotas: crate::quota::QuotaBook,
     feeds: crate::feeds::FeedBook,
     heuristics: iris_core::Heuristics,
+    groups: Vec<iris_core::AppGroup>,
 }
 
 /// what the user should know about the mode a restore ends in
@@ -50,6 +66,7 @@ impl RuleStore {
             profiles: self.profiles.profiles.clone(),
             pinned_profile: self.profiles.manual.clone(),
             rules: self.rules.iter().map(BackupRule::from).collect(),
+            groups: self.groups.clone(),
             speed_limits: self.caps.list(),
             quotas: self.quotas.choices(),
             feeds: self.feeds.choices(),
@@ -70,36 +87,52 @@ impl RuleStore {
     pub fn preview_restore(&mut self, json: &str, now_ms: u64) -> anyhow::Result<BackupPreview> {
         anyhow::ensure!(json.len() as u64 <= BACKUP_MAX_BYTES, "that file is too large to be an Iris backup");
         let file = parse_backup_file(json).map_err(anyhow::Error::msg)?;
+        self.stage(Change::File(file), now_ms)
+    }
+
+    /// what allowing or blocking the apps of the group `name` would change, or
+    /// with no action opening them. like [`Self::preview_restore`]
+    pub fn preview_group(&mut self, name: &str, action: Option<RuleAction>, now_ms: u64) -> anyhow::Result<BackupPreview> {
+        let Some(group) = self.groups.iter().find(|group| group.name == name) else {
+            anyhow::bail!("there is no group named {name}");
+        };
+        self.stage(Change::Group { apps: group.apps.clone(), action }, now_ms)
+    }
+
+    fn stage(&mut self, change: Change, now_ms: u64) -> anyhow::Result<BackupPreview> {
         let current = self.settings();
-        let (next, mut notes) = backup::restored(&current, &file, now_ms);
-        // a backup the engine would refuse is refused here, before the prompt
+        let (next, mut notes) = change.made_to(&current, now_ms);
+        // a change the engine would refuse is refused here, before the prompt
         let plan = self.plan(&next)?;
         if plan.enforced != self.mode() {
             notes.insert(0, mode_note(plan.enforced).into());
         }
-        if !self.leftover.is_empty() {
+        if matches!(change, Change::File(_)) && !self.leftover.is_empty() {
             notes.push("Iris could not read its rules when it started, so the old ones are still in force. This replaces them.".into());
         }
         // the feed entries as they will be kept: a network typed as an address
         // inside it shows as the whole network
-        let next = SettingsBackup { feeds: plan.feeds.choices(), ..next };
+        let next = SettingsBackup { feeds: plan.feeds.choices(), groups: plan.groups, ..next };
         let sections = backup::changes(&current, &next, now_ms);
         // unique across engine restarts too, so an old preview never matches
         let id = now_ms.max(self.staged.as_ref().map_or(0, |staged| staged.id + 1));
-        self.staged = Some(Staged { id, file, current });
+        self.staged = Some(Staged { id, change, current });
         Ok(BackupPreview { id, sections, notes })
     }
 
-    /// put the previewed backup `id` in force. when any part fails, every
-    /// setting stays as it was and the backup can be tried again
+    /// put the previewed change `id` in force. when any part fails, every
+    /// setting stays as it was and the change can be tried again
     pub fn restore(&mut self, id: u64, now_ms: u64) -> anyhow::Result<()> {
         let Some(staged) = self.staged.as_ref().filter(|staged| staged.id == id) else {
-            anyhow::bail!("that backup is no longer open. Choose the file again");
+            anyhow::bail!("that preview is no longer open. Close it and start again");
         };
         // the user agreed to the changes they were shown, not to others
-        anyhow::ensure!(self.settings() == staged.current, "your settings changed since the preview. Choose the file again");
-        let (next, _) = backup::restored(&staged.current, &staged.file, now_ms);
-        let plan = self.plan(&next)?;
+        anyhow::ensure!(self.settings() == staged.current, "your settings changed since the preview. Close it and start again");
+        let (next, _) = staged.change.made_to(&staged.current, now_ms);
+        let mut plan = self.plan(&next)?;
+        if matches!(staged.change, Change::File(_)) {
+            plan.drop.extend(&self.leftover);
+        }
         let caps = self.caps.list();
         self.caps.set_all(&plan.caps)?;
         self.adopt(plan).inspect_err(|_| {
@@ -116,6 +149,7 @@ impl RuleStore {
     fn plan(&self, next: &SettingsBackup) -> anyhow::Result<Plan> {
         check_profiles(&next.profiles)?;
         check_heuristics(&next.suspicious)?;
+        let groups = iris_core::checked_groups(&next.groups).map_err(anyhow::Error::msg)?;
         for cap in &next.speed_limits {
             crate::caps::check(cap.up_bytes_per_sec, cap.down_bytes_per_sec)?;
         }
@@ -128,7 +162,7 @@ impl RuleStore {
 
         let slot = |rule: &Rule| (rule.app.clone(), rule.direction, rule.scope, rule.profile.clone());
         let mut old: HashMap<_, &StoredRule> = self.rules.iter().map(|stored| (slot(&stored.rule), stored)).collect();
-        let (mut rules, mut apply, mut drop) = (Vec::with_capacity(next.rules.len()), Vec::new(), self.leftover.clone());
+        let (mut rules, mut apply, mut drop) = (Vec::with_capacity(next.rules.len()), Vec::new(), Vec::new());
         let mut next_id = self.next_id;
         for entry in &next.rules {
             let rule = entry.to_rule();
@@ -173,6 +207,7 @@ impl RuleStore {
             quotas,
             feeds,
             heuristics: next.suspicious.clone(),
+            groups,
         })
     }
 
@@ -208,6 +243,7 @@ impl RuleStore {
                 (mode_path(path), serde_json::to_vec(&plan.mode)?),
                 (profiles_path(path), serde_json::to_vec_pretty(&plan.profiles)?),
                 (heuristics_path(path), serde_json::to_vec(&plan.heuristics)?),
+                (groups_path(path), serde_json::to_vec_pretty(&plan.groups)?),
                 plan.feeds.file()?,
             ]
             .into_iter()
@@ -228,8 +264,9 @@ impl RuleStore {
         self.quotas = plan.quotas;
         self.feeds = plan.feeds;
         self.heuristics = plan.heuristics;
+        self.groups = plan.groups;
         self.unsettled = false;
-        self.leftover.clear();
+        self.leftover.retain(|id| !plan.drop.contains(id));
         self.network_held &= plan.enforced == FirewallMode::Ask;
         Ok(())
     }
@@ -240,7 +277,7 @@ mod tests {
     use super::super::tests::{open, scratch};
     use super::*;
     use iris_core::rule::ISOLATION_NOTE;
-    use iris_core::{AddedFeed, BackupQuota, FeedKind, Fine, QuotaPeriod};
+    use iris_core::{AddedFeed, AppGroup, BackupQuota, FeedKind, Fine, QuotaPeriod};
     use std::collections::BTreeMap;
 
     const NOW: u64 = 1_900_000_000_000;
@@ -261,6 +298,10 @@ mod tests {
         QuotaLimit { period: QuotaPeriod::Month, bytes, reset_day: 1, action: QuotaAction::Block }
     }
 
+    fn group(name: &str, apps: &[&str]) -> AppGroup {
+        AppGroup { name: name.into(), apps: apps.iter().map(|name| app(name)).collect() }
+    }
+
     /// a store with something set in every section
     fn full(dir: &Path) -> RuleStore {
         let mut store = open(dir);
@@ -275,6 +316,7 @@ mod tests {
         store.set_profiles(vec![home, Profile { name: "Away".into(), networks: Vec::new(), mode: None }], Some("Home".into())).unwrap();
         store.set_cap(app("kept"), Some(1024), None).unwrap();
         store.set_cap(app("same"), Some(2048), None).unwrap();
+        store.set_groups(&[group("Games", &["kept", "flipped", "new"])]).unwrap();
         store.set_quota(None, Some(quota(9_000_000_000))).unwrap();
         store.set_quota(Some(app("kept")), Some(quota(5_000_000_000))).unwrap();
         store.import_feed("et-compromised", "198.51.100.1\n203.0.113.7\n", 0).unwrap();
@@ -304,6 +346,7 @@ mod tests {
                 rule(Rule { lifetime: RuleLifetime::Until { at_ms: NOW + 60_000 }, ..allow("soon") }),
                 rule(block("missing")),
             ],
+            groups: vec![group("Work", &["office"])],
             speed_limits: vec![
                 iris_core::RateCap { app: app("new"), up_bytes_per_sec: None, down_bytes_per_sec: Some(4096) },
                 iris_core::RateCap { app: app("same"), up_bytes_per_sec: Some(2048), down_bytes_per_sec: None },
@@ -362,6 +405,7 @@ mod tests {
         assert_eq!(store.mode(), FirewallMode::Lockdown);
         assert_eq!((now.feeds.added, now.feeds.exceptions, now.feeds.blocked), (other().feeds.added, other().feeds.exceptions, other().feeds.blocked));
         assert!(!now.suspicious.beaconing);
+        assert_eq!(now.groups, other().groups);
         // kept, flipped, off, office, soon and the running timed rule; the
         // missing app's rule waits
         assert_eq!(store.wfp.as_ref().unwrap().live.len(), 6);
@@ -387,7 +431,7 @@ mod tests {
         let reopened = open(&dir);
         assert_eq!(sorted(&reopened.settings()), sorted(&after));
         assert_eq!(reopened.mode(), FirewallMode::Ask, "the pinned profile's mode");
-        assert_eq!((reopened.feeds.choices(), reopened.heuristics()), (after.feeds, after.suspicious));
+        assert_eq!((reopened.feeds.choices(), reopened.heuristics(), reopened.groups()), (after.feeds, after.suspicious, after.groups));
         drop(reopened);
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -452,6 +496,7 @@ mod tests {
         let bad = [
             SettingsBackup { profiles: vec![two("Home"), two("Home")], ..other() },
             SettingsBackup { profiles: vec![two(" ")], ..other() },
+            SettingsBackup { groups: vec![group("Work", &[]), group("work", &[])], ..other() },
             SettingsBackup { quotas: vec![BackupQuota { app: None, limit: quota(0) }], ..other() },
             SettingsBackup { speed_limits: vec![iris_core::RateCap { app: app("a"), up_bytes_per_sec: Some(0), down_bytes_per_sec: None }], ..other() },
             SettingsBackup { suspicious: iris_core::Heuristics { fine: vec![fine; iris_core::FINE_MAX + 1], ..Default::default() }, ..other() },
@@ -574,6 +619,48 @@ mod tests {
         let lines: Vec<&str> = preview.sections.iter().flat_map(|section| &section.changes).map(|line| line.what.as_str()).collect();
         assert!(lines.iter().any(|line| line.starts_with("0.0.0.0/0")), "{lines:?}");
         drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_group_is_blocked_and_opened_together_or_not_at_all() {
+        let dir = scratch("group");
+        let mut store = full(&dir);
+        assert!(store.preview_group("Gone", None, NOW).is_err());
+        let internet = |store: &RuleStore, name: &str| {
+            let rule = store.rules.iter().find(|stored| stored.rule.same_slot(&block(name)));
+            rule.map(|stored| (stored.rule.action, stored.enabled, !stored.filter_ids.is_empty()))
+        };
+        let before = state(&store, &dir);
+        let kept_id = store.rules.iter().find(|stored| stored.rule.app == app("kept")).unwrap().id;
+
+        let preview = store.preview_group("Games", Some(RuleAction::Block), NOW).unwrap();
+        assert_eq!(preview.notes, Vec::<String>::new());
+        let [rules] = preview.sections.as_slice() else { panic!("only rules change: {:?}", preview.sections) };
+        let lines: Vec<&str> = rules.changes.iter().map(|line| line.what.as_str()).collect();
+        assert_eq!(lines, ["flipped.exe outgoing", "new.exe outgoing"], "kept.exe is blocked already");
+        assert_eq!(state(&store, &dir), before, "a preview changes nothing");
+        store.wfp.as_mut().unwrap().fail_commit = true;
+        assert!(store.restore(preview.id, NOW).is_err());
+        assert_eq!(state(&store, &dir), before);
+        store.wfp.as_mut().unwrap().fail_commit = false;
+        store.restore(preview.id, NOW).unwrap();
+        for name in ["kept", "flipped", "new"] {
+            assert_eq!(internet(&store, name), Some((RuleAction::Block, true, true)), "{name}");
+        }
+        assert_eq!(store.rules.iter().find(|stored| stored.rule.app == app("kept")).unwrap().id, kept_id);
+        assert_eq!(store.preview_group("Games", Some(RuleAction::Block), NOW).unwrap().sections, []);
+
+        let preview = store.preview_group("Games", None, NOW).unwrap();
+        store.restore(preview.id, NOW).unwrap();
+        // its note keeps this one, out of force
+        assert_eq!(internet(&store, "kept"), Some((RuleAction::Block, false, false)));
+        assert_eq!((internet(&store, "flipped"), internet(&store, "new")), (None, None));
+        drop(store);
+        let reopened = open(&dir);
+        assert_eq!(reopened.groups(), [AppGroup { apps: vec![app("flipped"), app("kept"), app("new")], ..group("Games", &[]) }]);
+        assert_eq!(internet(&reopened, "kept"), Some((RuleAction::Block, false, false)));
+        drop(reopened);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

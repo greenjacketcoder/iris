@@ -52,7 +52,8 @@ pub struct RuleStore {
     quotas: crate::quota::QuotaBook,
     feeds: crate::feeds::FeedBook,
     heuristics: iris_core::Heuristics,
-    /// the backup file last previewed, until it is restored
+    groups: Vec<iris_core::AppGroup>,
+    /// the change last previewed, until it is made
     staged: Option<restore::Staged>,
     /// the filters of rules that could not be read at start-up. they stay in
     /// force until a restore replaces the rules
@@ -97,6 +98,10 @@ fn is_range_exception(entry: &str) -> bool {
 
 fn heuristics_path(rules: &Path) -> PathBuf {
     rules.with_file_name("heuristics.json")
+}
+
+fn groups_path(rules: &Path) -> PathBuf {
+    rules.with_file_name("groups.json")
 }
 
 /// the saved suspicious-behaviour switches, or all on
@@ -239,6 +244,7 @@ impl RuleStore {
         let mode = load_mode(&path);
         let feeds = crate::feeds::FeedBook::open(path.with_file_name("feeds"));
         let heuristics = load_heuristics(&path);
+        let groups = load_or_default(&groups_path(&path), "app groups");
         #[cfg(windows)]
         let unsettled = match wfp.as_mut() {
             Some(w) => {
@@ -263,6 +269,7 @@ impl RuleStore {
             quotas: open_quotas(),
             feeds,
             heuristics,
+            groups,
             staged: None,
             leftover,
         };
@@ -319,6 +326,17 @@ impl RuleStore {
         check_heuristics(&heuristics)?;
         write_with_backup(&heuristics_path(&self.path), &serde_json::to_vec(&heuristics)?)?;
         self.heuristics = heuristics;
+        Ok(())
+    }
+
+    pub fn groups(&self) -> Vec<iris_core::AppGroup> {
+        self.groups.clone()
+    }
+
+    pub fn set_groups(&mut self, groups: &[iris_core::AppGroup]) -> anyhow::Result<()> {
+        let groups = iris_core::checked_groups(groups).map_err(anyhow::Error::msg)?;
+        write_with_backup(&groups_path(&self.path), &serde_json::to_vec_pretty(&groups)?)?;
+        self.groups = groups;
         Ok(())
     }
 

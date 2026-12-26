@@ -197,6 +197,9 @@ pub enum EngineCmd {
     GetBackup,
     PreviewBackup(String),
     RestoreBackup(u64),
+    ListGroups,
+    SetGroups(Vec<iris_core::AppGroup>),
+    PreviewGroup(String, Option<iris_core::RuleAction>),
     GetRetention,
     SetRetention(iris_core::Retention),
     ClearConnectionLog,
@@ -375,8 +378,33 @@ pub async fn settings_backup() -> Result<String, String> {
 
 /// what restoring a backup file's text would change
 pub(crate) async fn preview_backup(json: String) -> Result<iris_core::BackupPreview, String> {
-    match dispatch(EngineCmd::PreviewBackup(json)).await? {
+    preview(EngineCmd::PreviewBackup(json)).await
+}
+
+/// what allowing or blocking a group's apps, or opening them, would change
+pub async fn group_preview(name: String, action: Option<iris_core::RuleAction>) -> Result<iris_core::BackupPreview, String> {
+    preview(EngineCmd::PreviewGroup(name, action)).await
+}
+
+async fn preview(cmd: EngineCmd) -> Result<iris_core::BackupPreview, String> {
+    match dispatch(cmd).await? {
         Reply::BackupPreview(preview) => Ok(preview),
+        Reply::Error(error) => Err(error),
+        _ => Err("unexpected reply".into()),
+    }
+}
+
+pub async fn list_groups() -> Result<Vec<iris_core::AppGroup>, String> {
+    match dispatch(EngineCmd::ListGroups).await? {
+        Reply::Groups(groups) => Ok(groups),
+        Reply::Error(error) => Err(error),
+        _ => Err("unexpected reply".into()),
+    }
+}
+
+pub async fn save_groups(groups: Vec<iris_core::AppGroup>) -> Result<(), String> {
+    match dispatch(EngineCmd::SetGroups(groups)).await? {
+        Reply::Ok => Ok(()),
         Reply::Error(error) => Err(error),
         _ => Err("unexpected reply".into()),
     }
@@ -1088,6 +1116,9 @@ async fn session(app: &AppHandle, rx: &mut mpsc::Receiver<Command>) -> anyhow::R
                     EngineCmd::GetBackup => ClientMessage::GetBackup { req },
                     EngineCmd::PreviewBackup(json) => ClientMessage::PreviewBackup { req, json },
                     EngineCmd::RestoreBackup(id) => ClientMessage::RestoreBackup { req, id },
+                    EngineCmd::ListGroups => ClientMessage::ListGroups { req },
+                    EngineCmd::SetGroups(groups) => ClientMessage::SetGroups { req, groups },
+                    EngineCmd::PreviewGroup(name, action) => ClientMessage::PreviewGroup { req, name, action },
                     EngineCmd::GetRetention => ClientMessage::GetRetention { req },
                     EngineCmd::SetRetention(retention) => ClientMessage::SetRetention { req, retention },
                     EngineCmd::ClearConnectionLog => ClientMessage::ClearConnectionLog { req },

@@ -9,6 +9,7 @@ import { forgetKnownApp, forgetKnownApps, knownApps, refreshKnownApps } from "..
 import { openBackup, type BackupPreview } from "../lib/backup";
 import { engine, engineTask, type AppSample } from "../lib/engine";
 import { bytes, rate, sentence } from "../lib/format";
+import { groups, previewGroup, type GroupAction } from "../lib/groups";
 import { acceptProposal, pendingProposals, refreshProposals, rejectProposal } from "../lib/proposals";
 import { activeProfile, profileState, refreshProfiles } from "../lib/profiles";
 import {
@@ -34,6 +35,7 @@ import {
 import { fileName, pathKey } from "../lib/path";
 import { openAppHosts, openAppRules } from "../lib/drill";
 import { visibleClock } from "../lib/visibleClock";
+import { AppGroups, type GroupPreview } from "./AppGroups";
 
 type Direction = "inbound" | "outbound";
 type Decision = "open" | "allow" | "block" | "paused";
@@ -189,6 +191,11 @@ export function Protect() {
   const [toolNote, setToolNote] = createSignal("");
   const [ioBusy, setIoBusy] = createSignal(false);
   const [preview, setPreview] = createSignal<BackupPreview | null>(null);
+  const [groupPreview, setGroupPreview] = createSignal<GroupPreview | null>(null);
+  const [groupEditing, setGroupEditing] = createSignal<string | null>(null);
+  // one preview or group editor at a time: the engine keeps only the newest
+  // preview, and Esc has to mean the one in use
+  const locked = () => ioBusy() || !!engineTask() || !!preview() || !!groupPreview() || groupEditing() !== null;
   const [changing, setChanging] = createSignal("");
   const [sort, setSort] = createSignal<SortKey>("app");
   const [sortDirection, setSortDirection] = createSignal<SortDirection>("asc");
@@ -440,6 +447,9 @@ export function Protect() {
     toolError();
     toolNote();
     preview();
+    groups().length;
+    groupPreview();
+    groupEditing();
     if (!body) return;
     measureScrollBounds();
   });
@@ -645,6 +655,20 @@ export function Protect() {
     importButton.focus();
   };
 
+  let newGroupButton!: HTMLButtonElement;
+  const askGroup = async (name: string, action: GroupAction) => {
+    setIoBusy(true);
+    setToolError("");
+    setToolNote("");
+    try {
+      setGroupPreview({ name, action, preview: await previewGroup(name, action) });
+    } catch (error) {
+      setToolError(String(error));
+    } finally {
+      setIoBusy(false);
+    }
+  };
+
   const accept = async (id: number) => {
     setToolError("");
     try {
@@ -712,8 +736,9 @@ export function Protect() {
           <button class="btn proposal-count" onClick={() => setAdding(false)}>{pendingProposals().length} proposed</button>
         </Show>
         <button class="btn" onClick={() => setAdding((open) => !open)}><Icon name="plus" /> Add rule</button>
+        <button ref={newGroupButton} class="btn" onClick={() => setGroupEditing("")} disabled={locked()}><Icon name="plus" /> New group</button>
         <button class="btn icon" onClick={exportRules} disabled={ioBusy() || rules().length === 0} title="Export rules"><Icon name="download" /></button>
-        <button ref={importButton} class="btn icon" onClick={importRules} disabled={ioBusy() || !!engineTask() || !!preview()} title="Import rules"><Icon name="upload" /></button>
+        <button ref={importButton} class="btn icon" onClick={importRules} disabled={locked()} title="Import rules"><Icon name="upload" /></button>
       </div>
 
       <Show when={toolError()}><div class="tool-err">{toolError()}</div></Show>
@@ -852,6 +877,19 @@ export function Protect() {
           </div>
         </div>
       </Show>
+
+      <AppGroups
+        editing={groupEditing()}
+        edit={setGroupEditing}
+        preview={groupPreview()}
+        ask={askGroup}
+        closePreview={(note) => {
+          setGroupPreview(null);
+          setToolNote(note);
+        }}
+        locked={locked()}
+        focusNew={() => newGroupButton.focus()}
+      />
 
       <Show when={caps().length > 0}>
         <div class="panel scoped-rules">

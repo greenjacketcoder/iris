@@ -1,5 +1,6 @@
 import { createSignal } from "solid-js";
 import { setEngineTask } from "./engine";
+import { refreshGroups } from "./groups";
 import { invoke } from "./host";
 import { refreshProfiles } from "./profiles";
 import { refreshQuotas } from "./quota";
@@ -35,7 +36,7 @@ export async function restoreBackup(id: number): Promise<void> {
   try {
     await invoke("backup_restore", { id });
   } finally {
-    await Promise.all([refreshRules(), refreshProfiles(), refreshCaps(), refreshQuotas()]);
+    await Promise.all([refreshRules(), refreshProfiles(), refreshCaps(), refreshQuotas(), refreshGroups()]);
     setRestores((count) => count + 1);
     setEngineTask("");
   }

@@ -173,6 +173,9 @@ const MAIN_COMMANDS: &[&str] = &[
     "settings_backup",
     "backup_open",
     "backup_restore",
+    "list_groups",
+    "save_groups",
+    "group_preview",
     "list_feeds",
     "feed_import",
     "feed_set_enabled",
@@ -547,6 +550,12 @@ fn commands(app: ceri::App) -> ceri::App {
         .blocking_json_command("settings_backup", ceri::command!(|| wait(ipc::settings_backup())))
         .blocking_json_command("backup_open", ceri::command!(|| wait(rulectl::backup_open())))
         .blocking_json_command("backup_restore", ceri::command!(|id: u64| wait(rulectl::backup_restore(id))))
+        .blocking_json_command("list_groups", ceri::command!(|| wait(ipc::list_groups())))
+        .blocking_json_command("save_groups", ceri::command!(|groups: Vec<iris_core::AppGroup>| wait(ipc::save_groups(groups))))
+        .blocking_json_command(
+            "group_preview",
+            ceri::command!(|name: String, action: Option<iris_core::RuleAction>| wait(ipc::group_preview(name, action))),
+        )
         .blocking_json_command("list_feeds", ceri::command!(|| wait(ipc::list_feeds())))
         .blocking_json_command(
             "feed_import",

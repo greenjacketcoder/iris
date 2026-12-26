@@ -314,7 +314,7 @@ pub async fn backup_open() -> Result<Option<iris_core::BackupPreview>, String> {
     crate::ipc::preview_backup(json).await.map(Some)
 }
 
-/// put the previewed backup `id` in force: all of it, or none if any part fails
+/// make the previewed changes `id`: all of them, or none if any part fails
 pub async fn backup_restore(id: u64) -> Result<(), String> {
     crate::ipc::while_restoring(async {
         if try_unelevated(EngineCmd::RestoreBackup(id)).await? {
@@ -326,8 +326,8 @@ pub async fn backup_restore(id: u64) -> Result<(), String> {
             }
             // the elevated run hands back only an exit code, also when it
             // stopped waiting for an engine that is still at it
-            "Iris could not confirm the restore. If the engine refused it, nothing was changed and the Alerts tab says \
-             why. If not, choose the file again to see what is still different."
+            "Iris could not confirm the change. If the engine refused it, nothing was changed and the Alerts tab says \
+             why. If not, preview it again to see what is still different."
                 .into()
         })
     })

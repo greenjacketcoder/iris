@@ -49,8 +49,8 @@ export function Backup() {
         <div class="set-meta">
           <span class="set-name">Settings file</span>
           <span class="set-desc">
-            Holds your rules, firewall mode, network profiles, speed limits, data plan and quotas, threat feed choices
-            and suspicious behaviour switches. History, display and notification choices, plugins and the downloaded
+            Holds your rules, app groups, firewall mode, network profiles, speed limits, data plan and quotas, threat feed
+            choices and suspicious behaviour switches. History, display and notification choices, plugins and the downloaded
             threat lists are left out.
           </span>
           <span class="set-desc">
