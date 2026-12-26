@@ -13,6 +13,10 @@ const ENGINE_RESOURCE: &str = "engine/iris-engine.exe";
 /// what `run_engine` answers when the UAC prompt was declined or timed out
 pub(crate) const DECLINED: &str = "Windows approval was declined";
 
+/// how long an elevated run may take. past the engine client's own longest
+/// wait, five minutes for a restore, so it is never cut short
+const RUN_WAIT_MS: u32 = 330_000;
+
 /// resolve the bundled engine, then run it elevated with `args`, blocking until
 /// it exits
 pub(crate) async fn run_engine(args: Vec<String>) -> Result<(), String> {
@@ -59,7 +63,7 @@ fn elevate_and_wait(exe: &std::path::Path, args: &[String]) -> Result<(), String
         if proc.is_invalid() {
             return Err("the elevated process did not start".into());
         }
-        let wait = WaitForSingleObject(proc, 60_000);
+        let wait = WaitForSingleObject(proc, RUN_WAIT_MS);
         let mut code: u32 = 0;
         let got_code = GetExitCodeProcess(proc, &mut code).is_ok();
         let _ = CloseHandle(proc);

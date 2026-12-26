@@ -117,6 +117,39 @@ pub(crate) fn write_with_backup(path: &Path, bytes: &[u8]) -> anyhow::Result<()>
     write_atomic(path, bytes)
 }
 
+/// write every file and run `finish`, or leave all of them as they were: when
+/// one step fails, the files already replaced get their old contents back
+// shortcut: a power cut between two of the writes leaves some files new and
+// some old, each of them whole; restoring again completes it
+pub(crate) fn write_all(files: &[(PathBuf, Vec<u8>)], finish: impl FnOnce() -> anyhow::Result<()>) -> anyhow::Result<()> {
+    let mut replaced: Vec<(&Path, Option<Vec<u8>>)> = Vec::new();
+    let result = files
+        .iter()
+        .try_for_each(|(path, bytes)| {
+            let old = match std::fs::read(path) {
+                Ok(old) => Some(old),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                Err(error) => return Err(anyhow::anyhow!("{}: {error}", path.display())),
+            };
+            write_with_backup(path, bytes).map_err(|error| anyhow::anyhow!("{}: {error}", path.display()))?;
+            replaced.push((path, old));
+            Ok(())
+        })
+        .and_then(|()| finish());
+    if result.is_err() {
+        for (path, old) in replaced.into_iter().rev() {
+            let undone = match old {
+                Some(old) => write_atomic(path, &old),
+                None => std::fs::remove_file(path).map_err(Into::into),
+            };
+            if let Err(error) = undone {
+                note(format!("could not put {} back after a failed change: {error}", path.display()));
+            }
+        }
+    }
+    result
+}
+
 #[cfg(windows)]
 fn replace(from: &Path, to: &Path) -> anyhow::Result<()> {
     use std::os::windows::ffi::OsStrExt;
@@ -181,6 +214,24 @@ mod tests {
         std::fs::write(&path, b"nope").unwrap();
         assert_eq!(load::<Vec<u32>>(&path, "test"), Loaded::Corrupt);
         assert!(with_suffix(&path, ".corrupt").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn writing_a_set_of_files_changes_all_of_them_or_none() {
+        let dir = scratch("write-all");
+        let (old, new, broken) = (dir.join("old.json"), dir.join("new.json"), dir.join("broken.json"));
+        std::fs::write(&old, b"[1]").unwrap();
+        // a folder in a file's place makes its write fail
+        std::fs::create_dir(&broken).unwrap();
+        let set = |last: &Path| vec![(old.clone(), b"[2]".to_vec()), (new.clone(), b"[2]".to_vec()), (last.to_path_buf(), b"[2]".to_vec())];
+        assert!(write_all(&set(&broken), || panic!("finish must not run")).is_err());
+        assert_eq!((std::fs::read(&old).unwrap(), new.exists()), (b"[1]".to_vec(), false));
+        let last = dir.join("last.json");
+        assert!(write_all(&set(&last), || anyhow::bail!("refused")).is_err());
+        assert_eq!((std::fs::read(&old).unwrap(), new.exists(), last.exists()), (b"[1]".to_vec(), false, false));
+        write_all(&set(&last), || Ok(())).unwrap();
+        assert_eq!([&old, &new, &last].map(|path| std::fs::read(path).unwrap()), [b"[2]", b"[2]", b"[2]"]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

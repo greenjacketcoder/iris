@@ -5,7 +5,7 @@
 //! the busiest day, not the average, is what keeps backups, calls and browsers
 //! quiet. like the checks in `suspect`, these are guesses and say so.
 
-use crate::quota::amount;
+use iris_core::amount;
 use crate::respond::off_limits;
 use crate::suspect::{is_public, LOCAL_SUFFIXES};
 use iris_core::{Alert, AlertKind, AppId, Flagged, Granularity, Heuristics, WatchReason};

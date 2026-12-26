@@ -230,6 +230,14 @@ the mode is Ask or Lockdown, blocking comes back then.
   names the one that decides. Counting starts with 0.7.1. Turning Internet back
   on, or choosing Open, removes the rule, or pauses it if it has a note, so that
   blocking the app again brings back the note and the count.
+- **Backup**: Settings saves every setting to one JSON file: rules with their
+  notes, the firewall mode, network profiles, speed limits, the data plan and
+  quotas, threat feed choices and the suspicious behaviour switches. Restoring
+  shows what would change first, then puts all of it in force or none of it.
+  Timed rules that are still running stay until they end, except a quota's block
+  when the file changes that quota. Block counts, history,
+  plugins, display choices and the downloaded threat lists are not in the file.
+  Protect can still export and import only the rules.
 - **Profiles**: rule sets and a firewall mode that switch with the network,
   recognized by the gateway's hardware address.
 - **Limits**: per-app upload caps through Windows QoS, and download caps through
@@ -380,8 +388,7 @@ the mode is Ask or Lockdown, blocking comes back then.
   the engine log, and copies them for a bug report with user names, profile
   paths and host names taken out. Nothing is sent anywhere.
 
-Rules back up to a JSON file and restore from one, with their notes and network
-profiles but not their block counts. To watch addresses, put one
+To watch addresses, put one
 IP or CIDR per line (with `#` comments) in `%ProgramData%\Iris\watchlist.txt`.
 
 ## What works and what does not
@@ -422,6 +429,10 @@ Iris never phones home.
   under `%ProgramData%\Iris`. Rules and their notes are in `rules.json` in the
   same folder. You can turn the connection log off, or clear it, in Settings,
   History.
+- **A settings backup is an ordinary file.** It lists your apps' paths, your
+  network names, the hardware address of each profile's router and the full
+  address of any threat list you added. Iris saves it only in Downloads. Keep it
+  private.
 - **Lookups are local.** Country data comes from a database bundled with the
   engine. Host names come only from the lookups Windows already made; Iris sends no
   DNS queries of its own, not even reverse lookups.

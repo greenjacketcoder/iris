@@ -285,11 +285,21 @@ impl Rule {
             && self.profile == other.profile
     }
 
+    /// a timed block iris added itself: an app over its quota, or an isolated one
+    pub fn made_by_iris(&self) -> bool {
+        matches!(self.label.as_deref(), Some(QUOTA_NOTE | ISOLATION_NOTE)) && !self.lifetime.is_permanent()
+    }
+
     /// whether the rule is in force under `active`, the current profile
     pub fn applies_in(&self, active: Option<&str>) -> bool {
         self.profile.as_deref().is_none_or(|profile| Some(profile) == active)
     }
 }
+
+/// the note on the rules that block an app over its quota
+pub const QUOTA_NOTE: &str = "Data quota";
+/// the note on the timed blocks iris adds when it isolates an app on its own
+pub const ISOLATION_NOTE: &str = "Isolated by Iris";
 
 /// longest note kept on a rule, in characters
 const NOTE_MAX_CHARS: usize = 200;
@@ -512,6 +522,8 @@ pub struct BackupRule {
     pub scope: RuleScope,
     #[serde(default)]
     pub label: Option<String>,
+    #[serde(default)]
+    pub lifetime: RuleLifetime,
     /// kept even when this machine has no such profile: the rule then waits
     /// for one rather than applying everywhere
     #[serde(default)]
@@ -527,14 +539,32 @@ impl BackupRule {
         Rule {
             scope: self.scope,
             label: self.label.clone(),
+            lifetime: self.lifetime,
             profile: self.profile.clone(),
             ..Rule::new(AppId::from_path(&self.app), self.direction, self.action)
         }
     }
 }
 
-/// largest backup file worth reading; a real backup is a few kilobytes
-pub const BACKUP_MAX_BYTES: u64 = 1024 * 1024;
+impl From<&StoredRule> for BackupRule {
+    fn from(stored: &StoredRule) -> BackupRule {
+        let rule = stored.rule.clone();
+        BackupRule {
+            app: rule.app.0,
+            direction: rule.direction,
+            action: rule.action,
+            enabled: stored.enabled,
+            scope: rule.scope,
+            label: rule.label,
+            lifetime: rule.lifetime,
+            profile: rule.profile,
+        }
+    }
+}
+
+/// largest backup file worth reading; a real backup is a few kilobytes, one
+/// with every list full a few hundred
+pub const BACKUP_MAX_BYTES: u64 = 4 * 1024 * 1024;
 
 /// parse a rules backup, rejecting shapes that would import as nonsense
 pub fn parse_backup(json: &str) -> Result<Vec<BackupRule>, String> {

@@ -3,9 +3,11 @@ import { invoke } from "../lib/host";
 import { logUnlessOffline } from "../lib/errors";
 import { Icon } from "../components/Icon";
 import { RestoreInternet } from "../components/RestoreInternet";
+import { Backup } from "./Backup";
 import { QuietLocalhost } from "./QuietLocalhost";
 import { CardTiming } from "./CardTiming";
 import { Diagnostics, HistorySettings } from "./HistorySettings";
+import { restores } from "../lib/backup";
 import { engine, engineTask, setEngineTask } from "../lib/engine";
 import { checkNow } from "../lib/updater";
 import { profileState, refreshProfiles, saveProfiles, withNetwork, type Profile } from "../lib/profiles";
@@ -84,6 +86,12 @@ export function Settings() {
       logUnlessOffline("firewall_mode", error);
     }
   };
+  // now, after a settings file is restored, and when the engine comes back: a
+  // profile change saves the whole list, so an old copy would undo the file's
+  createEffect(on([restores, engine.online], () => {
+    void readMode();
+    void refreshProfiles();
+  }));
 
   createEffect(() => {
     const live = engine.tick()?.mode;
@@ -153,8 +161,6 @@ export function Settings() {
     } catch {
       /* non-windows or unreadable */
     }
-    void readMode();
-    void refreshProfiles();
   });
 
   const toggleGrant = async () => {
@@ -441,6 +447,8 @@ export function Settings() {
           </Show>
         </div>
       </div>
+
+      <Backup />
 
       <div class="set-group">
         <div class="set-section">Data plan</div>

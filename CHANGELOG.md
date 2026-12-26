@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Settings can back up every setting to one file: rules, firewall mode, network profiles, speed limits, data plan and quotas, threat feed choices with their exceptions and blocked addresses, and the suspicious behaviour switches. Before, only rules could be saved. Timed rules and rules that belong to a network profile are included.
+- Restoring a file first shows what it would add, change and remove, and warns when it changes the firewall mode. Nothing changes until you select Restore.
+
+### Changed
+- A restore puts everything in the file in force, or changes nothing. Importing rules used to stop halfway when Windows refused one, and leave the rules before it changed. Older rules files still work and show the same preview.
+- A rule in a file for an app that is not on this PC no longer stops the import. It waits until the app is installed.
+
 ## [0.7.1] - 2026-12-24
 
 ### Added

@@ -3,7 +3,8 @@
 //! known-bad-port check and the threat feeds can isolate the app they flag
 //! for an hour, when the user switched that on
 
-use crate::rules::{RuleStore, ISOLATION_NOTE};
+use crate::rules::RuleStore;
+use iris_core::rule::ISOLATION_NOTE;
 use iris_core::{AlertKind, AppId, Direction, Flagged, Rule, RuleAction, RuleLifetime};
 use std::sync::Mutex;
 

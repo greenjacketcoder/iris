@@ -3,9 +3,11 @@ import { Key } from "@solid-primitives/keyed";
 import { invoke, revealItemInDir } from "../lib/host";
 import { AppIcon } from "../components/AppIcon";
 import { Icon } from "../components/Icon";
+import { RestorePreview } from "../components/RestorePreview";
 import { RuleRemarks } from "../components/RuleRemarks";
 import { forgetKnownApp, forgetKnownApps, knownApps, refreshKnownApps } from "../lib/apps";
-import { engine, type AppSample } from "../lib/engine";
+import { openBackup, type BackupPreview } from "../lib/backup";
+import { engine, engineTask, type AppSample } from "../lib/engine";
 import { bytes, rate, sentence } from "../lib/format";
 import { acceptProposal, pendingProposals, refreshProposals, rejectProposal } from "../lib/proposals";
 import { activeProfile, profileState, refreshProfiles } from "../lib/profiles";
@@ -186,6 +188,7 @@ export function Protect() {
   const [toolError, setToolError] = createSignal("");
   const [toolNote, setToolNote] = createSignal("");
   const [ioBusy, setIoBusy] = createSignal(false);
+  const [preview, setPreview] = createSignal<BackupPreview | null>(null);
   const [changing, setChanging] = createSignal("");
   const [sort, setSort] = createSignal<SortKey>("app");
   const [sortDirection, setSortDirection] = createSignal<SortDirection>("asc");
@@ -436,6 +439,7 @@ export function Protect() {
     specialRules().length;
     toolError();
     toolNote();
+    preview();
     if (!body) return;
     measureScrollBounds();
   });
@@ -620,21 +624,25 @@ export function Protect() {
     }
   };
 
+  let importButton!: HTMLButtonElement;
   const importRules = async () => {
     if (ioBusy()) return;
     setIoBusy(true);
     setToolError("");
     setToolNote("");
     try {
-      const count = await invoke<number | null>("rule_import");
-      if (count === null) return;
-      await refreshRules();
-      setToolNote(`imported ${count} rule${count === 1 ? "" : "s"}`);
+      setPreview(await openBackup());
     } catch (error) {
       setToolError(String(error));
     } finally {
       setIoBusy(false);
     }
+    if (!preview()) importButton.focus();
+  };
+  const closePreview = (restored: boolean) => {
+    setPreview(null);
+    if (restored) setToolNote("Restored from the file.");
+    importButton.focus();
   };
 
   const accept = async (id: number) => {
@@ -705,11 +713,12 @@ export function Protect() {
         </Show>
         <button class="btn" onClick={() => setAdding((open) => !open)}><Icon name="plus" /> Add rule</button>
         <button class="btn icon" onClick={exportRules} disabled={ioBusy() || rules().length === 0} title="Export rules"><Icon name="download" /></button>
-        <button class="btn icon" onClick={importRules} disabled={ioBusy()} title="Import rules"><Icon name="upload" /></button>
+        <button ref={importButton} class="btn icon" onClick={importRules} disabled={ioBusy() || !!engineTask() || !!preview()} title="Import rules"><Icon name="upload" /></button>
       </div>
 
       <Show when={toolError()}><div class="tool-err">{toolError()}</div></Show>
       <Show when={toolNote()}><div class="tool-note">{toolNote()}</div></Show>
+      <Show when={preview()} keyed>{(shown) => <RestorePreview preview={shown} close={closePreview} />}</Show>
 
       <Show when={pendingProposals().length > 0}>
         <div class="proposal-strip">

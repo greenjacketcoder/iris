@@ -9,9 +9,12 @@ use iris_core::{
     RuleLifetime, RuleScope, StoredRule, WatchReason,
 };
 use crate::durable::{load, load_or_default, write_with_backup, Loaded};
+use iris_core::rule::QUOTA_NOTE;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+
+mod restore;
 
 #[cfg(all(has_platform, not(test)))]
 use crate::platform::Wfp;
@@ -49,12 +52,12 @@ pub struct RuleStore {
     quotas: crate::quota::QuotaBook,
     feeds: crate::feeds::FeedBook,
     heuristics: iris_core::Heuristics,
+    /// the backup file last previewed, until it is restored
+    staged: Option<restore::Staged>,
+    /// the filters of rules that could not be read at start-up. they stay in
+    /// force until a restore replaces the rules
+    leftover: Vec<u64>,
 }
-
-/// the note on the rules that block an app over its quota
-const QUOTA_NOTE: &str = "Data quota";
-/// the note on the timed blocks iris adds when it isolates an app on its own
-pub const ISOLATION_NOTE: &str = "Isolated by Iris";
 
 fn mode_path(rules: &Path) -> PathBuf {
     rules.with_file_name("mode.json")
@@ -145,6 +148,7 @@ impl RuleStore {
         // intended rules, so leaving the last-good filters enforcing and starting
         // with an empty in-memory set is the fail-safe. otherwise wipe stale
         // filters and re-apply from the file (the single source of truth).
+        let mut leftover = Vec::new();
         let persisted: Vec<Persisted> = match loaded {
             Loaded::Ok(v) => {
                 #[cfg(has_platform)]
@@ -163,7 +167,7 @@ impl RuleStore {
             Loaded::Corrupt => {
                 #[cfg(has_platform)]
                 if let Some(w) = wfp.as_mut() {
-                    w.adopt_catch_alls();
+                    leftover = w.adopt_catch_alls();
                 }
                 Vec::new()
             }
@@ -259,6 +263,8 @@ impl RuleStore {
             quotas: open_quotas(),
             feeds,
             heuristics,
+            staged: None,
+            leftover,
         };
         store.sync_throttles(now);
         // persist the drops above so a session rule cannot return on a crash.
@@ -310,9 +316,7 @@ impl RuleStore {
     /// "this is fine" answers and auto-isolation choices. the server decides
     /// which changes need elevation
     pub fn set_heuristics(&mut self, heuristics: iris_core::Heuristics) -> anyhow::Result<()> {
-        if heuristics.fine.len() > iris_core::FINE_MAX {
-            anyhow::bail!("there are already {} apps marked fine", iris_core::FINE_MAX);
-        }
+        check_heuristics(&heuristics)?;
         write_with_backup(&heuristics_path(&self.path), &serde_json::to_vec(&heuristics)?)?;
         self.heuristics = heuristics;
         Ok(())
@@ -556,15 +560,7 @@ impl RuleStore {
 
     /// replace the profile list and the manual choice, then re-evaluate
     pub fn set_profiles(&mut self, profiles: Vec<Profile>, manual: Option<String>) -> anyhow::Result<()> {
-        let mut names = std::collections::HashSet::new();
-        for profile in &profiles {
-            if profile.name.trim().is_empty() {
-                anyhow::bail!("a profile needs a name");
-            }
-            if !names.insert(profile.name.as_str()) {
-                anyhow::bail!("two profiles are named {}", profile.name);
-            }
-        }
+        check_profiles(&profiles)?;
         let saved = SavedProfiles { profiles, manual };
         write_with_backup(&profiles_path(&self.path), &serde_json::to_vec_pretty(&saved)?)?;
         self.profiles = saved;
@@ -773,6 +769,9 @@ impl RuleStore {
         if let Err(error) = self.observe_network(network) {
             tracing::warn!("could not switch network profile: {error}");
         }
+        if let Some(wfp) = self.wfp.as_mut() {
+            wfp.retry_prompts();
+        }
         if let Some(message) = self.retry_network_permits() {
             crate::durable::note(message);
         }
@@ -838,7 +837,7 @@ impl RuleStore {
         }
         // a user's rule can land in the slot of a block iris made: it must not
         // pass for one, nor go when the quota book lifts its blocks by id
-        let users = || replaced.iter().filter(|old| !matches!(old.rule.label.as_deref(), Some(QUOTA_NOTE | ISOLATION_NOTE)));
+        let users = || replaced.iter().filter(|old| !old.rule.made_by_iris());
         let label = rule.label.as_deref().and_then(clean_note).or_else(|| users().find_map(|old| old.rule.label.clone()));
         let kept = users().find(|old| old.rule.action == rule.action).map(|old| old.id);
         let rule = Rule { label, ..rule };
@@ -949,17 +948,29 @@ impl RuleStore {
     }
 
     fn save(&self) -> anyhow::Result<()> {
-        let persisted: Vec<Persisted> = self
-            .rules
-            .iter()
-            .map(|r| Persisted {
-                id: r.id,
-                rule: r.rule.clone(),
-                enabled: r.enabled,
-            })
-            .collect();
-        write_with_backup(&self.path, &serde_json::to_vec_pretty(&persisted)?)
+        write_with_backup(&self.path, &persisted(&self.rules)?)
     }
+}
+
+/// the rules file's text
+fn persisted(rules: &[StoredRule]) -> anyhow::Result<Vec<u8>> {
+    let rules: Vec<Persisted> =
+        rules.iter().map(|stored| Persisted { id: stored.id, rule: stored.rule.clone(), enabled: stored.enabled }).collect();
+    Ok(serde_json::to_vec_pretty(&rules)?)
+}
+
+fn check_heuristics(heuristics: &iris_core::Heuristics) -> anyhow::Result<()> {
+    anyhow::ensure!(heuristics.fine.len() <= iris_core::FINE_MAX, "at most {} apps can be marked fine", iris_core::FINE_MAX);
+    Ok(())
+}
+
+fn check_profiles(profiles: &[Profile]) -> anyhow::Result<()> {
+    let mut names = std::collections::HashSet::new();
+    for profile in profiles {
+        anyhow::ensure!(!profile.name.trim().is_empty(), "a profile needs a name");
+        anyhow::ensure!(names.insert(profile.name.as_str()), "two profiles are named {}", profile.name);
+    }
+    Ok(())
 }
 
 #[cfg(windows)]
@@ -1043,6 +1054,10 @@ mod fake {
         /// make the next set_feed_blocks fail, then work again
         #[cfg(windows)]
         pub fail_next_feed_blocks: bool,
+        /// make every commit fail, undoing the transaction
+        pub fail_commit: bool,
+        /// the filters and switches as they stood when a transaction began
+        before: Option<(BTreeSet<u64>, bool, bool, usize)>,
     }
 
     impl Wfp {
@@ -1056,14 +1071,30 @@ mod fake {
         }
 
         pub fn begin(&mut self) -> EngineResult<()> {
+            self.before = Some((self.live.clone(), self.ask, self.permits, self.feed_ranges));
             Ok(())
         }
 
         pub fn commit(&mut self) -> EngineResult<()> {
+            if self.fail_commit {
+                self.abort();
+                return Err(EngineError::Os("commit refused".into()));
+            }
+            self.before = None;
             Ok(())
         }
 
-        pub fn adopt_catch_alls(&mut self) {}
+        pub fn abort(&mut self) {
+            if let Some(before) = self.before.take() {
+                (self.live, self.ask, self.permits, self.feed_ranges) = before;
+            }
+        }
+
+        pub fn adopt_catch_alls(&mut self) -> Vec<u64> {
+            Vec::new()
+        }
+
+        pub fn retry_prompts(&mut self) {}
 
         pub fn apply(
             &mut self,
