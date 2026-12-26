@@ -11,6 +11,7 @@ import {
   alerts,
   blockedSummary,
   dayRange,
+  isDateOrEmpty,
   decideAlert,
   dnsSummary,
   firewallMode,
@@ -338,11 +339,11 @@ export function Alerts() {
         </label>
         <label class="field alerts-date">
           <span>From</span>
-          <input type="date" aria-label="from date" value={from()} onInput={(e) => setFrom(e.currentTarget.value)} />
+          <input type="text" placeholder="YYYY-MM-DD" aria-label="from date" aria-invalid={!isDateOrEmpty(from())} value={from()} onInput={(e) => setFrom(e.currentTarget.value)} />
         </label>
         <label class="field alerts-date">
           <span>To</span>
-          <input type="date" aria-label="to date" value={to()} onInput={(e) => setTo(e.currentTarget.value)} />
+          <input type="text" placeholder="YYYY-MM-DD" aria-label="to date" aria-invalid={!isDateOrEmpty(to())} value={to()} onInput={(e) => setTo(e.currentTarget.value)} />
         </label>
         <Show when={searching()}>
           <button

@@ -49,6 +49,12 @@ fn direction(event_id: u16) -> Option<Dir> {
     }
 }
 
+/// a TCP receive names this PC the source, as a send does. only a UDP receive
+/// names the sender the source and this PC the destination
+fn local_is_destination(event_id: u16) -> bool {
+    matches!(event_id, 43 | 59)
+}
+
 /// the protocol behind an event [`direction`] knows
 fn protocol(event_id: u16) -> Protocol {
     match event_id {
@@ -193,7 +199,7 @@ fn stop_stale_session(name: &str) {
 struct NetEvent {
     pid: u32,
     size: u32,
-    /// the end expected to be local for the event's direction, then the other
+    /// the end expected to be local for the event, then the other
     ends: Option<(IpAddr, IpAddr)>,
     local_port: u16,
 }
@@ -238,9 +244,10 @@ fn decode(event_id: u16, version: u8, opcode: u8, payload: &[u8]) -> Option<NetE
     };
     let (dport, rest) = rest.split_first_chunk()?;
     let (sport, _) = rest.split_first_chunk()?;
-    let (ends, local_port) = match direction(event_id)? {
-        Dir::Sent => ((saddr, daddr), sport),
-        Dir::Recv => ((daddr, saddr), dport),
+    let (ends, local_port) = if local_is_destination(event_id) {
+        ((daddr, saddr), dport)
+    } else {
+        ((saddr, daddr), sport)
     };
     Some(NetEvent {
         pid: u32::from_ne_bytes(*pid),
@@ -252,12 +259,13 @@ fn decode(event_id: u16, version: u8, opcode: u8, payload: &[u8]) -> Option<NetE
 }
 
 /// the same fields looked up by name, for a layout [`decode`] does not know
-fn parse(record: &EventRecord, locator: &SchemaLocator, dir: Dir) -> Option<NetEvent> {
+fn parse(record: &EventRecord, locator: &SchemaLocator) -> Option<NetEvent> {
     let schema = locator.event_schema(record).ok()?;
     let parser = Parser::create(record, &schema);
-    let (local, other, port) = match dir {
-        Dir::Sent => ("saddr", "daddr", "sport"),
-        Dir::Recv => ("daddr", "saddr", "dport"),
+    let (local, other, port) = if local_is_destination(record.event_id()) {
+        ("daddr", "saddr", "dport")
+    } else {
+        ("saddr", "daddr", "sport")
     };
     Some(NetEvent {
         pid: parser.try_parse("PID").ok()?,
@@ -267,14 +275,14 @@ fn parse(record: &EventRecord, locator: &SchemaLocator, dir: Dir) -> Option<NetE
     })
 }
 
-fn read_net_event(record: &EventRecord, locator: &SchemaLocator, dir: Dir) -> Option<NetEvent> {
+fn read_net_event(record: &EventRecord, locator: &SchemaLocator) -> Option<NetEvent> {
     let bytes = payload(record);
     // nothing to count, and the parser would build a slice from the null pointer
     if bytes.is_empty() {
         return None;
     }
     decode(record.event_id(), record.version(), record.opcode(), bytes)
-        .or_else(|| parse(record, locator, dir))
+        .or_else(|| parse(record, locator))
 }
 
 fn on_net_event(
@@ -287,7 +295,7 @@ fn on_net_event(
     let Some(dir) = direction(record.event_id()) else {
         return;
     };
-    let Some(NetEvent { pid, size, ends, local_port }) = read_net_event(record, locator, dir) else {
+    let Some(NetEvent { pid, size, ends, local_port }) = read_net_event(record, locator) else {
         return;
     };
     if pid == 0 || size == 0 {
@@ -549,8 +557,8 @@ mod tests {
                 IpAddr::V6(ip) => ip.octets()[15],
             };
             assert_eq!(local.is_ipv6(), matches!(id, 26 | 27 | 58 | 59));
-            let sent = matches!(direction(id), Some(Dir::Sent));
-            let expected = if sent { (5, 9, 50123) } else { (9, 5, 443) };
+            // only a UDP receive has this PC as the destination
+            let expected = if matches!(id, 43 | 59) { (9, 5, 443) } else { (5, 9, 50123) };
             assert_eq!((last(local), last(remote), event.local_port), expected, "event {id}");
         }
     }
@@ -560,13 +568,12 @@ mod tests {
     fn reading_in_place_matches_the_schema_parser_at_every_length() {
         let locator = SchemaLocator::default();
         for (id, opcode, bytes) in byte_events() {
-            let dir = direction(id).unwrap();
             // one byte in, so nothing the reader takes is aligned
             let shifted = [&[0xff], bytes.as_slice()].concat();
             for len in 1..=bytes.len() {
                 with_record(id, 0, opcode, &shifted[1..=len], |record| {
-                    let read = read_net_event(record, &locator, dir);
-                    let mut parsed = parse(record, &locator, dir);
+                    let read = read_net_event(record, &locator);
+                    let mut parsed = parse(record, &locator);
                     // the parser refuses an address the manifest leaves untyped
                     if let (Some(parsed), Some(read)) = (&mut parsed, &read) {
                         parsed.ends = parsed.ends.or(read.ends);
@@ -594,10 +601,10 @@ mod tests {
         let missing = EVENT_RECORD::default();
         let missing = unsafe { &*std::ptr::from_ref(&missing).cast::<EventRecord>() };
         assert!(payload(missing).is_empty());
-        assert!(read_net_event(missing, &locator, Dir::Sent).is_none());
+        assert!(read_net_event(missing, &locator).is_none());
         let bytes = &byte_events()[0].2;
         // no manifest describes a version 9, so there is nothing to fall back to
-        assert!(with_record(10, 9, 10, bytes, |record| read_net_event(record, &locator, Dir::Sent)).is_none());
+        assert!(with_record(10, 9, 10, bytes, |record| read_net_event(record, &locator)).is_none());
     }
 
     #[test]

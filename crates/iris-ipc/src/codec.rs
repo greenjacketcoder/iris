@@ -428,6 +428,26 @@ mod tests {
     }
 
     #[test]
+    fn traffic_by_place_survives_a_binary_frame() {
+        use crate::message::Reply;
+        use iris_core::{AppId, ByteCounts, PlaceUsage};
+        let asked = ClientMessage::GetPlaceUsage { req: 4, from_ms: 1, to_ms: 2 };
+        let mut buffer = Vec::new();
+        write_frame(&mut buffer, &asked).unwrap();
+        assert_eq!(read_frame::<_, ClientMessage>(&mut Cursor::new(buffer)).unwrap(), Some(asked));
+        let line = |place: Option<&str>| PlaceUsage {
+            place: place.map(String::from),
+            app: AppId("c:/a.exe".into()),
+            host: "a.example".into(),
+            bytes: ByteCounts { sent: 1, recv: 2 },
+        };
+        let reply = ServerMessage::Reply { req: 4, result: Reply::PlaceUsage(vec![line(Some("Canada")), line(None)]) };
+        let mut buffer = Vec::new();
+        write_frame(&mut buffer, &reply).unwrap();
+        assert_eq!(read_frame::<_, ServerMessage>(&mut Cursor::new(buffer)).unwrap(), Some(reply));
+    }
+
+    #[test]
     fn host_names_and_the_new_watchers_survive_a_binary_frame() {
         use crate::message::Reply;
         let asked = ClientMessage::HostNames { req: 4, addrs: vec!["192.0.2.7".parse().unwrap()] };

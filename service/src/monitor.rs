@@ -8,7 +8,8 @@ use crate::engine::Engine;
 use crate::plugins::registry::EnrichmentRegistry;
 use crate::rules::RuleStore;
 use crate::tracker::Tracker;
-use iris_core::{Aggregator, AlertKind, AppSample, EnrichTarget, FirewallMode, Severity};
+use iris_core::enrich::ip_scope;
+use iris_core::{Aggregator, AlertKind, AppSample, EnrichTarget, FirewallMode, HostUsage, Severity, StatsTick};
 use iris_ipc::ServerMessage;
 use iris_store::Store;
 use std::collections::HashSet;
@@ -833,7 +834,7 @@ fn sample_forever(
             for kind in suspicious {
                 engine.publish(ServerMessage::Alert(store.insert_alert(&kind, tick.at_ms)));
             }
-            store.record_host_usage(tick.at_ms, &host_usage);
+            store.record_host_usage_with(tick.at_ms, &host_usage, |row| place_of(&tick, row, |addr| enrich.registry.country(addr)));
             store.record_connections(&tick, |addr| enrich.registry.country(addr));
             baseline_done = true;
             for app in &tick.apps {
@@ -1051,10 +1052,31 @@ fn loopback_only(app: &AppSample) -> bool {
         && conns.all(|conn| conn.direction == iris_core::Direction::Outbound && is_loopback(conn.remote.addr))
 }
 
+/// where this tick's traffic of an app with a host went: the country of the
+/// host's address, or the network scope of a local one. a host only goes by a
+/// name while a connection with that name is open. one name can be open at
+/// addresses in several countries, so the app's own busiest connection decides
+fn place_of(tick: &StatsTick, row: &HostUsage, country: impl Fn(IpAddr) -> Option<String>) -> Option<String> {
+    let named = || {
+        let conns = tick.apps.iter().flat_map(|app| {
+            app.processes.iter().flat_map(|process| &process.conns).map(move |conn| (app.app == row.app, conn))
+        });
+        conns
+            .filter(|(_, conn)| conn.host.as_ref() == Some(&row.host))
+            .max_by_key(|(own, conn)| (*own, conn.rate_sent + conn.rate_recv))
+            .map(|(_, conn)| conn.remote.addr)
+    };
+    let addr = row.host.parse().ok().or_else(named)?;
+    match ip_scope(&addr) {
+        "Public internet" | "Unspecified" => country(addr),
+        scope => Some(scope.into()),
+    }
+}
+
 #[cfg(test)]
 mod localhost_tests {
-    use super::{is_loopback, loopback_only};
-    use iris_core::{AppId, AppSample, ByteCounts, Conn, ConnState, Direction, Endpoint, ProcSample, Protocol, StatsTick};
+    use super::{is_loopback, loopback_only, place_of};
+    use iris_core::{AppId, AppSample, ByteCounts, Conn, ConnState, Direction, Endpoint, HostUsage, ProcSample, Protocol, StatsTick};
     use iris_store::Store;
 
     fn app(conns: &[(&str, Direction)]) -> AppSample {
@@ -1106,6 +1128,48 @@ mod localhost_tests {
         }
         for addr in ["192.168.1.10", "169.254.1.1", "224.0.0.251", "fe80::1", "ff02::fb", "8.8.8.8", "::ffff:8.8.8.8"] {
             assert!(!is_loopback(addr.parse().unwrap()), "{addr}");
+        }
+    }
+
+    #[test]
+    fn a_host_is_placed_by_its_own_address_or_that_of_its_connection() {
+        let mut app = app(&[("192.168.1.10", Direction::Outbound), ("203.0.113.7", Direction::Outbound)]);
+        let conns = &mut app.processes[0].conns;
+        conns[0].host = Some("nas.example".into());
+        conns[1].host = Some("site.example".into());
+        let tick = tick(1_000, app);
+        let place = |host: &str| {
+            let row = HostUsage { app: tick.apps[0].app.clone(), host: host.into(), bytes: ByteCounts::default() };
+            place_of(&tick, &row, |addr| (addr.to_string() == "203.0.113.7").then(|| "Canada".into()))
+        };
+        for (host, expected) in [
+            ("site.example", Some("Canada")),
+            ("203.0.113.7", Some("Canada")),
+            ("198.51.100.4", None),
+            ("nas.example", Some("Private network")),
+            ("fe80::1", Some("Link-local")),
+            ("0.0.0.0", None),
+            ("closed.example", None),
+        ] {
+            assert_eq!(place(host).as_deref(), expected, "{host}");
+        }
+    }
+
+    #[test]
+    fn a_name_open_at_several_addresses_is_placed_by_the_apps_own_busiest_one() {
+        let named = |path: &str, addrs: &[(&str, u64)]| {
+            let mut sample = app(&addrs.iter().map(|&(addr, _)| (addr, Direction::Outbound)).collect::<Vec<_>>());
+            sample.app = AppId::from_path(path);
+            for (conn, &(_, rate)) in sample.processes[0].conns.iter_mut().zip(addrs) {
+                (conn.host, conn.rate_recv) = (Some("cdn.example".into()), rate);
+            }
+            sample
+        };
+        let mut tick = tick(1_000, named("c:/a.exe", &[("203.0.113.1", 900)]));
+        tick.apps.push(named("c:/b.exe", &[("203.0.113.2", 0), ("203.0.113.3", 50), ("203.0.113.4", 0)]));
+        for (path, expected) in [("c:/a.exe", "203.0.113.1"), ("c:/b.exe", "203.0.113.3"), ("c:/gone.exe", "203.0.113.1")] {
+            let row = HostUsage { app: AppId::from_path(path), host: "cdn.example".into(), bytes: ByteCounts::default() };
+            assert_eq!(place_of(&tick, &row, |addr| Some(addr.to_string())).as_deref(), Some(expected), "{path}");
         }
     }
 

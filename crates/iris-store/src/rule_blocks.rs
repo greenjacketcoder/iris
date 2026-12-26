@@ -113,7 +113,7 @@ mod tests {
             store.ensure_app("c:\\apps\\a.exe", Some("Alpha"), 1);
             store.record_blocked(&drops(5), &[]);
             // back to what version 15 left on disk
-            store.conn.execute_batch("DROP TABLE rule_blocks; PRAGMA user_version = 15;").unwrap();
+            store.conn.execute_batch("DROP TABLE rule_blocks; ALTER TABLE host_usage DROP COLUMN place; PRAGMA user_version = 15;").unwrap();
             store.close();
         }
         let mut store = Store::open(&path).unwrap();

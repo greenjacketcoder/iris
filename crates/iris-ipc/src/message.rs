@@ -1,5 +1,5 @@
 use iris_core::{
-    AdapterKind, Alert, AlertTriage, Annotation, AppId, BlockedConnection, ByteCounts, DnsLookup, EnrichTarget, FeedKind, FeedState, FirewallMode, Heuristics, HostHistory, HistoryPage, HistoryQuery, HostUsage, KnownApp, Profile, ProfileState, RateCap,
+    AdapterKind, Alert, AlertTriage, Annotation, AppId, BlockedConnection, ByteCounts, DnsLookup, EnrichTarget, FeedKind, FeedState, FirewallMode, Heuristics, HostHistory, HistoryPage, HistoryQuery, HostUsage, KnownApp, PlaceUsage, Profile, ProfileState, RateCap,
     Panel, Quota, QuotaLimit, Retention, Rule, RuleAction, RuleLifetime, RuleProposal, RuleScope, StatsTick, StoredRule, UsageBucket,
     UsageQuery,
 };
@@ -411,6 +411,12 @@ pub enum ClientMessage {
     ClearConnectionLog {
         req: u64,
     },
+    /// traffic over a window by where it went. read-only
+    GetPlaceUsage {
+        req: u64,
+        from_ms: u64,
+        to_ms: u64,
+    },
 }
 
 /// a service -> UI message: either an unsolicited push (`Tick`, `Alert`,
@@ -504,4 +510,6 @@ pub enum Reply {
     /// the connection decision was already answered, or expired, so there is
     /// nothing left to decide
     NotPending,
+    /// traffic per place, app and host
+    PlaceUsage(Vec<PlaceUsage>),
 }

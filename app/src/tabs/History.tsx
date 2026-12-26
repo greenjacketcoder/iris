@@ -1,7 +1,7 @@
 import { createEffect, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
 import { Icon } from "../components/Icon";
 import { AlertRow } from "../components/AlertRow";
-import { alertRow, blockedSummary, dnsSummary } from "../lib/alerts";
+import { alertRow, blockedSummary, dnsSummary, isDateOrEmpty } from "../lib/alerts";
 import { refreshKnownApps } from "../lib/apps";
 import { revealItemInDir } from "../lib/host";
 import {
@@ -156,11 +156,11 @@ export function History() {
         </label>
         <label class="field alerts-date">
           <span>From</span>
-          <input type="date" aria-label="from date" value={from()} onInput={(e) => setFrom(e.currentTarget.value)} />
+          <input type="text" placeholder="YYYY-MM-DD" aria-label="from date" aria-invalid={!isDateOrEmpty(from())} value={from()} onInput={(e) => setFrom(e.currentTarget.value)} />
         </label>
         <label class="field alerts-date">
           <span>To</span>
-          <input type="date" aria-label="to date" value={to()} onInput={(e) => setTo(e.currentTarget.value)} />
+          <input type="text" placeholder="YYYY-MM-DD" aria-label="to date" aria-invalid={!isDateOrEmpty(to())} value={to()} onInput={(e) => setTo(e.currentTarget.value)} />
         </label>
         <Show when={filtered()}>
           <button
