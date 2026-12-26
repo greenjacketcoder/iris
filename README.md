@@ -360,7 +360,8 @@ the mode is Ask or Lockdown, blocking comes back then.
   They are guesses and say so; each check has its own
   switch in the Threats tab, on by default. A DNS name or check-in alert is
   raised once per app and site while it is in your history, also after a
-  restart. Each
+  restart. When Iris does not know the name behind an address, check-ins count
+  per address. Each
   suspicious or threat-feed alert, and its card, can isolate the app for an hour, block it, block the
   address for every app (for a DNS alert, the addresses the name resolved
   to, since Iris filters by address), cut the live connection, or mark the

@@ -95,9 +95,69 @@ const CDN_DOMAINS: &[&str] = &[
     "windowsupdate.com",
 ];
 
+/// domains that give anyone a name of their own, so every host under one is a
+/// site by itself
+const SHARED_DOMAINS: &[&str] = &[
+    "appspot.com",
+    "azurewebsites.net",
+    "blogspot.com",
+    "ddns.net",
+    "duckdns.org",
+    "dyndns.org",
+    "dynu.net",
+    "firebaseapp.com",
+    "fly.dev",
+    "github.io",
+    "gitlab.io",
+    "herokuapp.com",
+    "hopto.org",
+    "netlify.app",
+    "ngrok-free.app",
+    "ngrok-free.dev",
+    "ngrok.app",
+    "ngrok.dev",
+    "ngrok.io",
+    "no-ip.org",
+    "onrender.com",
+    "pages.dev",
+    "sytes.net",
+    "trycloudflare.com",
+    "vercel.app",
+    "web.app",
+    "workers.dev",
+    "zapto.org",
+];
+
 /// local search suffixes. a single label under one of these is a browser's
 /// random intranet probe (Chrome sends three at start), not a made-up name
 pub(crate) const LOCAL_SUFFIXES: &[&str] = &["lan", "local", "home", "internal", "localdomain", "home.arpa"];
+
+/// a server an app was said to check in with
+struct CheckIn {
+    app: AppId,
+    addr: IpAddr,
+    site: Option<String>,
+}
+
+impl CheckIn {
+    fn new(app: &AppId, addr: IpAddr, host: Option<&str>) -> CheckIn {
+        let site = host.and_then(|host| {
+            let domain = registrable(host)?;
+            Some(if SHARED_DOMAINS.contains(&&*domain) { host.to_ascii_lowercase() } else { domain.into_owned() })
+        });
+        CheckIn { app: app.clone(), addr, site }
+    }
+
+    /// whether both are the same app and server. different sites may share an
+    /// address, so that only decides when a name is missing
+    fn is_same(&self, other: &CheckIn) -> bool {
+        self.app == other.app
+            && match (&self.site, &other.site) {
+                (Some(site), Some(other)) => site == other,
+                _ => self.addr == other.addr,
+            }
+    }
+}
 
 #[derive(Default)]
 pub struct Suspects {
@@ -106,6 +166,7 @@ pub struct Suspects {
     open: HashSet<(String, IpAddr, u16, u16)>,
     /// when an app last contacted an address, up to [`BEACON_CONTACTS`] times
     beacons: HashMap<(String, IpAddr), VecDeque<u64>>,
+    check_ins: Vec<CheckIn>,
     floods: HashMap<(String, String), (u64, HashSet<String>)>,
     raised: HashSet<(String, WatchReason, String)>,
 }
@@ -204,7 +265,12 @@ impl Suspects {
         let mut suspects = Suspects::default();
         for alert in saved {
             let AlertKind::Watch { reason, app: Some(app), detail: Some(detail), .. } = &alert.kind else { continue };
-            suspects.first_about(app, *reason, detail.addr, detail.host.as_deref());
+            let (addr, host) = (detail.addr, detail.host.as_deref());
+            if *reason == WatchReason::Beaconing {
+                suspects.check_ins.extend(addr.map(|addr| CheckIn::new(app, addr, host)));
+            } else if let Some(domain) = host.and_then(registrable) {
+                suspects.raised.insert((app.0.clone(), *reason, domain.into_owned()));
+            }
         }
         suspects
     }
@@ -215,15 +281,6 @@ impl Suspects {
             self.raised.clear();
         }
         self.raised.insert((app.to_string(), reason, key))
-    }
-
-    /// whether neither the address nor the site of `host` raised `reason`
-    /// before, remembering both. a site may answer at many addresses, and its
-    /// name may turn up only later
-    fn first_about(&mut self, app: &AppId, reason: WatchReason, addr: Option<IpAddr>, host: Option<&str>) -> bool {
-        let site = host.and_then(registrable).map(|site| site.into_owned());
-        let about = [addr.map(|addr| addr.to_string()), site];
-        about.into_iter().flatten().fold(true, |first, key| self.first(app.as_str(), reason, key) && first)
     }
 
     /// look over one tick's connections for bad ports and beacons
@@ -295,9 +352,14 @@ impl Suspects {
         }
         contacts.push_back(now);
         let interval = steady_interval(contacts)?;
-        if !self.first_about(app, WatchReason::Beaconing, Some(ip), host.as_deref()) {
+        let check_in = CheckIn::new(app, ip, host.as_deref());
+        if self.check_ins.iter().any(|told| told.is_same(&check_in)) {
             return None;
         }
+        if self.check_ins.len() >= RAISED_CAP {
+            self.check_ins.clear();
+        }
+        self.check_ins.push(check_in);
         let server = host.as_ref().map_or(ip.to_string(), |host| format!("{host} ({ip})"));
         Some(watch(
             WatchReason::Beaconing,
@@ -562,11 +624,29 @@ mod tests {
             store.insert_alert(kind, 0);
         }
 
-        let mut restarted = Suspects::remembering(&store.told_once_alerts());
+        let mut restarted = Suspects::remembering(&store.check_in_alerts());
         assert!(check_ins(&mut restarted, "203.0.113.9", Some("push.example.com")).is_empty());
-        assert!(check_ins(&mut restarted, "198.51.100.7", Some("sync.example.net")).is_empty(), "an address whose name is known only now");
+        assert!(check_ins(&mut restarted, "203.0.113.7", None).is_empty(), "an address whose name is not known yet");
+        assert!(check_ins(&mut restarted, "198.51.100.7", Some("sync.example.net")).is_empty(), "or only now");
         assert_eq!(check_ins(&mut restarted, "203.0.113.20", Some("push.example.org")).len(), 1, "another site still alerts");
         assert_eq!(check_ins(&mut restarted, "192.0.2.7", None).len(), 1, "so does another address");
+    }
+
+    #[test]
+    fn an_alert_about_one_server_does_not_hide_another() {
+        let mut suspects = Suspects::default();
+        for (ip, host) in [
+            ("203.0.113.7", "push.example.com"),
+            // another owner's site on the same address, and where it moves to
+            ("203.0.113.7", "sync.example.net"),
+            ("203.0.113.8", "sync.example.org"),
+            // names anyone can take
+            ("203.0.113.9", "nas.duckdns.org"),
+            ("203.0.113.10", "bot.duckdns.org"),
+        ] {
+            assert_eq!(check_ins(&mut suspects, ip, Some(host)).len(), 1, "{host}");
+            assert!(check_ins(&mut suspects, ip, Some(host)).is_empty(), "{host} again");
+        }
     }
 
     #[test]
@@ -671,7 +751,7 @@ mod tests {
             store.insert_alert(kind, 0);
         }
 
-        let mut restarted = Suspects::remembering(&store.told_once_alerts());
+        let mut restarted = Suspects::remembering(&store.name_alerts());
         assert!(restarted.observe_lookups(&lookups(&hosts), 0, &ALL).is_empty());
         let other = reasons(&restarted.observe_lookups(&lookups(&["xjwqkzpvbrtnmhgf.example.edu"]), 0, &ALL));
         assert_eq!(other, [WatchReason::DnsRandomName], "another domain still alerts");
