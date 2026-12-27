@@ -2,6 +2,7 @@
 //! connection can show the name the process actually looked up (e.g.
 //! updates.example.net) rather than the bare address.
 
+use iris_core::AppId;
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
@@ -69,12 +70,17 @@ pub fn record_results(map: &DnsMap, app: Option<&str>, host: &str, results: &str
     }
 }
 
-/// the name `app` looked `addr` up as. sites share addresses, so another app's
-/// name is only used when the app never asked itself
+/// the name `app` itself looked `addr` up as
+pub(crate) fn own_name(names: &HashMap<IpAddr, Vec<Lookup>>, app: &str, addr: IpAddr) -> Option<String> {
+    let known = names.get(&normalize(addr))?;
+    let own = known.iter().find(|name| name.app.as_deref().is_some_and(|by| by.eq_ignore_ascii_case(app)))?;
+    Some(own.host.to_string())
+}
+
+/// the name to show for `app`'s connection to `addr`. sites share addresses, so
+/// another app's name is only used when the app never asked itself
 pub(crate) fn name_for(names: &HashMap<IpAddr, Vec<Lookup>>, app: &str, addr: IpAddr) -> Option<String> {
-    let known = names.get(&addr)?;
-    let own = known.iter().find(|name| name.app.as_deref().is_some_and(|by| by.eq_ignore_ascii_case(app)));
-    own.or(known.last()).map(|name| name.host.to_string())
+    own_name(names, app, addr).or_else(|| Some(names.get(&normalize(addr))?.last()?.host.to_string()))
 }
 
 /// every address currently mapped to `host`, so a name the views show can be
@@ -92,18 +98,18 @@ pub fn addresses_of(map: &DnsMap, host: &str) -> Vec<IpAddr> {
     addresses
 }
 
-/// the name each address was last looked up as by any app, none for an address
-/// iris never saw resolved
-pub fn names_of(map: &DnsMap, addrs: &[IpAddr]) -> Vec<Option<String>> {
+/// the name to show for each app and address, none for an address iris never
+/// saw resolved. without an app it is the newest name
+pub fn names_of(map: &DnsMap, asked: &[(Option<AppId>, IpAddr)]) -> Vec<Option<String>> {
     let Ok(guard) = map.lock() else {
-        return vec![None; addrs.len()];
+        return vec![None; asked.len()];
     };
-    addrs.iter().map(|addr| Some(guard.get(&normalize(*addr))?.last()?.host.to_string())).collect()
+    asked.iter().map(|(app, addr)| name_for(&guard, app.as_ref().map_or("", AppId::as_str), *addr)).collect()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{addresses_of, name_for, names_of, new_map, record_results, IpAddr, APPS_PER_ADDRESS};
+    use super::{addresses_of, name_for, names_of, new_map, record_results, AppId, IpAddr, APPS_PER_ADDRESS};
 
     #[test]
     fn names_come_from_the_log_and_unknown_addresses_have_none() {
@@ -113,7 +119,7 @@ mod tests {
         let mapped: IpAddr = "::ffff:192.0.2.7".parse().unwrap();
         let unknown: IpAddr = "198.51.100.1".parse().unwrap();
         assert_eq!(
-            names_of(&map, &[known, mapped, unknown]),
+            names_of(&map, &[(None, known), (None, mapped), (None, unknown)]),
             vec![Some("updates.example".into()), Some("updates.example".into()), None]
         );
     }
@@ -126,7 +132,7 @@ mod tests {
             record_results(&map, None, "old.example", &ip.to_string());
         }
         record_results(&map, None, "new.example", "198.51.100.7");
-        assert_eq!(names_of(&map, &["198.51.100.7".parse().unwrap()]), [Some("new.example".to_string())]);
+        assert_eq!(names_of(&map, &[(None, "198.51.100.7".parse().unwrap())]), [Some("new.example".to_string())]);
         let len = map.lock().unwrap().len();
         assert!((4096..=8192).contains(&len), "map holds {len} names");
     }
@@ -160,6 +166,8 @@ mod tests {
         assert_eq!(name(r"c:\apps\a.exe").as_deref(), Some("a.example"));
         assert_eq!(name(r"c:\apps\b.exe").as_deref(), Some("b.example"));
         assert_eq!(name(r"c:\apps\never-asked.exe").as_deref(), Some("b.example"), "the newest name");
+        let asked = [(Some(AppId::from_path(r"C:\Apps\A.exe")), addr), (None, addr)];
+        assert_eq!(names_of(&map, &asked), [Some("a.example".to_string()), Some("b.example".to_string())]);
         // a name any view shows still leads to its address
         assert_eq!((addresses_of(&map, "a.example"), addresses_of(&map, "b.example")), (vec![addr], vec![addr]));
 

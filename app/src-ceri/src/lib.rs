@@ -529,7 +529,7 @@ fn commands(app: ceri::App) -> ceri::App {
         )
         .blocking_json_command(
             "host_names",
-            ceri::command!(|addrs: Vec<std::net::IpAddr>| wait(ipc::host_names(addrs))),
+            ceri::command!(|addrs: Vec<std::net::IpAddr>| wait(ipc::host_names(addrs.into_iter().map(|addr| (None, addr)).collect()))),
         )
         .blocking_json_command("install_service", ceri::command!(|| wait(svcctl::install_service())))
         .blocking_json_command("uninstall_service", ceri::command!(|| wait(svcctl::uninstall_service())))

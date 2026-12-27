@@ -135,6 +135,11 @@ impl ConnCounter {
         self.cache.clear();
     }
 
+    /// the name `app` itself looked `addr` up as
+    pub fn own_name(&self, app: &str, addr: IpAddr) -> Option<String> {
+        dns::own_name(&*self.dns.lock().ok()?, app, addr)
+    }
+
     /// current connections grouped by owning PID, each with the process path
     pub fn by_pid(&mut self) -> HashMap<u32, (String, Vec<Conn>)> {
         let Snapshot { conns, listening } = snapshot(&mut self.table);

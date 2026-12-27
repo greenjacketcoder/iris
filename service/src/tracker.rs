@@ -194,7 +194,10 @@ impl Tracker {
         for remote in remotes {
             let host = names
                 .get(&(remote.path.as_str(), remote.remote))
-                .map_or_else(|| remote.remote.to_string(), |name| name.to_string());
+                .map(|name| name.to_string())
+                // UDP and short connections are never listed as a socket
+                .or_else(|| self.conns.own_name(&remote.path, remote.remote))
+                .unwrap_or_else(|| remote.remote.to_string());
             by_host
                 .entry((AppId::from_owned_path(remote.path).0, host))
                 .or_default()
@@ -466,11 +469,14 @@ mod tests {
             rate_sent: 0,
             rate_recv: 0,
         };
-        // four active rows use the sparse lookup, five the full index
+        // four active rows use the sparse lookup, more the full index
         for rows in [2u16, 5] {
             let agg = Arc::new(Mutex::new(Aggregator::new(std::time::Instant::now())));
             #[cfg(has_platform)]
-            let mut tracker = Tracker::new(agg.clone(), crate::platform::new_map());
+            let dns = crate::platform::new_map();
+            crate::platform::record_results(&dns, Some("d.exe"), "d.example", "192.0.2.1");
+            crate::platform::record_results(&dns, Some("e.exe"), "e.example", "192.0.2.1");
+            let mut tracker = Tracker::new(agg.clone(), dns);
             let snapshot = Snapshot::from([
                 (7, ("a.exe".to_owned(), vec![conn("a.example", 51000)])),
                 (8, ("b.exe".to_owned(), vec![conn("b.example", 51001)])),
@@ -479,12 +485,14 @@ mod tests {
                 let app = if port == 0 { "a.exe" } else { "b.exe" };
                 lock_agg(&agg).record_remote(app, addr, 51000 + port, Protocol::Tcp, 1, 0);
             }
+            // neither has a listed socket, and c.exe never looked the address up
             lock_agg(&agg).record_remote("c.exe", addr, 52000, Protocol::Tcp, 1, 0);
+            lock_agg(&agg).record_remote("d.exe", addr, 52001, Protocol::Udp, 1, 0);
             tracker.tick_from_snapshot(0, snapshot);
             let mut usage: Vec<_> = tracker.take_host_usage().into_iter().map(|row| (row.app.0, row.host)).collect();
             usage.sort();
             let own = |app: &str, host: &str| (app.to_owned(), host.to_owned());
-            assert_eq!(usage, [own("a.exe", "a.example"), own("b.exe", "b.example"), own("c.exe", "192.0.2.1")]);
+            assert_eq!(usage, [own("a.exe", "a.example"), own("b.exe", "b.example"), own("c.exe", "192.0.2.1"), own("d.exe", "d.example")]);
         }
     }
 
