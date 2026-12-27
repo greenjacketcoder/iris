@@ -1364,6 +1364,11 @@ impl Store {
         self.watch_alerts(&["dns_long_name", "dns_random_name", "dns_flood"], 0)
     }
 
+    /// the same for regular check-ins
+    pub fn check_in_alerts(&self) -> Vec<Alert> {
+        self.watch_alerts(&["beaconing"], 0)
+    }
+
     /// the newest 500 watcher alerts raised for one of `reasons`, given by
     /// their stored names, at or after `from_ms`
     pub fn watch_alerts(&self, reasons: &[&'static str], from_ms: u64) -> Vec<Alert> {

@@ -3,7 +3,7 @@
 //! decided app replaced on disk, and a gateway answering from a new hardware
 //! address. each one is rate limited, since an alert nobody reads is noise.
 
-use iris_core::{AlertKind, AppId, Granularity, HostUsage, NetworkIdentity, StatsTick, WatchReason};
+use iris_core::{amount, AlertKind, AppId, Granularity, HostUsage, NetworkIdentity, StatsTick, WatchReason};
 use iris_store::{Fingerprint, Store};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -159,7 +159,7 @@ impl Watcher {
             self.decided = store.trusted_apps().into_iter().collect();
             self.trim(tick.at_ms);
         }
-        self.spikes(tick, &mut alerts);
+        self.spikes(tick, hosts, &mut alerts);
         self.new_hosts(tick.at_ms, hosts, store, &mut alerts);
         self.hashed(store, &mut alerts);
         if self.ticks.is_multiple_of(FINGERPRINT_EVERY_TICKS) {
@@ -183,10 +183,18 @@ impl Watcher {
         self.hashes.trim(now);
     }
 
-    fn spikes(&mut self, tick: &StatsTick, alerts: &mut Vec<AlertKind>) {
+    /// counts from `hosts`, which leaves out traffic inside this PC. an app's
+    /// own rates include it
+    fn spikes(&mut self, tick: &StatsTick, hosts: &[HostUsage], alerts: &mut Vec<AlertKind>) {
         let minute = Granularity::Minute.bucket_start(tick.at_ms);
+        let mut moved: HashMap<&str, u64> = HashMap::new();
+        for row in hosts {
+            let bytes = moved.entry(row.app.as_str()).or_default();
+            *bytes = bytes.saturating_add(row.bytes.total());
+        }
         for app in &tick.apps {
-            let bytes = app.rate_sent.saturating_add(app.rate_recv);
+            // taken once: an app can have two rows when its path has two spellings
+            let bytes = moved.remove(app.app.as_str()).unwrap_or_default();
             let state = match self.spikes.get_mut(app.app.as_str()) {
                 Some(state) => state,
                 None => self.spikes.entry(app.app.0.clone()).or_default(),
@@ -358,18 +366,14 @@ fn judge_minute(state: &mut Spike, now: u64, app: &AppId) -> Option<String> {
         return None;
     }
     sorted.sort_unstable();
-    let usual = sorted[sorted.len() / 2].max(1);
+    let usual = sorted[sorted.len() / 2];
     let spiked = finished >= SPIKE_FLOOR_BYTES && finished >= usual.saturating_mul(SPIKE_FACTOR);
     if !spiked || state.last_alert_ms.is_some_and(|last| now.saturating_sub(last) < SPIKE_COOLDOWN_MS) {
         return None;
     }
     state.last_alert_ms = Some(now);
-    Some(format!(
-        "{} moved {} MB in one minute, about {}x its usual busy minute",
-        app.file_name(),
-        finished / (1024 * 1024),
-        finished / usual
-    ))
+    let usual = if usual < 1_000_000 { "under 1 MB".to_string() } else { amount(usual) };
+    Some(format!("{} moved {} in one minute. It usually moves {usual} in a busy minute", app.file_name(), amount(finished)))
 }
 
 /// the part of a hostname an owner registers, roughly: `cdn.example.com` is
@@ -442,23 +446,40 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_minute_far_above_the_usual_raises_one_spike() {
+    /// steady minutes, one of 600 MB, then a quiet one. each is the app's
+    /// traffic, and what part of it left this PC
+    fn spikes(left: impl Fn(u64) -> u64) -> Vec<String> {
+        const MB: u64 = 1024 * 1024;
         let store = Store::open_in_memory().unwrap();
         let mut watcher = Watcher::default();
-        let minute = 60_000;
         let mut raised = Vec::new();
-        for n in 1..=12 {
-            raised.extend(watcher.observe(&tick(n * minute, 1024 * 1024), &[], None, &store));
+        for (n, bytes) in std::iter::repeat_n(MB, 12).chain([600 * MB, 0]).enumerate() {
+            let bytes_out = left(bytes);
+            let host = HostUsage { app: AppId::from_path("c:/apps/sync.exe"), host: "a.example".into(), bytes: ByteCounts { sent: 0, recv: bytes_out } };
+            let hosts = if bytes_out > 0 { vec![host] } else { Vec::new() };
+            // one exe started under two spellings of its path: two rows, one id
+            let mut now = tick((n as u64 + 1) * 60_000, bytes);
+            now.apps.push(now.apps[0].clone());
+            raised.extend(watcher.observe(&now, &hosts, None, &store));
         }
-        assert!(raised.is_empty(), "steady traffic is not a spike");
-        raised.extend(watcher.observe(&tick(13 * minute, 600 * 1024 * 1024), &[], None, &store));
-        raised.extend(watcher.observe(&tick(14 * minute, 1024 * 1024), &[], None, &store));
-        let spikes: Vec<_> = raised
-            .iter()
-            .filter(|kind| matches!(kind, AlertKind::Watch { reason: WatchReason::TrafficSpike, .. }))
-            .collect();
-        assert_eq!(spikes.len(), 1);
+        raised
+            .into_iter()
+            .filter_map(|kind| match kind {
+                AlertKind::Watch { reason: WatchReason::TrafficSpike, message, .. } => Some(message),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_minute_far_above_the_usual_raises_one_spike_when_it_ends() {
+        assert_eq!(spikes(|bytes| bytes), ["sync.exe moved 629 MB in one minute. It usually moves 1 MB in a busy minute"]);
+    }
+
+    #[test]
+    fn traffic_inside_this_pc_is_not_a_spike() {
+        assert!(spikes(|_| 0).is_empty());
+        assert!(spikes(|bytes| bytes.min(2 * 1024 * 1024)).is_empty(), "little of it left the PC");
     }
 
     #[test]
