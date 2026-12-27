@@ -358,8 +358,10 @@ the mode is Ask or Lockdown, blocking comes back then.
   characters, names that look randomly made up, or 60 different names under
   one domain in a minute. Two more compare an app with its own past, below.
   They are guesses and say so; each check has its own
-  switch in the Threats tab, on by default. A DNS name alert is raised once
-  per app and domain while it is in your history, also after a restart. Each
+  switch in the Threats tab, on by default. A DNS name or check-in alert is
+  raised once per app and site while it is in your history, also after a
+  restart. When Iris does not know the name behind an address, check-ins count
+  per address. Each
   suspicious or threat-feed alert, and its card, can isolate the app for an hour, block it, block the
   address for every app (for a DNS alert, the addresses the name resolved
   to, since Iris filters by address), cut the live connection, or mark the
@@ -386,8 +388,8 @@ the mode is Ask or Lockdown, blocking comes back then.
   from the Alerts tab. No alert offers to cut off Windows itself or its service
   host (`svchost.exe`), since that can take the whole network down.
 - **Dismiss**: clears an alert and nothing else. It blocks nothing, and Iris
-  can alert you about the same thing again, except for a suspicious DNS name
-  that is still in your history, or unusual traffic in the past week. Reading or acting on an alert also
+  can alert you about the same thing again, except for a suspicious DNS name or
+  regular check-ins still in your history, or unusual traffic in the past week. Reading or acting on an alert also
   dismisses it. Filter by New or Dismissed, and Reopen one to make it new again.
 - **DNS log**: which app looked up which host name, when, and how often.
 - **Search**: filter alerts, blocked connections and DNS lookups by text and
