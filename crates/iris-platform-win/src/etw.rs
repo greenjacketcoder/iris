@@ -423,13 +423,13 @@ fn on_dns_event(
         Err(_) => return,
     };
     let results: String = parser.try_parse("QueryResults").unwrap_or_default();
-    dns::record_results(map, &host, &results);
     // the event is written by the asking process, so its pid names the app
     let pid = record.process_id();
     let at = record.raw_timestamp();
     // Ask Windows first: it knows the PID's current owner even if ETW dropped the events.
     let path = crate::proc::image_at(pid, at)
         .or_else(|| cache.lock().ok().and_then(|c| c.lookup(pid, at)));
+    dns::record_results(map, path.as_deref(), &host, &results);
     if let (Some(path), Ok(mut a)) = (path, agg.lock()) {
         a.record_lookup(&path, &host);
     }

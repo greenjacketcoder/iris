@@ -6,6 +6,9 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- A connection shows the site its own app looked up. When two apps used different sites on the same address, Iris gave both the name looked up last, so History, Usage and new destination alerts could name a site the app never asked for.
+
 ## [0.7.2] - 2026-12-26
 
 ### Added

@@ -171,19 +171,20 @@ impl Tracker {
         Self::apply_rates(&mut conns_by_pid, &remotes);
 
         // Open sockets can linger for many ticks without transferring a byte.
-        // Only a remote usage record needs the IP-to-host lookup.
-        let names: HashMap<std::net::IpAddr, &str> = if remotes.is_empty() {
+        // Only a remote usage record needs the IP-to-host lookup. Two apps can
+        // reach different sites on one address, so each app keeps its own names.
+        let names: HashMap<(&str, std::net::IpAddr), &str> = if remotes.is_empty() {
             HashMap::new()
         } else {
             let labels = conns_by_pid
                 .values()
-                .flat_map(|(_, conns)| conns)
-                .filter_map(|conn| Some((conn.remote.addr, conn.host.as_deref()?)));
+                .flat_map(|(path, conns)| conns.iter().map(move |conn| (*path, conn)))
+                .filter_map(|(path, conn)| Some(((path, conn.remote.addr), conn.host.as_deref()?)));
             // Avoid indexing all idle sockets for a handful of active rows.
             // Filter in place so the last named socket for each IP still wins.
             if remotes.len() <= 4 {
                 labels
-                    .filter(|(addr, _)| remotes.iter().any(|r| r.remote == *addr))
+                    .filter(|((path, addr), _)| remotes.iter().any(|r| r.remote == *addr && r.path == *path))
                     .collect()
             } else {
                 labels.collect()
@@ -192,7 +193,7 @@ impl Tracker {
         let mut by_host: HashMap<(String, String), ByteCounts> = HashMap::new();
         for remote in remotes {
             let host = names
-                .get(&remote.remote)
+                .get(&(remote.path.as_str(), remote.remote))
                 .map_or_else(|| remote.remote.to_string(), |name| name.to_string());
             by_host
                 .entry((AppId::from_owned_path(remote.path).0, host))
@@ -451,6 +452,40 @@ mod tests {
         assert!(!expired.apps[0].online);
         let gone = tracker.tick_from_snapshot(12 + CONN_GRACE_MS + GRACE_MS, Snapshot::new());
         assert!(gone.apps.is_empty());
+    }
+
+    #[test]
+    fn two_apps_on_one_address_keep_their_own_site_names() {
+        let addr: std::net::IpAddr = "192.0.2.1".parse().unwrap();
+        let conn = |host: &str, local_port| Conn {
+            remote: Endpoint { addr, port: 443, protocol: Protocol::Tcp },
+            host: Some(host.to_owned()),
+            local_port,
+            direction: Direction::Outbound,
+            state: ConnState::Active,
+            rate_sent: 0,
+            rate_recv: 0,
+        };
+        // four active rows use the sparse lookup, five the full index
+        for rows in [2u16, 5] {
+            let agg = Arc::new(Mutex::new(Aggregator::new(std::time::Instant::now())));
+            #[cfg(has_platform)]
+            let mut tracker = Tracker::new(agg.clone(), crate::platform::new_map());
+            let snapshot = Snapshot::from([
+                (7, ("a.exe".to_owned(), vec![conn("a.example", 51000)])),
+                (8, ("b.exe".to_owned(), vec![conn("b.example", 51001)])),
+            ]);
+            for port in 0..rows {
+                let app = if port == 0 { "a.exe" } else { "b.exe" };
+                lock_agg(&agg).record_remote(app, addr, 51000 + port, Protocol::Tcp, 1, 0);
+            }
+            lock_agg(&agg).record_remote("c.exe", addr, 52000, Protocol::Tcp, 1, 0);
+            tracker.tick_from_snapshot(0, snapshot);
+            let mut usage: Vec<_> = tracker.take_host_usage().into_iter().map(|row| (row.app.0, row.host)).collect();
+            usage.sort();
+            let own = |app: &str, host: &str| (app.to_owned(), host.to_owned());
+            assert_eq!(usage, [own("a.exe", "a.example"), own("b.exe", "b.example"), own("c.exe", "192.0.2.1")]);
+        }
     }
 
     #[test]
