@@ -6,6 +6,9 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- The IP-to-country data is from December 2026. It was from July. Traffic already saved keeps the country it had.
+
 ## [0.7.2] - 2026-12-26
 
 ### Added
