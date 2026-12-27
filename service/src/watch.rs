@@ -21,6 +21,9 @@ const SPIKE_COOLDOWN_MS: u64 = 3_600_000;
 /// that it is still showing what it normally talks to
 const NEW_HOST_LEARNING_MS: u64 = 7 * 86_400_000;
 const NEW_HOST_PER_APP_PER_DAY: u32 = 3;
+/// an app that already uses this many domains, such as a browser, reaches new
+/// ones all the time, so another says nothing
+const NEW_HOST_BUSY_APP: usize = 10;
 /// known domains held in memory across all apps before the cache is dropped
 const KNOWN_DOMAINS_CAP: usize = 20_000;
 
@@ -236,11 +239,12 @@ impl Watcher {
             if known.contains(domain.as_ref()) {
                 continue;
             }
+            let busy = known.len() >= NEW_HOST_BUSY_APP;
             known.insert(domain.as_ref().to_owned());
             let established = store
                 .first_seen(row.app.as_str())
                 .is_some_and(|first| now.saturating_sub(first) >= NEW_HOST_LEARNING_MS);
-            if !established {
+            if busy || !established {
                 continue;
             }
             let day = now / 86_400_000;
@@ -504,6 +508,21 @@ mod tests {
             &store,
         );
         assert!(quiet.is_empty(), "still learning");
+    }
+
+    #[test]
+    fn an_app_that_uses_many_sites_raises_no_new_site_alerts() {
+        let now = NEW_HOST_LEARNING_MS + 1;
+        let alerts = |sites: usize| {
+            let mut store = Store::open_in_memory().unwrap();
+            let app = AppId::from_path("c:/apps/browser.exe");
+            store.ensure_app(app.as_str(), None, 0);
+            let row = |host: String| HostUsage { app: app.clone(), host, bytes: ByteCounts { sent: 1, recv: 1 } };
+            let known: Vec<_> = (0..sites).map(|n| row(format!("www.site{n}.com"))).collect();
+            store.record_host_usage(now - 1, &known);
+            Watcher::default().observe(&tick(now, 0), &[row("new.example".into())], None, &store).len()
+        };
+        assert_eq!((alerts(9), alerts(10)), (1, 0));
     }
 
     #[test]

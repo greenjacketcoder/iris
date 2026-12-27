@@ -314,7 +314,8 @@ the mode is Ask or Lockdown, blocking comes back then.
 - **Alerts**: a new program reaching the network for the first time, a watched
   address being contacted, a decided app whose file changed on disk, a minute
   of traffic far above an app's usual, an established app reaching a new
-  domain, and a gateway answering from a new hardware address. Apps seen for
+  domain (unless it already uses 10 or more, as a browser does), and a gateway
+  answering from a new hardware address. Apps seen for
   the first time together share one card; Allow and Block cards appear only in
   Ask mode; suspicious and threat-feed cards are never crowded out by others;
   each info card has an Open button that shows Alerts. An optional switch,
