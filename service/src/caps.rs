@@ -430,8 +430,9 @@ mod platform {
     }
 
     fn remove_upload(app: &AppId) -> anyhow::Result<()> {
+        // removing a policy by a name that is not there fails, even with the error hidden
         run(
-            "Remove-NetQosPolicy -Name $env:IRIS_NAME -PolicyStore ActiveStore -Confirm:$false -ErrorAction SilentlyContinue",
+            "Get-NetQosPolicy -PolicyStore ActiveStore | Where-Object Name -eq $env:IRIS_NAME | Remove-NetQosPolicy -Confirm:$false",
             &[("IRIS_NAME", policy_name(app))],
         )
     }
@@ -443,6 +444,16 @@ mod platform {
         let error = run("[Console]::Error.Write($env:IRIS_MSG); exit 3", &[("IRIS_MSG", "qos said no".into())])
             .unwrap_err();
         assert_eq!(error.to_string(), "qos said no");
+    }
+
+    /// ci runs as an administrator, so it takes this all the way
+    #[cfg(test)]
+    #[test]
+    fn lifting_an_upload_limit_that_is_not_there_succeeds() {
+        match remove_upload(&AppId::from_path(r"C:\iris-test\never-limited.exe")) {
+            Err(error) if error.to_string().contains("Access is denied") => {}
+            lifted => lifted.unwrap(),
+        }
     }
 }
 

@@ -445,6 +445,24 @@ IP or CIDR per line (with `#` comments) in `%ProgramData%\Iris\watchlist.txt`.
 | DNS log | Tested on Windows: lookups are matched to the app that asked, including one that exited at once |
 | Updates | Manual only: Check for updates opens the Releases page |
 
+### What Iris does not cover
+
+- **Other people who use this PC.** Anyone signed in to this PC with their own
+  Windows account can open Iris and see its history, including the sites every
+  app contacted. Only an administrator, or the account an administrator
+  approved, can change rules.
+- **Linux (WSL) and virtual machines.** Their traffic may not follow your rules,
+  Ask mode or Lockdown. This has not been tested.
+- **Private DNS.** An app that looks names up itself, such as a browser with its
+  own DNS over HTTPS, does not appear in the DNS log or the domain warnings for
+  those lookups, and its connections may show only an address. Iris still sees
+  and can block the connections.
+- **Download limits.** These need the WinDivert driver. Windows and some security
+  software can refuse to load it, and then the limit is not set. Upload limits
+  do not need it.
+- **Smart App Control.** On a PC where this Windows 11 setting is on, Windows may
+  refuse to run the setup, because it is not code-signed.
+
 ## Privacy
 
 Iris never phones home.
@@ -458,7 +476,8 @@ Iris never phones home.
   alerts, DNS lookups and each block rule's count live in a local SQLite database
   under `%ProgramData%\Iris`. Rules and their notes are in `rules.json`, and app
   groups in `groups.json`, in the same folder. You can turn the connection log
-  off, or clear it, in Settings, History.
+  off, or clear it, in Settings, History. Other people with a Windows account on
+  this PC can see this history in Iris.
 - **A settings backup is an ordinary file.** It lists your apps' paths, your
   network names, the hardware address of each profile's router and the full
   address of any threat list you added. Iris saves it only in Downloads. Keep it
