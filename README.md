@@ -14,190 +14,70 @@ and keeps a history of how much each one uses. Nothing leaves your machine.
 ![No telemetry](https://img.shields.io/badge/telemetry-none-1f6feb)
 ![License: MIT](https://img.shields.io/badge/license-MIT-lightgrey)
 
+[![Download Iris for Windows](https://img.shields.io/badge/Download-for%20Windows-1f6feb?style=for-the-badge)](https://github.com/greenjacketcoder/iris/releases/latest)
+
 [Privacy](#privacy) · [Changelog](CHANGELOG.md) · [Roadmap](ROADMAP.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Issues](https://github.com/greenjacketcoder/iris/issues)
 
 </div>
 
 <p align="center">
-  <img src="docs/protect.png" alt="Protect: every app with its internet switch and inbound and outbound rules" width="820"><br>
-  <sub>Protect: every app, its internet switch, and its inbound and outbound rules</sub>
+  <img src="docs/protect.png" alt="Protect: every app with its internet switch and inbound and outbound rules" width="820">
 </p>
+
+## What it does
+
+- **Blocks or allows any app**, for good or for a set time, everywhere or only
+  for one address or port.
+- **Shows what each app connects to**: the site, the country and how much data,
+  live or for any of the last 45 days.
+- **Warns you** about new apps, suspicious behaviour, changed DNS or proxy
+  settings and addresses on threat lists.
+- **Keeps a history you can search**: traffic, connections, DNS lookups, blocks
+  and alerts. Usage, connections and alerts export to CSV.
+- **Sets limits**: speed limits and data quotas per app, and a warning for your
+  data plan.
 
 <p align="center">
-  <img src="docs/protect-rules.png" alt="Rules panel for Firefox: a block rule with its note and count, and an allow rule marked as having no effect" width="820"><br>
-  <sub>The shield button on a row lists the app's rules, with notes, how often each block rule has stopped something, and a warning when one rule overrides another</sub>
+  <img src="docs/usage-countries.png" width="43.5%" alt="Usage by country for one day: a globe with lines from the United States, and the apps and hosts behind the traffic">
+  <img src="docs/alerts.png" width="54.4%" alt="Alerts for a new destination, an address on a threat list and suspicious behaviour, each with buttons to act on it"><br>
+  <img src="docs/graph-drill.png" width="49%" alt="Graph: a traffic spike, with the apps, hosts and alerts behind it">
+  <img src="docs/history.png" width="49%" alt="History: a search for firefox across connections, traffic, DNS lookups, blocks and alerts"><br>
+  <sub>Usage by country, alerts, the apps behind a traffic spike, and history search. Select a picture to enlarge it. The data in them is made up.</sub>
 </p>
-
-<p align="center">
-  <img src="docs/app-groups.png" alt="App groups: a preview of the three rules that blocking the group Work would add or change" width="820"><br>
-  <sub>App groups: block, allow or open several apps together. Iris lists every rule it would change before it does anything</sub>
-</p>
-
-<p align="center">
-  <img src="docs/host-history.png" alt="Host history: every host Firefox has talked to, with first and last seen and data" width="820"><br>
-  <sub>Host history, from the globe button on a Protect row: every host an app has talked to</sub>
-</p>
-
-<p align="center">
-  <img src="docs/network-map.png" alt="Offline map highlighting countries by active connection count with a ranked list alongside" width="820"><br>
-  <sub>Select a country to see which apps are connected there. The map works offline.</sub>
-</p>
-
-<p align="center">
-  <img src="docs/globe-map.png" alt="Map as a globe with lines from the United States to each connected country, and Germany selected with its apps and hosts alongside" width="820"><br>
-  <sub>Switch the map to a globe: lines run from your country to each connected one. Drag to turn it, zoom in, and select a country to see its apps and hosts.</sub>
-</p>
-
-<p align="center">
-  <img src="docs/activity.png" alt="Activity showing a Node.js process: when it was first seen, its product, script, file signature, parent and destinations" width="820"><br>
-  <sub>Expand a process to see what launched it, check its embedded signature and inspect its connections.</sub>
-</p>
-
-<p align="center">
-  <img src="docs/graph.png" alt="Graph: download and upload over time, per adapter" width="820"><br>
-  <sub>Graph: download and upload over time, per adapter</sub>
-</p>
-
-<p align="center">
-  <img src="docs/graph-drill.png" alt="Graph drill-down: the apps, hosts and alerts behind a spike in the 24-hour view" width="820"><br>
-  <sub>Click a spike to see the apps, hosts and alerts behind it</sub>
-</p>
-
-<p align="center">
-  <img src="docs/usage.png" alt="Usage comparing downloads and uploads across two weeks, with totals per app" width="820"><br>
-  <sub>Compare two weeks of recorded traffic and see which apps led downloads and uploads.</sub>
-</p>
-
-<p align="center">
-  <img src="docs/usage-countries.png" alt="Usage by country for one past day, as a globe with lines from the United States and the apps and hosts behind its traffic" width="820"><br>
-  <sub>Usage by country, for today, a past day, a week or a month. Select a country for its apps and hosts</sub>
-</p>
-
-<p align="center">
-  <img src="docs/alerts.png" alt="Alerts: new apps, threat-feed hits, suspicious behaviour, DNS and proxy changes" width="820"><br>
-  <sub>Alerts: new apps, threat-feed hits, suspicious behaviour, DNS and proxy changes</sub>
-</p>
-
-<p align="center">
-  <img src="docs/alert-actions.png" alt="A threat-feed alert and a suspicious-behaviour alert with their action buttons" width="820"><br>
-  <sub>Act on an alert: isolate or block the app, block the address, or mark it fine</sub>
-</p>
-
-<p align="center">
-  <img src="docs/history.png" alt="History: a search for firefox across alerts, blocked connections, DNS lookups, connections and traffic" width="820"><br>
-  <sub>History: search every stored alert, block and DNS lookup, and export alerts</sub>
-</p>
-
-<p align="center">
-  <img src="docs/history-connections.png" alt="History: logged connections with app, host, address, port, country, data and times" width="820"><br>
-  <sub>History, Connections: which addresses each app connected to, when, and how much data it moved</sub>
-</p>
-
-<p align="center">
-  <img src="docs/threats.png" alt="Threats: look up an address and manage the threat feeds" width="820"><br>
-  <sub>Threats: look up an address and switch the threat feeds</sub>
-</p>
-
-<p align="center">
-  <img src="docs/settings.png" alt="Settings: info cards switched per kind of alert, and card snoozing" width="820"><br>
-  <sub>Settings: a card switch for each kind of alert, and snooze</sub>
-</p>
-
-<p align="center">
-  <img src="docs/settings-history.png" alt="Settings: history retention, database size, the connection log and diagnostics with a redacted engine log" width="820"><br>
-  <sub>Settings: how long history is kept, and diagnostics for a bug report</sub>
-</p>
-
-<p align="center">
-  <img src="docs/settings-backup.png" alt="Restoring a settings file: a warning that it turns on Ask mode, and a list of rules it would remove, add and change" width="820"><br>
-  <sub>Restore a settings file: see what it would add, change and remove first</sub>
-</p>
-
-<p align="center">
-  <img src="docs/notifications.png" alt="Notification cards: a threat-feed alert with action buttons above a card for three new apps" width="452"><br>
-  <sub>Notification cards: urgent ones stay on top with their actions; new apps are grouped into one card</sub>
-</p>
-
-<p align="center">
-  <img src="docs/protect-light.png" alt="Protect in the light theme" width="820"><br>
-  <sub>The light theme</sub>
-</p>
-
----
-
-## Contents
-
-- [Status](#status)
-- [Quick start](#quick-start)
-- [What you get](#what-you-get)
-- [What works and what does not](#what-works-and-what-does-not)
-- [Privacy](#privacy)
-- [How it works](#how-it-works)
-- [Plugins](#plugins)
-- [Development](#development)
-- [Requirements](#requirements)
-- [Roadmap](#roadmap)
-- [Credits and license](#credits-and-license)
-
-## Status
-
-What this version adds to the original Iris, or changes from it:
-
-- **Windows only.** The Linux backend, systemd host and Linux CI jobs are gone.
-- **No calls home.** The automatic updater that installed the original project's builds is
-  removed; Check for updates opens this repository's Releases page.
-- **Threat-feed blocklists** (abuse.ch Feodo Tracker, Spamhaus DROP, Emerging
-  Threats, CINS Score, Botvrij.eu) with exceptions, a lookup and an export,
-  **domain feeds** (URLhaus, OpenPhish, Botvrij.eu) that warn on lookups,
-  **suspicious-behaviour alerts**, alert **triage**, a **DNS lookup log**,
-  **search** across alerts, and **SHA-256 confirmation** before a "this app
-  changed" alert.
-- **Quieter notifications.** First-time apps are grouped into one card, Allow
-  and Block cards appear only in Ask mode, suspicious and threat cards keep a
-  slot, and opening Iris no longer repeats cards for alerts already seen.
-- **Offline connection map**, process details with a signature check, busiest
-  destinations, and usage compared with an earlier period.
-- **New icon**: an aperture on a dark tile.
-
-See the [0.7.2 test record](tests/validation-0.7.2.md) and the
-[Windows test instructions](tests/live-windows.md).
 
 ## Quick start
 
-**Requires Windows 10 or 11 on an x64 processor (Intel or AMD).**
-32-bit Windows and Windows on ARM are unsupported.
+You need Windows 10 or 11 on an x64 processor (Intel or AMD). 32-bit Windows and
+Windows on ARM are unsupported.
 
-Download the latest `Iris-Setup-<version>.exe` from the
-[Releases page](https://github.com/greenjacketcoder/iris/releases), run it and
-approve the administrator prompt. It installs the app and the background engine
-together.
+1. Download `Iris-Setup-<version>.exe` from the
+   [latest release](https://github.com/greenjacketcoder/iris/releases/latest).
+2. Check the file. The setup is not code-signed, so Windows SmartScreen may say
+   "Windows protected your PC", and an antivirus program can wrongly flag it. Run
+   `Get-FileHash .\Iris-Setup-<version>.exe` in PowerShell and compare the result
+   with `SHA256SUMS.txt` on the release page. Only continue if you trust the source.
+3. Run it and approve the administrator prompt. It installs the app and the
+   background engine together.
 
-- **Updating**: run the newer setup. It stops the engine, replaces both parts
-  and starts it again; your rules and history stay.
-- **Uninstalling**: Settings, Apps, Iris. It removes the engine and every Iris
-  firewall filter, and asks whether to keep your rules and history.
-- **Already using the original Iris?**
-  Uninstall it first. Both versions install into `C:\Program Files\Iris` and
-  run a Windows service named `IrisEngine`, so whichever you install last
-  replaces the other, and they can't run side by side.
-- The setup is not code-signed, so Windows SmartScreen may say "Windows
-  protected your PC". Only proceed if you trust the source. Compare the
-  download's SHA-256 with `SHA256SUMS.txt` on the release page using
-  `Get-FileHash .\Iris-Setup-<version>.exe`.
-- Antivirus programs can wrongly flag a new unsigned installer. If yours does,
-  check the file's SHA-256 against the release page as above. If it matches,
-  report the warning in the
-  [GitHub issues](https://github.com/greenjacketcoder/iris/issues).
+- **Updating**: run the newer setup. Your rules and history stay.
+- **Uninstalling**: Windows Settings, Apps, Iris. It removes the engine and every
+  Iris firewall filter, and asks whether to keep your rules and history.
+- **Already using the original Iris?** Uninstall it first. The two can't run side
+  by side.
 
-If the engine is not running, the app offers to install it.
+### Firewall modes
 
-**It starts in Notify mode.** Every app keeps working and Iris reports each
-new one, grouping apps that show up together into one card, so installing it
-never cuts you off. If you want, allow or block those apps from Protect or from
-their alert. Once your usual apps (your browser, your editor, Windows services)
-have rules, switch Settings, firewall mode to **Ask**: in Ask mode any app
-without an Allow is held until you answer its card, so switching on a fresh
-install holds every app at first.
+Iris starts in Notify, so installing it never cuts you off. Change the mode in
+Settings.
+
+| Mode | What it does |
+|---|---|
+| **Notify** | New apps connect right away, and Iris tells you about them |
+| **Ask** | An app without an Allow rule is held until you answer its card. Allow your usual apps first, because at first this holds every app |
+| **Lockdown** | Every connection off this PC is blocked, whatever your rules say |
+
+<details>
+<summary><b>What Ask mode lets through, and what it holds</b></summary>
 
 Ask mode lets Windows itself look up names (DNS, port 53) and renew this PC's
 network address (DHCP), so you don't have to allow its service host
@@ -214,10 +94,13 @@ Because Windows looks names up on behalf of apps, an app you blocked, or have
 not answered yet, can still have names looked up through Windows. The lookup can
 leave this PC even though the app's own connections do not.
 
-**If the network does get cut off**, switch the mode back to Notify from the
-tray menu. If the engine is not running, select **Restore internet** on the
-banner or in Settings, Engine, and approve the Windows prompt. You can also do
-the same from an administrator PowerShell:
+</details>
+
+### If your internet gets cut off
+
+Switch the mode back to Notify from the tray menu. If the engine is not running,
+select **Restore internet** on the banner or in Settings, Engine, and approve the
+Windows prompt. You can also do the same from an administrator PowerShell:
 
 ```powershell
 & "C:\Program Files\Iris\engine\iris-engine.exe" --clear-firewall
@@ -229,7 +112,12 @@ again after the next restart, or when you select **Install service** on the
 banner or run `Start-Service IrisEngine` from an administrator PowerShell. If
 the mode is Ask or Lockdown, blocking comes back then.
 
-## What you get
+## Features in detail
+
+Select a line to open it.
+
+<details>
+<summary><b>Rules, app groups, profiles, limits and backup</b></summary>
 
 - **Protect**: per-app allow and block rules, enforced by the Windows Filtering
   Platform, so a blocked app stays blocked whether or not the window is open.
@@ -262,6 +150,12 @@ the mode is Ask or Lockdown, blocking comes back then.
 - **Limits**: per-app upload caps through Windows QoS, and download caps through
   the bundled WinDivert driver, which loads only while a download cap exists and
   steps aside while a known game anti-cheat runs.
+
+</details>
+
+<details>
+<summary><b>Activity, map, graph and usage</b></summary>
+
 - **Activity**: every app's live up and down rate, open connections and remote
   endpoints, with host name, network scope, country, and a one-click kill.
   Expand an app and then a process to see its path and session totals. Iris
@@ -313,6 +207,12 @@ the mode is Ask or Lockdown, blocking comes back then.
   location. Each app's host history
   lists every host and address it has talked to, with first and last seen and
   total data; open it from Usage or Protect.
+
+</details>
+
+<details>
+<summary><b>Alerts, threat lists and suspicious behaviour</b></summary>
+
 - **Alerts**: a new program reaching the network for the first time, a watched
   address being contacted, a decided app whose file changed on disk, a minute
   of traffic far above an app's usual, an established app reaching a new
@@ -393,6 +293,15 @@ the mode is Ask or Lockdown, blocking comes back then.
   can alert you about the same thing again, except for a suspicious DNS name or
   regular check-ins still in your history, or unusual traffic in the past week. Reading or acting on an alert also
   dismisses it. Filter by New or Dismissed, and Reopen one to make it new again.
+
+To watch addresses, put one
+IP or CIDR per line (with `#` comments) in `%ProgramData%\Iris\watchlist.txt`.
+
+</details>
+
+<details>
+<summary><b>History, search and diagnostics</b></summary>
+
 - **DNS log**: which app looked up which host name, when, and how often.
 - **Search**: filter alerts, blocked connections and DNS lookups by text and
   date range.
@@ -418,34 +327,31 @@ the mode is Ask or Lockdown, blocking comes back then.
   the engine log, and copies them for a bug report with user names, profile
   paths and host names taken out. Nothing is sent anywhere.
 
-To watch addresses, put one
-IP or CIDR per line (with `#` comments) in `%ProgramData%\Iris\watchlist.txt`.
+</details>
 
-## What works and what does not
+## What Iris does not cover
 
-| Area | Status |
-|---|---|
-| Windows upgrades | Tested 0.5.0 → 0.6.0 → 0.6.1 → 0.7.0 with existing rules, settings and history, and 0.7.0 → 0.7.1 → 0.7.2 test builds with existing settings and history. The rules file format is the same in both |
-| Offline map | Tested country selection, app filtering, switching views, both themes and resizing on Windows. Checked the revised projection at three window widths. The globe is tested in the installed app. |
-| Memory use | The installed app levelled off at about 86 MB in half an hour with the window open on Activity, and stayed below 145 MB in 12 minutes of changing tabs. In simulated runs it held about 91 MB over 24 hours, and stayed under 230 MB over 8 hours of constant tab switching. |
-| Firewall | Tested on Windows. Blocking and unblocking work, and a block survives a Windows restart and an upgrade while other apps stay online. |
-| Rule notes, conflict warnings and block counts | Tested in the installed app against the Windows firewall, including after an engine restart. Notes on rules from a plugin are only unit-tested |
-| Settings backup and app groups | Tested in the installed app against the Windows firewall: a group blocks, allows and opens its apps, and a restore brings back or removes the same rules and groups. Failures forced at each step are only unit-tested |
-| Past days and traffic by country in Usage | Tested in the installed app: stepping to and typing a past day, the globe, and a download counted for the right site and country over IPv4. The upgrade of saved history is only unit-tested |
-| DNS and DHCP in Ask mode | Tested on Windows 11: name lookup and address renewal work in Ask mode while another program on the DNS port is held. Not yet run on Windows 10 |
-| Activity and Usage | Process details, signature checks, connection rankings and period comparisons tested on Windows. The new process details opened in the installed app; script names are only unit-tested |
-| Threat feeds | Tested on Windows with a controlled address: blocking, exceptions, logging and range export work, and a failed download keeps the existing blocks. Entries touching private, Tailscale, loopback or multicast space are refused |
-| Domain feeds | Tested on Windows with a controlled domain. Alert only, no blocking. URLhaus is import-only: abuse.ch exports need a personal Auth-Key since October 2026 |
-| Suspicious behaviour | Runs on live traffic. The random-looking name check stays quiet about most hyphenated and abbreviated host names. It can still flag an ordinary one, or miss a made-up one |
-| Unusual traffic | **Built, no alert seen in real use yet.** Each app needs about two weeks of history first. Tuned on simulated traffic, so real false alarms may differ |
-| Alert triage, feed lookup, range export | Tested on Windows, including isolating an app from its alert |
-| History search, retention, alert CSV, diagnostics | Search, alert CSV and diagnostics tested on Windows. Pruning is tested on a temporary database file |
-| Connection log, traffic search | Tested in the installed app. Search limits and pruning are tested on temporary database files |
-| DNS and proxy change alerts | Tested on Windows, including the proxy alert over Remote Desktop |
-| Do Not Disturb | Tested on Windows: alert cards stay hidden while it is on. Ask mode's Allow and Block cards still show |
-| Restore internet | Tested on Windows, including right after an engine crash |
-| DNS log | Tested on Windows: lookups are matched to the app that asked, including one that exited at once |
-| Updates | Manual only: Check for updates opens the Releases page |
+- **Windows 10.** Iris is built for it, but so far it has only been tested on
+  Windows 11.
+- **Other people who use this PC.** Anyone who signs in with their own Windows
+  account can open Iris and see its history, including the sites every app
+  contacted. They can also answer an Allow or Block card. Other rule changes need
+  an administrator, or the account an administrator approved.
+- **Linux (WSL) and virtual machines.** Not tested. Their traffic may not follow
+  your rules, Ask mode or Lockdown.
+- **Apps with private DNS**, such as a browser with its own DNS over HTTPS. Those
+  lookups are missing from the DNS log and the domain warnings, and the
+  connections may show only an address. Iris still sees them and can block them.
+- **Download limits.** They need the WinDivert driver, which Windows or security
+  software can refuse to load. In 0.7.2, setting only a download limit fails. The
+  fix is planned for 0.8.0
+  ([#84](https://github.com/greenjacketcoder/iris/pull/84)).
+- **Plugins.** The app has a Plugins tab, but plugins are not ready for everyday
+  use: in tests, the sandbox stopped ordinary ones from starting
+  ([#6](https://github.com/greenjacketcoder/iris/issues/6)). None is installed by
+  default, and nothing runs until you approve it.
+- **Smart App Control.** Where this Windows 11 setting is on, Windows may refuse
+  to run the setup, because it is not code-signed.
 
 ## Privacy
 
@@ -460,7 +366,8 @@ Iris never phones home.
   alerts, DNS lookups and each block rule's count live in a local SQLite database
   under `%ProgramData%\Iris`. Rules and their notes are in `rules.json`, and app
   groups in `groups.json`, in the same folder. You can turn the connection log
-  off, or clear it, in Settings, History.
+  off, or clear it, in Settings, History. Other people with a Windows account on
+  this PC can see this history in Iris.
 - **A settings backup is an ordinary file.** It lists your apps' paths, your
   network names, the hardware address of each profile's router and the full
   address of any threat list you added. Iris saves it only in Downloads. Keep it
@@ -468,6 +375,9 @@ Iris never phones home.
 - **Lookups are local.** Country data comes from a database bundled with the
   engine. Host names come only from the lookups Windows already made; Iris sends no
   DNS queries of its own, not even reverse lookups.
+
+<details>
+<summary><b>Every address Iris can contact, and every page it can open</b></summary>
 
 **Threat-feed refresh (off by default).** If you turn on Threats, Threat
 feeds, Refresh the lists daily, the engine downloads only these lists, about
@@ -501,6 +411,8 @@ Iris opens a web page in your browser only when you click one of these:
 | A connection's VirusTotal link | virustotal.com, with that host or IP |
 | A link a plugin added to a connection | the link the plugin supplied |
 
+</details>
+
 ## How it works
 
 A small privileged engine (a Windows service) does the real work with the
@@ -510,60 +422,24 @@ so monitoring and rules keep running with the window closed. Rule changes go
 through a separate admin-only channel with a UAC prompt, unless you authorize
 your account once under Settings, Rule changes.
 
-```
-crates/iris-core          models, engine traits, aggregation, feed parsing
-crates/iris-ipc           wire protocol shared by the service and the app
-crates/iris-platform-win  ETW capture, WFP filters, connections
-crates/iris-plugin        the SDK plugin authors build against
-crates/iris-store         SQLite history, usage rollups, alerts, DNS and connection logs
-service                   the privileged Windows service (iris-engine)
-app                       the ceri + SolidJS desktop app
-```
+It works at the PC's own screen and over Remote Desktop: the engine accepts any
+active desktop session (see [SECURITY.md](SECURITY.md)).
 
-## Plugins
+## Help
 
-Plugins are optional programs under `%ProgramData%\Iris\plugins\<id>\` with a
-`plugin.json` manifest declaring what they want: observe traffic, annotate
-endpoints, raise alerts, suggest rules, show a panel, and the exact hosts they
-need to reach. None is installed by default, and nothing runs until you approve
-it in the Plugins tab.
-
-Each plugin runs under a restricted low-integrity token, and its network access
-is pinned by the firewall to the hosts you approved (an empty list means no
-network at all). A plugin cannot change rules; at most it files a suggestion
-you accept yourself. Plugin authors implement one trait from the `iris-plugin`
-crate and call `run()`.
+- **Something is wrong, or you have an idea**:
+  [open an issue](https://github.com/greenjacketcoder/iris/issues). Settings can
+  copy the diagnostics for a bug report, with user names, profile paths and host
+  names taken out.
+- **You found a security problem**: report it privately, as [SECURITY.md](SECURITY.md)
+  describes.
 
 ## Development
 
-```
-cd app
-pnpm install
-pnpm build          # the pages the desktop app compiles in
-cargo build --release -p iris-service -p iris-app
-```
-
-A debug build loads the pages from the Vite dev server: run `pnpm dev` next to
-`cargo run -p iris-app` and page edits apply without a rebuild.
-
-```
-cargo test --locked                                  # all Rust tests
-cargo clippy --locked --all-targets -- -D warnings   # lint
-cd app && pnpm test && pnpm build                    # frontend tests and types
-```
-
-CI runs all of these on every push. Details in [CONTRIBUTING.md](CONTRIBUTING.md).
-
-`installer\build.ps1` builds everything and writes the setup, a portable zip
-and `SHA256SUMS.txt` to `dist\`; it needs Inno Setup 6
+[CONTRIBUTING.md](CONTRIBUTING.md) explains how to build, run and test Iris.
+`installer\build.ps1` builds everything and writes the setup, a portable zip and
+`SHA256SUMS.txt` to `dist\`. It needs Inno Setup 6
 (`winget install JRSoftware.InnoSetup`), or pass `-StageOnly` to skip the setup.
-
-## Requirements
-
-- Windows 10 or 11, x64
-- Use it from the PC's own screen or a Remote Desktop session: the engine
-  accepts any active desktop session (see [SECURITY.md](SECURITY.md)).
-- To build: the latest stable Rust (MSVC toolchain), Node 22, pnpm 9
 
 ## Roadmap
 
