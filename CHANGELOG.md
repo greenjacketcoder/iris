@@ -7,6 +7,7 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Changed
+- The IP-to-country data is from December 2026. It was from July. Traffic already saved keeps the country it had.
 - A regular check-ins alert names the site the app contacts, when Iris knows it, and gives longer intervals in minutes.
 - A traffic spike alert says how much the app usually moves in a busy minute, instead of how many times more this was.
 
