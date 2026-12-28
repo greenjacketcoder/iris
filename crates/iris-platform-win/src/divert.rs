@@ -235,7 +235,7 @@ fn describe(error: io::Error) -> io::Error {
         Some(5) => "the engine needs administrator rights to load the WinDivert driver",
         Some(577) => "Windows rejected the WinDivert driver's signature",
         Some(654) => "another app has a different WinDivert version loaded",
-        Some(1275) => "security software or the hypervisor blocked the WinDivert driver",
+        Some(1275) => "Windows or security software blocked the WinDivert driver",
         Some(2) | Some(3) => "WinDivert64.sys is missing beside the engine",
         _ => return error,
     };
