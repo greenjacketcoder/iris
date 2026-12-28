@@ -3148,10 +3148,12 @@ button.row.usage[aria-expanded="true"] {
   margin-left: 0;
   border: 0;
 }
-.usage-chart .recv {
+.usage-bar .recv,
+.usage-chart .legend .recv {
   background: var(--steel);
 }
-.usage-chart .sent {
+.usage-bar .sent,
+.usage-chart .legend .sent {
   background: var(--steel-deep);
 }
 .usage-bars {
