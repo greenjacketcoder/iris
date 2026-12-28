@@ -4,6 +4,7 @@ import { render } from "solid-js/web";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { activityExpanded, engine, type Annotation, type AppSample, type Conn } from "../lib/engine";
 import { invoke, openUrl } from "../lib/host";
+import { RULES_REFRESH_MS } from "../lib/rules";
 import { setRateUnits } from "../lib/settings";
 import { Activity } from "./Activity";
 // the page loads the map on demand; loaded here, no test waits for it to compile
@@ -390,4 +391,20 @@ it("asks for a country again after a failed or skipped lookup", async () => {
   tick([]);
   tick();
   expect(calls).toBe(4);
+});
+
+it("shows a block Iris added by itself until that block ends", async () => {
+  dispose();
+  vi.useFakeTimers();
+  vi.spyOn(engine, "online").mockReturnValue(true);
+  const block = { id: 1, rule: { app: "/editor", direction: "outbound", action: "block", label: null }, filter_ids: [1], enabled: true };
+  const rules = [[block], []];
+  vi.mocked(invoke).mockImplementation(async (name) => (name === "list_rules" ? rules.shift() : null));
+  setApps([app("/editor")]);
+  dispose = render(Activity, root);
+  const action = () => root.querySelector(".block-btn")!.getAttribute("aria-label");
+  await vi.advanceTimersByTimeAsync(0);
+  expect(action()).toBe("Unblock editor");
+  await vi.advanceTimersByTimeAsync(RULES_REFRESH_MS);
+  expect(action()).toBe("Block editor");
 });

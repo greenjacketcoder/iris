@@ -6,12 +6,13 @@ import { Icon } from "../components/Icon";
 import { AppIcon } from "../components/AppIcon";
 import { ConnDetails } from "../components/ConnDetails";
 import { engine, fetchEnrichment, setActivityExpanded, type AppSample, type Conn } from "../lib/engine";
-import { blockApp, capFor, isBlocked, setCap, unblockApp } from "../lib/rules";
+import { blockApp, capFor, isBlocked, refreshRules, RULES_REFRESH_MS, setCap, unblockApp } from "../lib/rules";
 import { formatGb, GB, quota, setQuota, throttleRate, type QuotaPeriod } from "../lib/quota";
 import { persisted } from "../lib/persist";
 import { bytes, rate, sentence } from "../lib/format";
 import { fileName } from "../lib/path";
 import { firstSeen, refreshKnownApps } from "../lib/apps";
+import { visibleClock } from "../lib/visibleClock";
 
 const compareName =
   typeof Intl !== "undefined" && typeof Intl.Collator === "function"
@@ -80,6 +81,12 @@ export function Activity() {
       });
     }
   };
+
+  // Iris adds and ends some blocks by itself
+  createEffect(() => {
+    if (engine.online()) void refreshRules();
+  });
+  visibleClock(RULES_REFRESH_MS, () => void refreshRules());
 
   // Quiet ticks share the same compact list. Don't re-filter, sort or
   // count it unless a row, query or display option actually changes.
