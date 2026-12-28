@@ -147,7 +147,7 @@ describe("Usage summary", () => {
       app("One", weekStart),
       app("Two", at(20)),
       app("Three", at(21)),
-      app("Four", at(24)),
+      app("four.exe", at(24)),
       app("Later", now),
     ];
     alerts = [weekStart - 1, weekStart, at(20), now - 1, now];
@@ -161,9 +161,10 @@ describe("Usage summary", () => {
     expect(asked("get_graph_usage").at(-1)).toEqual({ fromMs: at(25), toMs: now, granularity: "day" });
     expect(asked("get_host_usage")).toEqual([{ path: null, fromMs: weekStart, toMs: now }]);
     expect(stat("Busiest day")).toEqual([momentLabel(at(22), "day"), "1.0 KiB"]);
-    expect(stat("Top site")).toEqual(["cdn.example.com", "900 B"]);
+    // names may break after a dot
+    expect(stat("Top site")).toEqual(["cdn.\u200bexample.\u200bcom", "900 B"]);
     expect(stat("Top country")).toEqual(["Canada", "900 B"]);
-    expect(stat("New apps")).toEqual(["4", "Four, Three, Two and 1 more"]);
+    expect(stat("New apps")).toEqual(["4", "four.\u200bexe, Three, Two and 1 more"]);
     expect(stat("Alerts")).toEqual(["3", undefined]);
   });
 
@@ -195,7 +196,7 @@ describe("Usage summary", () => {
     alerts = Array.from({ length: 1_300 }, (_, i) => now - 1 - i);
     mount("month");
     await shown();
-    expect(stat("Top site")).toEqual(["host-0.example.com", "At least 900 B"]);
+    expect(stat("Top site")).toEqual(["host-0.\u200bexample.\u200bcom", "At least 900 B"]);
     expect(stat("Alerts")[0]).toBe(`At least ${(1_000).toLocaleString()}`);
 
     alerts = [at(20)];
