@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { render } from "solid-js/web";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { engine } from "../lib/engine";
 import { invoke } from "../lib/host";
+import { GB, refreshQuotas } from "../lib/quota";
 import { Usage } from "./Usage";
 // the page loads the map on demand; loaded here, no test waits for it to compile
 import "../components/NetworkMap";
@@ -149,6 +151,31 @@ it("shows measured traffic per place, and keeps the chosen one from day to day",
   answer = Promise.resolve([line("Canada", "/a", "a.example", 20), line("Japan", "/a", "b.example", 1)]);
   named("Previous day").click();
   await vi.waitFor(() => expect(root.querySelector(".map-caption")!.textContent).toBe("Canada · 20 B"));
+
+  // a day that can't be read is not a day without traffic
+  answer = Promise.reject(new Error("offline"));
+  named("Previous day").click();
+  await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toContain("Couldn't load the countries"));
+});
+
+it("shows how much of the data plan is used, also past its cap", async () => {
+  vi.spyOn(engine, "online").mockReturnValue(true);
+  let used: number | null = 1.5;
+  vi.mocked(invoke).mockImplementation(async (command) =>
+    command === "list_quotas" && used !== null
+      ? [{ app: null, limit: { period: "month", bytes: 2 * GB, reset_day: 1 }, used: used * GB, period_start_ms: 0, period_end_ms: 1 }]
+      : [],
+  );
+  mount();
+  const card = async () => {
+    await refreshQuotas();
+    return root.querySelector(".quota-foot")?.textContent;
+  };
+  expect(await card()).toBe("75% used, 0.5 GB left");
+  used = 2.5;
+  expect(await card()).toBe("125% used, 0.0 GB left");
+  used = null;
+  expect(await card()).toBeUndefined();
 });
 
 describe("Usage selection", () => {
@@ -270,5 +297,10 @@ describe("Usage selection", () => {
     expect(root.textContent).not.toContain("first.test");
     next.resolve({ rows: [{ host: "second.test", bytes }], hidden: 0, peak: 15 });
     await vi.waitFor(() => expect(root.textContent).toContain("second.test"));
+
+    // hosts that can't be read are not hosts that aren't there
+    vi.mocked(invoke).mockRejectedValue(new Error("offline"));
+    rows()[0].click();
+    await vi.waitFor(() => expect(root.textContent).toContain("Couldn't load hosts"));
   });
 });

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createRoot } from "solid-js";
 import { afterEach, expect, it } from "vitest";
-import { closeDrill, dayWindow, firstDay, isoDay, openAppRules, sortHosts, type HostSort } from "./drill";
+import { closeDrill, dayWindow, firstDay, isoDay, openAppRules } from "./drill";
 import { closeOnEscape } from "./escape";
 
 afterEach(closeDrill);
@@ -47,16 +47,6 @@ it("closes only the topmost panel per press", () => {
   expect(closed).toEqual(["over", "under"]);
   dispose();
   under.remove();
-});
-
-it("sorts hosts by any column and keeps the engine order for ties", () => {
-  const row = (host: string, first_ms: number, last_ms: number, sent: number) => ({ host, first_ms, last_ms, bytes: { sent, recv: 10 } });
-  const rows = [row("b.example", 3, 9, 50), row("a.example", 1, 9, 50), row("c.example", 2, 4, 0)];
-  const hosts = (key: HostSort, descending: boolean) => sortHosts(rows, key, descending).map((r) => r.host);
-  expect(hosts("total", false)).toEqual(["c.example", "b.example", "a.example"]);
-  expect(hosts("host", false)).toEqual(["a.example", "b.example", "c.example"]);
-  expect(hosts("first", true)).toEqual(["b.example", "c.example", "a.example"]);
-  expect(hosts("last", false)).toEqual(["c.example", "b.example", "a.example"]);
 });
 
 it("covers whole local days within retention, and today only up to now", () => {

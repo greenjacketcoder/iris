@@ -465,13 +465,28 @@ mod platform {
         let error = error.to_string();
         assert!(error.contains("Access is denied") || error.contains("did not finish"), "{error}");
     }
+
+    #[cfg(test)]
+    #[test]
+    fn a_failed_command_is_an_error_that_says_why() {
+        let failed = run("[Console]::Error.Write($env:IRIS_MSG); exit 3", &[("IRIS_MSG", "qos said no".into())]);
+        let error = failed.unwrap_err().to_string();
+        assert!(error == "qos said no" || error.contains("did not finish"), "{error}");
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{effective, CapStore};
+    use super::{effective, policy_name, CapStore};
     use iris_core::{AlertKind, AppId, RateCap, WatchReason};
     use std::collections::HashMap;
+
+    #[test]
+    fn each_app_has_its_own_policy_under_the_prefix_that_clear_removes() {
+        let game = policy_name(&AppId::from_path(r"C:\Games\game.exe"));
+        assert!(game.starts_with("iris-cap-"));
+        assert_ne!(game, policy_name(&AppId::from_path(r"C:\Games\other.exe")));
+    }
 
     #[test]
     fn a_throttle_lowers_each_way_and_lifting_it_restores_the_saved_cap() {

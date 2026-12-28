@@ -3,7 +3,7 @@ import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { activityExpanded, engine, type Annotation, type AppSample, type Conn } from "../lib/engine";
-import { invoke } from "../lib/host";
+import { invoke, openUrl } from "../lib/host";
 import { setRateUnits } from "../lib/settings";
 import { Activity } from "./Activity";
 // the page loads the map on demand; loaded here, no test waits for it to compile
@@ -277,6 +277,17 @@ it("moves focus into the named connection details and back to the row on Escape"
   expect(row.isConnected).toBe(false);
   close().click();
   expect(document.activeElement).toBe(search());
+});
+
+it("opens a plugin's link only when it leads to the web", () => {
+  const link = (url: string): Annotation => ({ key: url, label: "Report", severity: "info", value: { Link: { label: url, url } } });
+  const urls = ["https://example.com/report", "file:///C:/Windows/System32/calc.exe", "ms-settings:privacy", "javascript:alert(1)", "no link"];
+  vi.spyOn(engine, "annotationsFor").mockReturnValue(urls.map(link));
+  setApps([running([conn("192.0.2.1")])]);
+  openProcess();
+  root.querySelector<HTMLElement>(".conn-row")!.click();
+  drawer()!.querySelectorAll<HTMLButtonElement>(".linklike").forEach((button) => button.click());
+  expect(vi.mocked(openUrl).mock.calls).toEqual([["https://example.com/report"]]);
 });
 
 const countries: Record<string, string> = { "192.0.2.1": "Canada", "192.0.2.2": "France", "192.0.2.3": "Japan" };

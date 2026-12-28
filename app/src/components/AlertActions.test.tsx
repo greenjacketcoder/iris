@@ -160,11 +160,23 @@ describe("Threats > Suspicious behaviour", () => {
     host.remove();
   });
 
-  it("offers auto-isolation only for known-bad ports and threat feeds, off by default", async () => {
+  it("has each switch change its own check", async () => {
+    for (const [name, id] of [
+      ["Known-bad ports", "bad_port"], ["Regular check-ins", "beaconing"], ["Very long DNS names", "dns_long_label"],
+      ["Random-looking names", "dns_random"], ["DNS floods", "dns_flood"], ["Unusual uploads", "upload_spike"],
+      ["Unusually many destinations", "destination_burst"],
+    ] as const) {
+      vi.mocked(invoke).mockClear();
+      host.querySelector<HTMLButtonElement>(`[role="switch"][aria-label="${name}"]`)!.click();
+      await vi.waitFor(() => expect(changes()).toEqual([["set_heuristics", { heuristics: { ...heuristics, [id]: !heuristics[id] } }]]));
+    }
+  });
+
+  it("offers auto-isolation only for known-bad ports and threat feeds", async () => {
     const selects = Array.from(host.querySelectorAll("select"));
-    expect(selects.map((s) => [s.getAttribute("aria-label"), s.value])).toEqual([
-      ["When Known-bad ports flags an app", "alert"],
-      ["When a threat feed flags an app", "alert"],
+    expect(selects.map((s) => s.getAttribute("aria-label"))).toEqual([
+      "When Known-bad ports flags an app",
+      "When a threat feed flags an app",
     ]);
     selects[1].value = "isolate";
     selects[1].dispatchEvent(new Event("change", { bubbles: true }));

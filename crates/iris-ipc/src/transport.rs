@@ -411,6 +411,7 @@ mod tests {
         let mut timed = plain.clone();
         timed.lifetime = RuleLifetime::Until { at_ms: 5 };
         timed.scope.ports = Some(PortRange { start: 0, end: 65535 });
+        timed.scope.remote = iris_core::Cidr::parse("203.0.113.0/24");
         let limit = QuotaLimit {
             period: QuotaPeriod::Month,
             bytes: 5,

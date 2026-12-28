@@ -820,6 +820,8 @@ mod tests {
         assert!(feed.events.is_none() && !feed.alerts);
         feed.replace(&engine, &grant, &[StreamKind::Ticks, StreamKind::Alerts]);
         assert!(feed.events.is_some() && feed.ticks && !feed.alerts);
+        feed.replace(&engine, &["observe:alerts".into()], &[StreamKind::Ticks, StreamKind::Alerts]);
+        assert!(feed.events.is_some() && !feed.ticks && feed.alerts);
     }
 
     #[test]

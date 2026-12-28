@@ -332,6 +332,22 @@ mod tests {
     }
 
     #[test]
+    fn a_recent_change_of_the_file_is_offered_as_a_cause() {
+        let file = std::env::temp_dir().join(format!("iris-changed-{}.exe", std::process::id()));
+        std::fs::write(&file, "").unwrap();
+        let app = file.to_str().unwrap();
+        let mut pc = Pc::new();
+        for _ in 0..20 {
+            pc.day(app, 3_000, 3);
+        }
+        pc.hour(&[(app, "files.example.net".into(), 2_000 * MB)]);
+        std::fs::remove_file(&file).unwrap();
+        let message = pc.message();
+        assert!(message.contains("it sent under 1 MB"), "{message}");
+        assert!(message.ends_with("Its file changed in the past week, so an update may explain it; so may tampering"), "{message}");
+    }
+
+    #[test]
     fn a_steady_trickle_adds_up_and_many_new_hosts_are_a_burst() {
         let mut pc = settled();
         for _ in 0..24 {

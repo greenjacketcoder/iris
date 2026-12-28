@@ -551,7 +551,15 @@ mod tests {
         assert!(watcher.observe(&tick(now, 0), &known, None, &store).is_empty());
         // one alert for each new site, up to the daily limit
         let fresh = ["one.example", "CDN.ONE.EXAMPLE.", "two.example", "three.example", "four.example"].map(row);
-        assert_eq!(watcher.observe(&tick(now + 1_000, 0), &fresh, None, &store).len(), 3);
+        let raised = watcher.observe(&tick(now + 1_000, 0), &fresh, None, &store);
+        let messages: Vec<_> = raised
+            .iter()
+            .map(|kind| match kind {
+                AlertKind::Watch { message, .. } => message.as_str(),
+                other => panic!("unexpected {other:?}"),
+            })
+            .collect();
+        assert_eq!(messages, ["one", "two", "three"].map(|site| format!("fixture.exe reached {site}.example for the first time")));
     }
 
     #[test]

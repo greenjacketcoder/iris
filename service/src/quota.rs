@@ -426,6 +426,24 @@ mod tests {
     }
 
     #[test]
+    fn messages_name_the_app_the_limit_and_when_it_lifts() {
+        let message = |app: Option<&str>, action, used, percent| {
+            let limit = QuotaLimit { period: QuotaPeriod::Month, bytes: 5_000_000_000, reset_day: 2, action };
+            Reached { app: app.map(AppId::from_path), limit, used, percent, until_ms: 0 }.message()
+        };
+        let game = Some("c:/games/game.exe");
+        assert_eq!(
+            message(game, QuotaAction::Block, 5_100_000_000, 100),
+            "game.exe used its 5.0 GB monthly quota and is blocked until the 2nd"
+        );
+        assert_eq!(
+            message(game, QuotaAction::Throttle { bytes_per_sec: 51_200 }, 5_100_000_000, 100),
+            "game.exe used its 5.0 GB monthly quota and is slowed to 50 KB/s until the 2nd"
+        );
+        assert_eq!(message(None, QuotaAction::Block, 4_000_000_000, 80), "Data plan 80% used: 4.0 GB of 5.0 GB this period");
+    }
+
+    #[test]
     fn a_book_saves_only_to_its_own_path() {
         let dir = std::env::temp_dir().join(format!("iris-quota-test-{}", std::process::id()));
         let mut book = QuotaBook { entries: vec![], path: Some(dir.join("quotas.json")) };

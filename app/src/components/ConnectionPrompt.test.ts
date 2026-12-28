@@ -94,15 +94,35 @@ it("does not stay for a card window that is no longer in front", async () => {
   expect(leaving()).toBe(true);
 });
 
-it("keeps each card bound to its own alert when a new one arrives", async () => {
-  const decision = (id: number, app: string): Alert => ({
-    id,
-    at_ms: id,
-    acknowledged: false,
-    triage: "new",
-    kind: { kind: "new_app", app, remote: { addr: "203.0.113.7", port: 443, protocol: "tcp" }, direction: "outbound" },
+const decision = (id: number, app: string): Alert => ({
+  id,
+  at_ms: id,
+  acknowledged: false,
+  triage: "new",
+  kind: { kind: "new_app", app, remote: { addr: "203.0.113.7", port: 443, protocol: "tcp" }, direction: "outbound" },
+});
+const cardOf = (name: string) => host.querySelector<HTMLElement>(`[aria-label="New network connection from ${name}"]`);
+
+it("keeps a card whose answer was not taken, and drops one answered elsewhere", async () => {
+  await open(() => ({ decisions: [decision(1, "c:\\a.exe")] }));
+  const answer = vi.mocked(invoke).getMockImplementation()!;
+  let refusal = "the engine is offline";
+  vi.mocked(invoke).mockImplementation(async (name, args) => {
+    if (name === "decide_alert") throw refusal;
+    return answer(name, args);
   });
-  const cardOf = (name: string) => host.querySelector<HTMLElement>(`[aria-label="New network connection from ${name}"]`);
+  const allow = async () => {
+    cardOf("a.exe")!.querySelector<HTMLButtonElement>(".prompt-btn.allow")!.click();
+    await wait(0);
+  };
+  await allow();
+  expect(cardOf("a.exe")?.textContent).toContain(refusal);
+  refusal = "decision-not-pending";
+  await allow();
+  expect(cardOf("a.exe")).toBeNull();
+});
+
+it("keeps each card bound to its own alert when a new one arrives", async () => {
   let decisions = [decision(1, "c:\\a.exe"), decision(2, "c:\\b.exe"), decision(3, "c:\\c.exe")];
   await open(() => ({ decisions, hosts: { 2: "updates.example" } }));
   const shownB = cardOf("b.exe")!;

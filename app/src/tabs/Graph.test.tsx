@@ -50,16 +50,20 @@ it("ranks the six busiest apps and keeps each adapter's rates current", () => {
   const wifi: AdapterSample = { kind: "wifi", rate_recv: 10, rate_sent: 0, total: { sent: 0, recv: 0 } };
   const [adapters, setAdapters] = createSignal([wifi]);
   vi.spyOn(engine, "adapters").mockImplementation(adapters);
-  vi.spyOn(engine, "apps").mockReturnValue([
+  const [apps, setApps] = createSignal([
     app("/idle", 0, 0), app("/first", 7, 3), app("C:\\second", 0, 10), app("/third", 2, 8), app("/fourth", 10, 0),
     app("/fifth", 1, 9), app("/sixth", 6, 4), app("/leader", 80, 20, "Leader"), app("/last", 10, 0),
   ]);
+  vi.spyOn(engine, "apps").mockImplementation(apps);
   open();
-  const rows = Array.from(host.querySelectorAll(".top-row"));
+  const rows = () => Array.from(host.querySelectorAll(".top-row"));
+  const names = () => rows().map((row) => row.querySelector(".name")?.textContent);
   // equal rates keep the engine's order
-  expect(rows.map((row) => row.querySelector(".name")?.textContent)).toEqual(["Leader", "first", "second", "third", "fourth", "fifth"]);
-  expect(rows[0].querySelector(".top-rate")?.textContent).toBe("↓ 80 B/s↑ 20 B/s");
-  expect(rows[1].querySelector<HTMLElement>(".meter span")?.style.width).toBe("10%");
+  expect(names()).toEqual(["Leader", "first", "second", "third", "fourth", "fifth"]);
+  expect(rows()[0].querySelector(".top-rate")?.textContent).toBe("↓ 80 B/s↑ 20 B/s");
+  expect(rows()[1].querySelector<HTMLElement>(".meter span")?.style.width).toBe("10%");
+  setApps([app("/last", 10, 0), app("/idle", 30, 0)]);
+  expect(names()).toEqual(["idle", "last"]);
 
   let now = wifi;
   for (const [change, tile] of [

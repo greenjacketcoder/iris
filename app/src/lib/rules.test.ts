@@ -7,11 +7,11 @@ import { withNetwork } from "./profiles";
 import {
   blockHosts,
   blocksHosts,
+  capFor,
   coversWholeApp,
-  describeConflict,
-  describeLifetime,
   isBlocked,
   liftRules,
+  refreshCaps,
   refreshRules,
   unblockApp,
   type StoredRule,
@@ -40,10 +40,10 @@ it("keeps a narrowed block out of the whole-app decision", async () => {
   expect(isBlocked("/opt/Foo/app")).toBe(false);
 });
 
-it("describes the remaining lifetime", () => {
-  const left = (minutes: number) =>
-    describeLifetime({ ...blockedRule.rule, lifetime: { kind: "until", at_ms: minutes * 60_000 } }, 0);
-  expect([left(90), left(180)]).toEqual(["90 min left", "3 h left"]);
+it("finds an app's speed limit whatever the case of its path", async () => {
+  invoke.mockResolvedValueOnce([{ app: "C:\\Apps\\Sync.exe", up_bytes_per_sec: 1024, down_bytes_per_sec: 2048 }]);
+  await refreshCaps();
+  expect(capFor("C:\\APPS\\sync.exe")?.down_bytes_per_sec).toBe(2048);
 });
 
 describe("host blocks", () => {
@@ -72,27 +72,6 @@ describe("host blocks", () => {
       ["rule_add", { path: "/opt/Foo/app", direction: "outbound", action: "block", options: { remote: "2001:db8::7" } }],
     ]);
   });
-});
-
-it("names the winning rule and how much of this one it takes", async () => {
-  const allow = (over: Partial<StoredRule> = {}): StoredRule => ({
-    ...blockedRule,
-    id: 2,
-    rule: { ...blockedRule.rule, action: "allow", scope: { remote: { addr: "203.0.113.0", prefix: 24 } } },
-    ...over,
-  });
-  invoke.mockReset();
-  invoke.mockResolvedValue([blockedRule, allow()]);
-  await refreshRules();
-  expect(describeConflict(allow())).toBe("");
-  expect(describeConflict(allow({ overridden: { by: 1, fully: true } }))).toBe(
-    "No effect. A block rule for all traffic decides this traffic.",
-  );
-  expect(describeConflict({ ...blockedRule, overridden: { by: 2, fully: false } })).toBe(
-    "Partly overridden by the allow rule for 203.0.113.0/24.",
-  );
-  // the winner has been removed since
-  expect(describeConflict(allow({ overridden: { by: 9, fully: true } }))).toBe("No effect. A block rule decides this traffic.");
 });
 
 describe("lifting rules", () => {

@@ -28,7 +28,7 @@ beforeEach(async () => {
   listed = [
     stored(1, "/plain"),
     stored(2, "/none"),
-    stored(3, "/none", { action: "allow", profile: "Home", label: "guest wifi" }, { overridden: { by: 2, fully: true } }),
+    stored(3, "/none", { action: "allow", profile: "Home", label: "guest <b>wifi</b>" }, { overridden: { by: 2, fully: true } }),
     stored(4, "/part", { scope }),
     stored(5, "/part", { action: "allow", scope: { ...scope, protocol: "tcp" } }, { overridden: { by: 4, fully: false } }),
   ];
@@ -67,7 +67,8 @@ it("opens an app's rules from its row, and marks the button when one of them los
 
 it("shows notes and conflicts in the scoped list and keeps the focus there across a refresh", async () => {
   const rows = () => Array.from(root.querySelectorAll(".scoped-rule"));
-  expect(rows().map((row) => row.querySelector(".rule-note")?.textContent)).toEqual(["guest wifi", undefined, undefined]);
+  // a note is shown as it was typed, never as markup
+  expect(rows().map((row) => row.querySelector(".rule-note")?.textContent)).toEqual(["guest <b>wifi</b>", undefined, undefined]);
   expect(rows().map((row) => row.querySelector(".rule-conflict")?.textContent)).toEqual([
     "No effect. A block rule for all traffic decides this traffic.",
     undefined,
@@ -88,7 +89,7 @@ it("exports each rule's note and profile but not its count or conflict", async (
   const saved = JSON.parse((args as { contents: string }).contents);
   expect(saved).toHaveLength(5);
   expect(saved[2]).toEqual({
-    app: "/none", direction: "outbound", action: "allow", label: "guest wifi", profile: "Home", enabled: true,
+    app: "/none", direction: "outbound", action: "allow", label: "guest <b>wifi</b>", profile: "Home", enabled: true,
   });
 });
 

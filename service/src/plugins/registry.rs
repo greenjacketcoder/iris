@@ -260,12 +260,15 @@ mod tests {
     fn an_expired_address_is_resolved_again_when_a_client_asks() {
         let mut registry = EnrichmentRegistry::new();
         registry.register(Box::new(Sample));
+        // a PC that started within the last hour has no moment that long ago
         let Some(expired) = Instant::now().checked_sub(TTL) else { return };
         let targets = registry.unseen([ip(1), ip(2)]);
         store(&mut registry.cache.lock().unwrap(), targets[0].clone(), &sample(), expired);
         assert!(registry.cached_for(&targets).is_empty());
-        let rows: Vec<_> = targets.iter().map(|t| (t.clone(), sample())).collect();
-        assert_eq!(registry.answer(&targets), rows);
+        // one at a time: on a stalled pc the first could use up the time for both
+        for target in targets {
+            assert_eq!(registry.answer(std::slice::from_ref(&target)), [(target, sample())]);
+        }
     }
 
     #[test]

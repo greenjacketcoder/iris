@@ -97,6 +97,19 @@ it("is on the engine-not-running banner, which goes once the engine is back", as
   await vi.advanceTimersByTimeAsync(0);
   expect(banner.querySelector('.set-msg[role="alert"]')?.textContent).toContain("select Install service");
 
+  // an install started here also holds back the buttons in Settings
+  const installed = Promise.withResolvers<null>();
+  answers.install_service = () => installed.promise;
+  button("Install service", banner)!.click();
+  expect(button("Restore internet", banner)?.disabled).toBe(true);
+  document.getElementById("tab-settings")!.click();
+  const view = document.getElementById("panel-settings")!;
+  expect(button("Uninstall", view)?.disabled).toBe(true);
+  installed.reject(DECLINED);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(button("Uninstall", view)?.disabled).toBe(false);
+  expect(banner.textContent).toContain(DECLINED);
+
   setOnline(true);
   expect(root.querySelector(".install-banner")).toBeNull();
 });
@@ -222,5 +235,13 @@ describe("an open plugin tab", () => {
 
     setCatalog([lab]);
     expect(protectTab().getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("leaves the focus alone elsewhere when the open plugin goes away", () => {
+    const elsewhere = document.getElementById("tab-activity")!;
+    elsewhere.focus();
+    setCatalog([]);
+    expect(protectTab().getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(elsewhere);
   });
 });

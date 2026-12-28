@@ -72,6 +72,8 @@ const shown = () => vi.waitFor(() => {
   expect(root.querySelector(".usage-summary")).not.toBeNull();
   expect(root.querySelector(".usage-stale")).toBeNull();
 });
+// the engine here answers at once, so one turn later there is nothing left to ask or show
+const settled = () => new Promise((resolve) => setTimeout(resolve));
 
 function mount(span: "day" | "week" | "month", view = "summary") {
   localStorage.setItem("usage.span", JSON.stringify(span));
@@ -184,7 +186,7 @@ describe("Usage summary", () => {
     expect(stat("Busiest hour")).toEqual(busiest);
 
     today.resolve([]);
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await settled();
     expect(stat("Busiest hour")).toEqual(busiest);
   });
 
@@ -226,16 +228,20 @@ describe("Usage summary", () => {
     expect(most).toBe(1);
   });
 
-  it("stops asking about a month once another period is chosen", async () => {
+  it.each([
+    ["another period is chosen", () => pressed('[aria-label="period"]', "Day").click()],
+    ["another view is chosen", () => pressed(".usage-view", "Apps").click()],
+    ["the tab is left", () => dispose()],
+  ])("stops asking about a month once %s", async (_, leave) => {
     const held = Promise.withResolvers<unknown>();
     const ofMonth = (args: unknown) => (args as { fromMs: number }).fromMs < at(25);
     vi.mocked(invoke).mockImplementation(async (command, args) =>
       command === "get_graph_usage" && ofMonth(args) ? held.promise : answer(command, args));
     mount("month");
     await vi.waitFor(() => expect(asked("get_graph_usage")).toHaveLength(1));
-    pressed('[aria-label="period"]', "Day").click();
+    leave();
     held.resolve([]);
-    await shown();
+    await settled();
     expect(asked("get_graph_usage").filter(ofMonth)).toHaveLength(1);
   });
 
@@ -252,7 +258,7 @@ describe("Usage summary", () => {
     expect(loaded).toBeGreaterThan(0);
     pressed(".usage-view", "Apps").click();
     pressed('[aria-label="period"]', "Day").click();
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await settled();
     expect(calls()).toBe(loaded);
   });
 

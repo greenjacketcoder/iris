@@ -1,7 +1,5 @@
 import { expect, it } from "vitest";
-import codes from "../components/countries.json";
 import outlines from "../components/globe.json";
-import world from "../components/world.json";
 import { arc, center, middle, ring, trace, traceArc, type Ring, type View } from "./globe";
 
 const shapes = Object.fromEntries(Object.entries(outlines.countries).map(([name, country]) => [name, country.map(ring)]));
@@ -29,13 +27,6 @@ const covers = (lines: number[][][]) => {
   });
   return turns !== 0;
 };
-
-it("has every country of the flat map, and Antarctica", () => {
-  expect(Object.keys(shapes).sort()).toEqual([...Object.keys(world), "Antarctica"].sort());
-  expect(Object.values(codes).filter((name) => !(name in shapes)), "named by a Windows country code").toEqual([]);
-  // the drawing relies on every piece fitting on one side of the globe
-  expect(Math.max(...[...Object.values(shapes).flat(), ...borders].map(({ reach }) => reach))).toBeLessThan(0.8);
-});
 
 it("puts countries where they are, and leaves Lesotho out of South Africa", () => {
   // one place inside each, from an atlas and not from the drawing

@@ -58,6 +58,9 @@ it("say where, how much and when", () => {
   expect(trafficSummary(traffic)).toBe(
     `Sent 1.0 KiB to example.com and received 2.0 KiB between ${when(0)} and ${when(10_800_000)}.`,
   );
+  // but an hour still running ends now, not later
+  vi.spyOn(Date, "now").mockReturnValueOnce(9_000_000);
+  expect(trafficSummary(traffic)).toContain(` and ${when(9_000_000)}.`);
 });
 
 it("leave data out when none was counted, and count what is past the limit", () => {

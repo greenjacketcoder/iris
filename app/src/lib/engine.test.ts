@@ -51,7 +51,10 @@ it("shares only unchanged idle app lists, not timestamps, mode, adapters or deta
   }
   const adapters: StatsTick["adapters"] = [{ kind: "wifi", rate_sent: 0, rate_recv: 0, total }];
   show([app()]);
+  // the same list again, so an idle tick redraws nothing that shows the apps
+  const shown = engine.apps();
   show([app()], { adapters, mode: "notify" });
+  expect(engine.apps()).toBe(shown);
   expect(engine.tick()).toMatchObject({ at_ms, adapters, mode: "notify" });
 });
 

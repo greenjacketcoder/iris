@@ -1490,6 +1490,12 @@ mod tests {
     }
 
     #[test]
+    fn a_bad_service_sid_is_an_error_rather_than_an_open_permit() {
+        assert!(ServiceMatch::new("").is_err());
+        assert!(ServiceMatch::new("S-1-not-a-sid").is_err());
+    }
+
+    #[test]
     fn the_service_host_is_the_one_in_system32() {
         let path = service_host_path().unwrap();
         assert!(path.to_lowercase().ends_with("\\system32\\svchost.exe"), "{path}");

@@ -32,8 +32,9 @@ it("checks a pasted list in one engine call and adds and removes lists by URL", 
     error: null,
     custom: true,
   };
+  const hashes = { ...custom, id: "hashes", name: "File hashes", kind: "hash", url: null, custom: false };
   vi.mocked(invoke).mockImplementation(async (name) => {
-    if (name === "list_feeds") return { feeds: [custom], auto_refresh: false, exceptions: [], blocked: [] };
+    if (name === "list_feeds") return { feeds: [custom, hashes], auto_refresh: false, exceptions: [], blocked: [] };
     if (name === "feed_lookup_many") return [{ Ok: { feeds: ["custom-1"], exception: null } }, { Err: "bad is not an IP address" }];
     return null;
   });
@@ -45,6 +46,9 @@ it("checks a pasted list in one engine call and adds and removes lists by URL", 
   };
   const click = (label: string) => Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.trim() === label)!.click();
   await vi.waitFor(() => expect(host.textContent).toContain("lists.example.com/bad.txt"));
+  // a hash list blocks nothing, so it has no switch that says it does
+  expect(host.querySelector('[aria-label="Block lists.example.com/bad.txt"]')).not.toBeNull();
+  expect(host.querySelector('[aria-label="Block File hashes"]')).toBeNull();
 
   type('[aria-label="Entries to look up, one per line"]', "# pasted\n198.51.100.7\n\nbad\n");
   click("Check all");

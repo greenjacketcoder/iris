@@ -17,6 +17,7 @@ export default defineConfig({
   test: {
     // tests that need a browser name it in their first line; the rest start without one
     environment: "node",
+    setupFiles: ["src/test-setup.ts"],
     // for a test that hangs, not for a busy pc
     testTimeout: 30_000,
   },

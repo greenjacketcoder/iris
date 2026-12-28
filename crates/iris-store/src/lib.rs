@@ -2246,6 +2246,34 @@ mod tests {
     }
 
     #[test]
+    fn an_inventory_failure_rolls_back_traffic_and_first_seen_together() {
+        let mut s = Store::open_in_memory().unwrap();
+        s.conn
+            .execute_batch(
+                "CREATE TRIGGER reject_app BEFORE INSERT ON apps
+                 WHEN NEW.path = 'c:/reject.exe'
+                 BEGIN SELECT RAISE(ABORT, 'rejected'); END;",
+            )
+            .unwrap();
+        let apps = vec![app("c:/first.exe", None, true, 10, 20), app("c:/reject.exe", None, true, 0, 0)];
+        assert!(s.record_tick(&tick(1_000, apps, vec![adapter(AdapterKind::Wifi, 10, 20)])).is_empty());
+        assert!(s.list_apps().is_empty());
+        assert!(s.usage_totals(0, 60_000).is_empty());
+        assert!(s.adapter_usage_totals(0, 60_000).is_empty());
+    }
+
+    #[test]
+    fn a_read_of_hosts_that_fails_partway_gives_nothing_instead_of_a_part() {
+        let s = Store::open_in_memory().unwrap();
+        // SQLite allows a blob in a text column, and sorts it last
+        s.conn
+            .execute_batch("INSERT INTO host_usage(path, host, bucket) VALUES ('app', 'a.example', 0), ('app', x'FF', 0)")
+            .unwrap();
+        assert_eq!(s.fold_hosts(&AppId("app".into()), |hosts: &mut usize, _| *hosts += 1), 0);
+        assert!(s.fold_host_traffic(0, 1, |hosts: &mut usize, _, _, _| *hosts += 1).is_none());
+    }
+
+    #[test]
     fn counts_a_failed_write_kept_are_written_once_by_the_next() {
         use iris_core::{ByteCounts, HostUsage};
         let mut s = Store::open_in_memory().unwrap();

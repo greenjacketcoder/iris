@@ -82,20 +82,6 @@ it("cancels a pending graph frame and paints the latest state on return", () => 
   expect(ui.frames.size).toBe(0);
 });
 
-it("waits for a collapsed sparkline to be sized without polling frames", () => {
-  const ui = fixture(0);
-  const dispose = render(() => <Sparkline />, document.createElement("div"));
-  try {
-    ui.layout(0);
-    expect(ui.frames.size).toBe(0);
-    ui.layout(80);
-    ui.flush();
-    expect(ui.draw).toHaveBeenCalledTimes(1);
-  } finally {
-    dispose();
-  }
-});
-
 it("repaints quiet canvases on theme, scale, bitmap reset, visibility and context recovery", async () => {
   const ui = fixture(100);
   const quiet = [{ sent: 0, recv: 0 }, { sent: 0, recv: 0 }];

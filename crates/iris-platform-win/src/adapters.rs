@@ -230,6 +230,9 @@ mod tests {
     fn classifies_interface_types() {
         assert_eq!(classify(IF_TYPE_ETHERNET_CSMACD, "intel(r) ethernet connection i219-v"), AdapterKind::Ethernet);
         assert_eq!(classify(IF_TYPE_ETHERNET_CSMACD, "tap-windows adapter v9"), AdapterKind::Vpn);
+        assert_eq!(classify(IF_TYPE_PPP, "wan miniport (sstp)"), AdapterKind::Vpn);
+        assert_eq!(classify(IF_TYPE_IEEE80211, "intel(r) wi-fi 6 ax201"), AdapterKind::Wifi);
+        assert_eq!(classify(IF_TYPE_SOFTWARE_LOOPBACK, "software loopback interface 1"), AdapterKind::Loopback);
         assert_eq!(classify(999, "wintun userspace tunnel"), AdapterKind::Vpn);
         assert_eq!(classify(999, "some usb modem"), AdapterKind::Other);
     }
