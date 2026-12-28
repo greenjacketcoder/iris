@@ -14,6 +14,8 @@ import { blockHosts, blocksHosts, refreshRules } from "../lib/rules";
 import { isAddress } from "../lib/feeds";
 import { csvCell } from "../lib/csv";
 import { visibleClock } from "../lib/visibleClock";
+import type { PlaceUsage } from "../lib/places";
+import { loadSummary, UsageSummary, type Summary } from "./UsageSummary";
 
 const NetworkMap = lazy(() => import("../components/NetworkMap"));
 
@@ -35,12 +37,6 @@ interface HostSummary {
 const NO_HOSTS: HostSummary = { rows: [], hidden: 0, peak: 1 };
 interface AdapterUsageRow {
   kind: AdapterKind;
-  bytes: { sent: number; recv: number };
-}
-interface PlaceUsage {
-  place: string | null;
-  app: string;
-  host: string;
   bytes: { sent: number; recv: number };
 }
 
@@ -117,7 +113,7 @@ export function Usage() {
   onMount(() => void refreshKnownApps());
   const [span, setSpan] = persisted<Span>("usage.span", "day");
   const [day, setDay] = createSignal("");
-  const [view, setView] = persisted<"apps" | "countries">("usage.view", "apps");
+  const [view, setView] = persisted<"apps" | "countries" | "summary">("usage.view", "apps");
   const [compare, setCompare] = createSignal(false);
   const [retries, setRetries] = createSignal(0);
   // the window can stay open past midnight
@@ -184,6 +180,17 @@ export function Usage() {
     host,
     bytes,
   })));
+
+  const [summary] = createResource(
+    () => view() === "summary" && period(),
+    async (shown): Promise<Summary | null> => {
+      try {
+        return await loadSummary(range(shown), hourlyRange(shown), shown.now, !!shown.day || shown.span === "day");
+      } catch {
+        return null;
+      }
+    },
+  );
 
   const [opened, setOpened] = createSignal<string>();
   const [hosts, { refetch: retryHosts }] = createResource(
@@ -396,9 +403,25 @@ export function Usage() {
       </Show>
 
       <div class="seg usage-view" role="group" aria-label="Show traffic by">
-        <button classList={{ on: view() !== "countries" }} aria-pressed={view() !== "countries"} onClick={() => setView("apps")}>Apps</button>
+        <button classList={{ on: view() === "apps" }} aria-pressed={view() === "apps"} onClick={() => setView("apps")}>Apps</button>
         <button classList={{ on: view() === "countries" }} aria-pressed={view() === "countries"} onClick={() => setView("countries")}>Countries</button>
+        <button classList={{ on: view() === "summary" }} aria-pressed={view() === "summary"} onClick={() => setView("summary")}>Summary</button>
       </div>
+      <Show when={view() === "summary"}>
+        <Show when={summary.latest} fallback={
+          <Show when={!summary.loading} fallback={<div role="status">Loading summary…</div>}>
+            <div class="tool-err" role="alert">
+              Couldn't load the summary. <button class="btn" onClick={() => setRetries((n) => n + 1)}>Retry</button>
+            </div>
+          </Show>
+        }>
+          {(shown) => (
+            <div classList={{ "usage-stale": summary.loading }} aria-busy={summary.loading}>
+              <UsageSummary data={shown()} />
+            </div>
+          )}
+        </Show>
+      </Show>
       <Show when={view() === "countries"}>
         <Show when={destinations()} fallback={
           <Show when={!places.loading} fallback={<div role="status">Loading countries…</div>}>
@@ -414,7 +437,7 @@ export function Usage() {
           )}
         </Show>
       </Show>
-      <Show when={view() !== "countries"}>
+      <Show when={view() === "apps"}>
       <Show
         when={list().length > 0}
         fallback={

@@ -96,7 +96,7 @@ export function dayLabel(day: string, now: number): string {
   return window ? new Date(window[0]).toLocaleDateString([], { month: "short", day: "numeric" }) : day;
 }
 
-const time = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+export const time = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 // a rule's last block can be years back
 const date = (at: number) => {
   const day = new Date(at);

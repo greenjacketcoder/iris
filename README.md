@@ -297,8 +297,10 @@ the mode is Ask or Lockdown, blocking comes back then.
   Enter, to see which apps were active then, the hosts they talked to and any
   alerts. Pick today, yesterday or any day of the last 45 days.
 - **Usage**: how much each app sent and received, per adapter and per host,
-  with CSV export and an optional data-plan warning. The summary shows which
-  apps led uploads and downloads for the selected period. **Compare** shows
+  with CSV export and an optional data-plan warning. The tiles show which
+  apps led uploads and downloads for the selected period. Choose **Summary** for
+  a chart by hour or day, the busiest hour or day, the top site and country, new
+  apps and the number of alerts. **Compare** shows
   today against yesterday through the same local time, or the last week
   against the previous week. Month compares the latest 15 days with the
   preceding 15 because Iris retains 45 days. Gaps in monitoring can affect
