@@ -207,7 +207,7 @@ pub enum EngineCmd {
     ListAlertsBetween(u64, u64),
     GetHostHistory(String),
     GetPlaceUsage(u64, u64),
-    HostNames(Vec<std::net::IpAddr>),
+    HostNames(Vec<(Option<iris_core::AppId>, std::net::IpAddr)>),
 }
 pub struct Command {
     cmd: EngineCmd,
@@ -554,9 +554,10 @@ pub async fn host_addresses(host: String) -> Result<Vec<String>, String> {
     }
 }
 
-/// the name iris saw each address looked up as, from the engine's DNS log
-pub async fn host_names(addrs: Vec<std::net::IpAddr>) -> Result<Vec<Option<String>>, String> {
-    match dispatch(EngineCmd::HostNames(addrs)).await? {
+/// the name iris saw each address looked up as, by the app given if it asked
+/// itself, from the engine's DNS log
+pub async fn host_names(asked: Vec<(Option<iris_core::AppId>, std::net::IpAddr)>) -> Result<Vec<Option<String>>, String> {
+    match dispatch(EngineCmd::HostNames(asked)).await? {
         Reply::HostNames(names) => Ok(names),
         Reply::Error(error) => Err(error),
         _ => Err("unexpected reply".into()),
@@ -1137,7 +1138,7 @@ async fn session(app: &AppHandle, rx: &mut mpsc::Receiver<Command>) -> anyhow::R
                     EngineCmd::GetPlaceUsage(from_ms, to_ms) => ClientMessage::GetPlaceUsage { req, from_ms, to_ms },
                     EngineCmd::GetHostHistory(path) =>
                         ClientMessage::GetHostHistory { req, app: iris_core::AppId::from_path(&path) },
-                    EngineCmd::HostNames(addrs) => ClientMessage::HostNames { req, addrs },
+                    EngineCmd::HostNames(asked) => ClientMessage::HostNames { req, asked },
                 };
                 pending.insert(req, command.resp);
                 if let Err(e) = transport::write_frame(&mut send, &msg).await {

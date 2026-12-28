@@ -450,7 +450,7 @@ mod tests {
     #[test]
     fn host_names_and_the_new_watchers_survive_a_binary_frame() {
         use crate::message::Reply;
-        let asked = ClientMessage::HostNames { req: 4, addrs: vec!["192.0.2.7".parse().unwrap()] };
+        let asked = ClientMessage::HostNames { req: 4, asked: vec![(Some(iris_core::AppId::from_path("c:/a.exe")), "192.0.2.7".parse().unwrap()), (None, "::1".parse().unwrap())] };
         let mut buffer = Vec::new();
         write_frame(&mut buffer, &asked).unwrap();
         assert_eq!(read_frame::<_, ClientMessage>(&mut Cursor::new(buffer)).unwrap(), Some(asked));
