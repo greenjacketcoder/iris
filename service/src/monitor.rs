@@ -147,9 +147,12 @@ fn start_pending_publisher(
                 if let Some(alert) = follow_update(&rules, &store, app, now_ms()) {
                     engine.publish(ServerMessage::Alert(alert));
                 }
-                // a block that came along answers what it covers; the rest still asks
+            }
+            if batch.iter().any(|conn| conn.app.versioned().is_some()) {
+                // a block that came along answers what it covers, also what was
+                // held just before it took. the rest still asks
                 let rules = rules.lock().unwrap_or_else(|error| error.into_inner());
-                batch.retain(|conn| conn.app != *app || !rules.blocks(app, conn.direction, &conn.remote));
+                batch.retain(|conn| !rules.blocks(&conn.app, conn.direction, &conn.remote));
             }
             publish_pending(batch, &store, &engine, &mut last_notified);
         }
@@ -393,20 +396,21 @@ mod tests {
 
         // an update of an app blocked outbound is asked about only for the rest
         let updated = AppId::from_path(r"C:\chat\1.1\chat.exe");
-        for (version, direction) in [("1.1", Direction::Outbound), ("1.2", Direction::Inbound)] {
+        let hold = |version: &str, direction| {
             let app = AppId::from_path(&format!(r"C:\chat\{version}\chat.exe"));
             let remote = Endpoint { addr: "203.0.113.7".parse().unwrap(), port: 443, protocol: Protocol::Tcp };
             send.send(crate::platform::PendingConnection { app, remote, direction, filter_id: 0 }).unwrap();
-        }
-        let mut next = || runtime.block_on(async { tokio::time::timeout(Duration::from_secs(5), events.recv()).await.unwrap().unwrap() });
-        let kinds: Vec<AlertKind> = (0..3)
-            .map(|_| match next().as_ref() {
-                ServerMessage::Alert(alert) => alert.kind.clone(),
-                other => panic!("unexpected {other:?}"),
-            })
-            .collect();
-        assert_eq!(kinds.iter().filter(|kind| matches!(kind, AlertKind::Plugin { .. })).count(), 2, "{kinds:?}");
-        assert!(kinds.iter().any(|kind| matches!(kind, AlertKind::NewApp { direction: Some(Direction::Inbound), .. })));
+        };
+        let mut next = || match runtime.block_on(async { tokio::time::timeout(Duration::from_secs(5), events.recv()).await.unwrap().unwrap() }).as_ref() {
+            ServerMessage::Alert(alert) => alert.kind.clone(),
+            other => panic!("unexpected {other:?}"),
+        };
+        hold("1.1", Direction::Outbound);
+        assert!(matches!(next(), AlertKind::Plugin { .. }));
+        hold("1.1", Direction::Outbound); // held before the block took, read after it
+        hold("1.2", Direction::Inbound);
+        assert!(matches!(next(), AlertKind::Plugin { .. }));
+        assert!(matches!(next(), AlertKind::NewApp { direction: Some(Direction::Inbound), .. }));
         assert!(rules.lock().unwrap().list().iter().any(|stored| stored.rule.app == updated));
         assert_eq!(store.lock().unwrap().list_prompt_alerts().len(), 2, "the first app's and the inbound one");
         std::fs::remove_dir_all(&dir).unwrap();

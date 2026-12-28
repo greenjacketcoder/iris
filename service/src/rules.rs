@@ -895,7 +895,8 @@ impl RuleStore {
         let (shape, version) = app.versioned()?;
         let version_of = |other: &AppId| other.versioned().filter(|(other, _)| *other == shape).map(|(_, version)| version);
         let ruled = || self.rules.iter().map(|stored| &stored.rule.app);
-        if ruled().any(|ruled| ruled == app) {
+        // the user ruled on it already. a timed block iris made is no such ruling
+        if self.rules.iter().any(|stored| stored.rule.app == *app && !stored.rule.made_by_iris()) {
             return None;
         }
         let versions = known.iter().chain(ruled()).filter_map(|other| Some((version_of(other)?, other)));
@@ -909,14 +910,17 @@ impl RuleStore {
             .collect();
         let copied = !copies.is_empty();
         for rule in copies {
-            // the deferred retry keeps trying one that does not take now
-            let filter_ids = match rule.applies_in(self.active.as_deref()).then(|| self.apply_rule(&rule)) {
-                Some(Ok(ids)) => ids,
-                Some(Err(error)) => {
+            let filter_ids = if let Some(timed) = self.rules.iter().position(|stored| stored.rule.same_slot(&rule)) {
+                // iris isolated it before it got here: the same filters now stay for good
+                self.rules.remove(timed).filter_ids
+            } else if rule.applies_in(self.active.as_deref()) {
+                self.apply_rule(&rule).unwrap_or_else(|error| {
+                    // the deferred retry keeps trying it
                     tracing::warn!(app = %app.0, "a block copied to an updated app is deferred: {error}");
                     Vec::new()
-                }
-                None => Vec::new(),
+                })
+            } else {
+                Vec::new()
             };
             self.rules.push(StoredRule { id: self.next_id, rule, filter_ids, enabled: true, blocked: None, overridden: None });
             self.next_id += 1;
@@ -1364,6 +1368,22 @@ pub(crate) mod tests {
         store.block_for_quota(&old, u64::MAX);
         assert_eq!(store.follow_update(&new, &[]), None);
         assert!(store.list().iter().all(|stored| stored.rule.app == old));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_followed_block_outlasts_an_isolation_that_came_first() {
+        let dir = scratch("follow-update-isolated");
+        let mut store = open(&dir);
+        let [old, new] = ["1.0", "1.1"].map(|n| AppId::from_path(&format!(r"C:\apps\{n}\sync.exe")));
+        store.add(Rule::block_outbound(old)).unwrap();
+        crate::respond::isolate(&mut store, &new, 1_000).unwrap();
+        assert_eq!(store.follow_update(&new, &[]), Some(true));
+        assert_eq!(live(&store).len(), 3, "the outbound copy took over the isolation's filter");
+        store.expire(u64::MAX).unwrap();
+        let left: Vec<Rule> = store.list().into_iter().map(|stored| stored.rule).filter(|rule| rule.app == new).collect();
+        assert_eq!(left, [Rule::block_outbound(new)]);
+        assert_eq!(live(&store).len(), 2);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -249,9 +249,9 @@ the mode is Ask or Lockdown, blocking comes back then.
   `app-1.3`. Iris then copies the block rules of the version before it to the new
   one, adds it to the same app groups and tells you. It does this when the new
   version first connects, so about a second of traffic can get through in Notify
-  mode. A paused block is not copied, and neither are allow rules: a folder's name
-  does not prove who made the program in it. In Ask mode the new version still
-  asks about whatever no block covers.
+  mode. Paused blocks, quotas and speed limits stay with the old version, and so do
+  allow rules: a folder's name does not prove who made the program in it. In Ask
+  mode the new version still asks about whatever no block covers.
 - **App groups**: name a few apps in Protect, then block, allow or open them
   together. It does what the Internet switch does for one app, after a list of
   every rule it will touch, and changes all of them or none. An app added to a
