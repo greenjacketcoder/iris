@@ -18,6 +18,8 @@ const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const now = new Date(2026, 11, 25, 15, 30).getTime();
 const at = (day: number, hour = 0, minute = 0) => new Date(2026, 11, day, hour, minute).getTime();
+// a week starts on the hour, as hosts and countries are saved by the hour
+const weekStart = at(18, 15);
 const root = document.createElement("div");
 let dispose: () => void;
 
@@ -120,7 +122,7 @@ describe("Summary bars", () => {
 describe("Usage summary", () => {
   it("sums a week by local day and counts only what the week holds", async () => {
     traffic = [
-      { at: now - 7 * DAY - 60_000, sent: 0, recv: 90_000 },
+      { at: weekStart - 60_000, sent: 0, recv: 90_000 },
       { at: at(18, 23, 59), sent: 1, recv: 2 },
       // the two ends of one local day, whatever the UTC day
       { at: at(22), sent: 100, recv: 400 },
@@ -136,28 +138,31 @@ describe("Usage summary", () => {
     ];
     places = [
       { place: "Private network", app: "/a", host: "files.example.net", bytes: { sent: 0, recv: 8_000 } },
+      // saved before Iris kept the place, so this says nothing about where it is
+      { place: null, app: "/a", host: "files.example.net", bytes: { sent: 0, recv: 1_000 } },
       { place: null, app: "/a", host: "192.0.2.7", bytes: { sent: 0, recv: 9_000 } },
       { place: "Japan", app: "/a", host: "www.example.org", bytes: { sent: 0, recv: 600 } },
       { place: "Canada", app: "/a", host: "cdn.example.com", bytes: { sent: 0, recv: 500 } },
       { place: "Canada", app: "", host: "", bytes: { sent: 100, recv: 300 } },
     ];
     apps = [
-      app("Old", now - 7 * DAY - 1),
-      app("One", now - 7 * DAY),
+      app("Old", weekStart - 1),
+      app("One", weekStart),
       app("Two", at(20)),
       app("Three", at(21)),
       app("Four", at(24)),
       app("Later", now),
     ];
-    alerts = [now - 7 * DAY - 1, now - 7 * DAY, at(20), now - 1, now];
+    alerts = [weekStart - 1, weekStart, at(20), now - 1, now];
     mount("week");
     await shown();
 
     expect(bars()).toHaveLength(8);
-    expect(bars()[0]).toBe(`${stamp(now - 7 * DAY)} to midnight: 2 B downloaded, 1 B uploaded`);
+    expect(bars()[0]).toBe(`${stamp(weekStart)} to midnight: 2 B downloaded, 1 B uploaded`);
     expect(bars()[1]).toBe(`${momentLabel(at(19), "day")}: 0 B downloaded, 0 B uploaded`);
     expect(bars()[4]).toBe(`${momentLabel(at(22), "day")}: 900 B downloaded, 124 B uploaded`);
     expect(asked("get_graph_usage").at(-1)).toEqual({ fromMs: at(25), toMs: now, granularity: "day" });
+    expect(asked("get_host_usage")).toEqual([{ path: null, fromMs: weekStart, toMs: now }]);
     expect(stat("Busiest day")).toEqual([momentLabel(at(22), "day"), "1.0 KiB"]);
     expect(stat("Top site")).toEqual(["cdn.example.com", "900 B"]);
     expect(stat("Top country")).toEqual(["Canada", "900 B"]);
@@ -207,6 +212,47 @@ describe("Usage summary", () => {
     await vi.waitFor(() => expect(stat("Alerts")).toEqual(["0", undefined]));
     pressed('[aria-label="period"]', "Month").click();
     await vi.waitFor(() => expect(stat("Alerts")).toEqual(["–", "Kept for 7 days"]));
+  });
+
+  it("says why there is no top site when addresses fill the engine's list", async () => {
+    hosts = Array.from({ length: 500 }, (_, i) => ({ app: "/a", host: `203.0.113.${i % 250}`, bytes: { sent: 0, recv: 900 } }));
+    mount("day");
+    await shown();
+    expect(stat("Top site")).toEqual(["–", "Too many hosts to tell"]);
+  });
+
+  it("asks for one thing at a time, so each has the engine's full time limit", async () => {
+    let [open, most] = [0, 0];
+    const own = ["get_graph_usage", "get_host_usage", "get_place_usage", "list_apps", "search_history", "retention"];
+    mount("month", "apps");
+    await vi.waitFor(() => expect(root.textContent).toContain("No history yet"));
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (!own.includes(command)) return answer(command, args);
+      most = Math.max(most, ++open);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      open--;
+      return answer(command, args);
+    });
+    pressed(".usage-view", "Summary").click();
+    await shown();
+    expect(most).toBe(1);
+  });
+
+  it.each([
+    ["another period is chosen", () => pressed('[aria-label="period"]', "Day").click()],
+    ["another view is chosen", () => pressed(".usage-view", "Apps").click()],
+    ["the tab is left", () => dispose()],
+  ])("stops asking about a month once %s", async (_, leave) => {
+    const held = Promise.withResolvers<unknown>();
+    const ofMonth = (args: unknown) => (args as { fromMs: number }).fromMs < at(25);
+    vi.mocked(invoke).mockImplementation(async (command, args) =>
+      command === "get_graph_usage" && ofMonth(args) ? held.promise : answer(command, args));
+    mount("month");
+    await vi.waitFor(() => expect(asked("get_graph_usage")).toHaveLength(1));
+    leave();
+    held.resolve([]);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(asked("get_graph_usage").filter(ofMonth)).toHaveLength(1);
   });
 
   it("asks for nothing while another view is shown", async () => {

@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createResource, createSignal, For, lazy, onMount, Show, Suspense } from "solid-js";
+import { createEffect, createMemo, createResource, createSignal, For, lazy, onCleanup, onMount, Show, Suspense } from "solid-js";
 import { appName, refreshKnownApps } from "../lib/apps";
 import { invoke, revealItemInDir } from "../lib/host";
 import { Icon } from "../components/Icon";
@@ -46,7 +46,9 @@ function since(span: Span, now = Date.now()): number {
     d.setHours(0, 0, 0, 0);
     return d.getTime();
   }
-  return now - (span === "week" ? 7 : 30) * 86_400_000;
+  // from a whole hour, as hosts and countries are saved by the hour
+  const start = now - (span === "week" ? 7 : 30) * 86_400_000;
+  return start - (start % BUCKET_MS.hour);
 }
 
 /// the day `days` after `day`; not in steps of 24 hours, which miss when the clocks change
@@ -77,8 +79,8 @@ function Comparison(props: Period & { sent: number; recv: number }) {
     // Only 45 days are retained, so compare the two halves of the 30-day view.
     const before = day ? range({ span, day: dayAfter(day, -1), now })
       : span === "day" ? { fromMs: since("day", +yesterday), toMs: +yesterday }
-      : span === "week" ? { fromMs: since("week", start), toMs: start }
-      : { fromMs: start, toMs: start + 15 * 86_400_000 };
+      : span === "week" ? { fromMs: 2 * start - now, toMs: start }
+      : { fromMs: start, toMs: Math.floor((start + now) / 2) };
     try {
       const rows = await invoke<AppTotal[]>("get_usage_totals", before);
       if (!rows.length) return null;
@@ -184,8 +186,10 @@ export function Usage() {
   const [summary] = createResource(
     () => view() === "summary" && period(),
     async (shown): Promise<Summary | null> => {
+      let replaced = false;
+      onCleanup(() => (replaced = true));
       try {
-        return await loadSummary(range(shown), hourlyRange(shown), shown.now, !!shown.day || shown.span === "day");
+        return await loadSummary(range(shown), hourlyRange(shown), shown.now, !!shown.day || shown.span === "day", () => replaced);
       } catch {
         return null;
       }

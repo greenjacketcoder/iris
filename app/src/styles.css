@@ -3168,7 +3168,6 @@ button.row.usage[aria-expanded="true"] {
   flex: 1;
   flex-direction: column;
   justify-content: flex-end;
-  max-width: 48px;
 }
 .usage-bar:hover {
   background: var(--surf3);
@@ -3183,6 +3182,9 @@ button.row.usage[aria-expanded="true"] {
 .usage-summary .tile .v {
   font-family: var(--ui);
   font-size: var(--fz-h);
+}
+.usage-summary .tile .v,
+.usage-summary .tile .sub {
   overflow-wrap: anywhere;
 }
 .usage-hosts {

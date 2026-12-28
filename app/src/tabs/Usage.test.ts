@@ -245,11 +245,15 @@ describe("Usage selection", () => {
     await vi.waitFor(() => expect(button.disabled).toBe(false));
     button.click();
     await vi.waitFor(() => expect(root.textContent).toContain("unchanged"));
+    const length = ({ fromMs, toMs }: { fromMs: number; toMs: number }) => toMs - fromMs;
+    expect(ranges[0].fromMs % 3_600_000).toBe(0);
     expect(ranges[1].toMs).toBe(ranges[0].fromMs);
-    expect(ranges[1].toMs - ranges[1].fromMs).toBe(7 * 86400000);
+    expect(length(ranges[1])).toBe(length(ranges[0]));
     root.querySelectorAll<HTMLButtonElement>(".seg button")[2].click();
     await vi.waitFor(() => expect(root.textContent).toContain("10 B less"));
-    expect(ranges.at(-1)!.toMs - ranges.at(-1)!.fromMs).toBe(15 * 86400000);
+    const [month, half] = ranges.slice(-2);
+    expect(half.fromMs).toBe(month.fromMs);
+    expect(length(half)).toBe(Math.floor(length(month) / 2));
   });
 
   it("separates upload and download leaders and retries a failed host lookup", async () => {
@@ -377,7 +381,7 @@ describe("Usage selection", () => {
     await vi.waitFor(() => expect(root.querySelector(".row.usage .name")?.textContent).toBe("recovered"));
     expect(root.textContent).toContain("Wi-Fi");
     expect(ranges).toHaveLength(2);
-    expect(ranges[1]).toEqual({ fromMs: 1_800_000_060_000 - 7 * 86_400_000, toMs: 1_800_000_060_000 });
+    expect(ranges[1]).toEqual({ fromMs: 1_800_000_000_000 - 7 * 86_400_000, toMs: 1_800_000_060_000 });
   });
 
   it("ignores an error that arrives after switching to an empty period", async () => {

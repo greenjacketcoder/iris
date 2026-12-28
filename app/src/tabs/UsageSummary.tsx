@@ -12,6 +12,7 @@ import { localScopes, type PlaceUsage } from "../lib/places";
 type Range = { fromMs: number; toMs: number };
 type Bar = ByteCounts & { from: number; to: number };
 type Top = { name: string; total: number };
+type Ask = typeof invoke;
 
 export interface Summary {
   hourly: boolean;
@@ -49,22 +50,21 @@ export function slots({ fromMs, toMs }: Range, hourly: boolean): Range[] {
   return out;
 }
 
-// the engine's own days are UTC days, so each bar is asked for by its exact
-// times. one at a time: the engine answers in turn, and others wait too
-async function loadBars(period: Range, hourly: boolean): Promise<Bar[]> {
+// the engine's own days are UTC days, so each bar is asked for by its exact times
+async function loadBars(ask: Ask, period: Range, hourly: boolean): Promise<Bar[]> {
   const bars: Bar[] = [];
   for (const slot of slots(period, hourly)) {
-    const buckets = await invoke<[number, number, number][]>("get_graph_usage", { ...slot, granularity: "day" });
+    const buckets = await ask<[number, number, number][]>("get_graph_usage", { ...slot, granularity: "day" });
     const sum = (key: 1 | 2) => buckets.reduce((all, bucket) => all + bucket[key], 0);
     bars.push({ from: slot.fromMs, to: slot.toMs, sent: sum(1), recv: sum(2) });
   }
   return bars;
 }
 
-async function countAlerts({ fromMs, toMs }: Range) {
+async function countAlerts(ask: Ask, { fromMs, toMs }: Range) {
   for (let count = 0; ; ) {
     const query = { text: "", kind: "alert", from_ms: fromMs, to_ms: toMs, offset: count, limit: ALERT_PAGE };
-    const page = await invoke<HistoryPage>("search_history", { query });
+    const page = await ask<HistoryPage>("search_history", { query });
     count += page.entries.length;
     if (!page.more || count >= ALERTS_MAX) return { count, more: page.more };
   }
@@ -78,19 +78,21 @@ function biggest(rows: { name: string; bytes: ByteCounts }[]): Top | undefined {
   return top;
 }
 
-/// `hours` is the period for history kept by the hour
-export async function loadSummary(period: Range, hours: Range, now: number, hourly: boolean): Promise<Summary> {
-  const [bars, hosts, places, apps, alerts, retention] = await Promise.all([
-    loadBars(period, hourly),
-    invoke<{ host: string; bytes: ByteCounts }[]>("get_host_usage", { path: null, ...hours }),
-    invoke<PlaceUsage[]>("get_place_usage", hours),
-    invoke<KnownApp[]>("list_apps"),
-    countAlerts(period),
-    getRetention(),
-  ]);
+/// `hours` is the period for history kept by the hour. nobody waits for the
+/// answer any more once `replaced` is true
+export async function loadSummary(period: Range, hours: Range, now: number, hourly: boolean, replaced: () => boolean): Promise<Summary> {
+  // one request at a time: the engine answers in turn, so more would only use up
+  // each other's time limit
+  const ask: Ask = (command, args) => replaced() ? Promise.reject(new Error("no longer shown")) : invoke(command, args);
+  const bars = await loadBars(ask, period, hourly);
+  const hosts = await ask<{ host: string; bytes: ByteCounts }[]>("get_host_usage", { path: null, ...hours });
+  const places = await ask<PlaceUsage[]>("get_place_usage", hours);
+  const apps = await ask<KnownApp[]>("list_apps");
+  const alerts = await countAlerts(ask, period);
+  const retention = await getRetention();
   const isLocal = ({ place }: PlaceUsage) => place !== null && place in localScopes;
   const inside = new Set(places.filter(isLocal).map((row) => row.host));
-  const outside = new Set(places.filter((row) => !isLocal(row)).map((row) => row.host));
+  const outside = new Set(places.filter((row) => row.place !== null && !isLocal(row)).map((row) => row.host));
   // an address is no site: before 0.7.2 downloads were saved under this PC's own
   const isSite = (host: string) => !isAddress(host) && (!inside.has(host) || outside.has(host));
   return {
@@ -106,7 +108,8 @@ export async function loadSummary(period: Range, hours: Range, now: number, hour
       .map((app) => app.name ?? fileName(app.app)),
     alerts: alerts.count,
     moreAlerts: alerts.more,
-    alertDays: period.fromMs < now - retention.days * BUCKET_MS.day ? retention.days : undefined,
+    // a week or month starts on the hour, so up to an hour before the days kept
+    alertDays: period.fromMs < now - retention.days * BUCKET_MS.day - BUCKET_MS.hour ? retention.days : undefined,
   };
 }
 
@@ -138,6 +141,11 @@ export function UsageSummary(props: { data: Summary }) {
     if (!moreAlerts && !alertDays) return alerts.toLocaleString();
     return alerts ? `At least ${alerts.toLocaleString()}` : "–";
   };
+  const siteNote = () => {
+    const { site, hostsCut } = props.data;
+    if (!site) return hostsCut ? "Too many hosts to tell" : undefined;
+    return `${hostsCut ? "At least " : ""}${bytes(site.total)}`;
+  };
   return (
     <div class="usage-summary">
       <Show when={busiest()} fallback={<div class="usage-hosts-empty">No traffic saved for this period</div>}>
@@ -165,11 +173,7 @@ export function UsageSummary(props: { data: Summary }) {
           value={busiest() ? label(busiest()!) : "–"}
           note={busiest() && bytes(total(busiest()!))}
         />
-        <Stat
-          label="Top site"
-          value={props.data.site?.name ?? "–"}
-          note={props.data.site && `${props.data.hostsCut ? "At least " : ""}${bytes(props.data.site.total)}`}
-        />
+        <Stat label="Top site" value={props.data.site?.name ?? "–"} note={siteNote()} />
         <Stat label="Top country" value={props.data.country?.name ?? "–"} note={props.data.country && bytes(props.data.country.total)} />
         <Stat label="New apps" value={props.data.newApps.length.toLocaleString()} note={names()} />
         <Stat label="Alerts" value={alerts()} note={props.data.alertDays ? `Kept for ${props.data.alertDays} days` : undefined} />
