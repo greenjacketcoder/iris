@@ -555,7 +555,7 @@ impl RuleStore {
     }
 
     /// point download caps at the capped apps' live connections, returning an
-    /// alert when they pause for an anti-cheat or resume after it
+    /// alert when they pause for an anti-cheat, resume after it or can't be set
     pub fn follow_flows(&mut self, apps: &[iris_core::AppSample]) -> Option<AlertKind> {
         self.caps.follow_flows(apps)
     }

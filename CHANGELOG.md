@@ -13,6 +13,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 - A download limit can be set without an upload limit. Iris used to say "could not set the cap:" and leave the app unlimited.
+- Iris raises an alert when it cannot set a saved speed limit at start, or the lower speed of a spent quota, for example because security software blocks the driver for download limits. The upload half now still holds. Before, only the engine log said so.
 - A connection shows the site its own app looked up. When two apps used different sites on the same address, Iris gave both the name looked up last, so History, Usage and new destination alerts could name a site the app never asked for.
 - Iris no longer repeats a regular check-ins alert each time the PC restarts or Iris updates, or for each address of the same site. An app gets one alert per site, or per address when Iris does not know its name, while that alert is in your history.
 - A traffic spike alert no longer counts traffic that programs on this PC send each other over localhost. Traffic to your local network and the internet still counts.
