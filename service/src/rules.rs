@@ -188,16 +188,23 @@ impl RuleStore {
         let network = current_network();
         let active = active_profile(&profiles.profiles, profiles.manual.as_deref(), network.as_ref())
             .map(|profile| profile.name.clone());
-        let mut rules = Vec::new();
         let now = now_ms();
-        let mut dropped = false;
+        let saved = persisted.len();
+        let mut lasting: Vec<Persisted> = Vec::with_capacity(saved);
         for p in persisted {
             // a session rule ends with the engine run that made it, and a timed
             // rule that ran out while the engine was down is simply gone
             if p.rule.lifetime == RuleLifetime::UntilRestart || p.rule.lifetime.expired(now) {
-                dropped = true;
                 continue;
             }
+            // an older file can spell one app's path two ways. the newer rule
+            // replaces the other, as in `add`
+            lasting.retain(|old| !old.rule.same_slot(&p.rule));
+            lasting.push(p);
+        }
+        let dropped = lasting.len() < saved;
+        let mut rules = Vec::new();
+        for p in lasting {
             let id = if p.id > 0 {
                 p.id
             } else {
@@ -1557,6 +1564,20 @@ pub(crate) mod tests {
         let saved: Vec<Persisted> =
             serde_json::from_str(&std::fs::read_to_string(dir.join("rules.json")).unwrap()).unwrap();
         assert_eq!(saved.len(), 1);
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn one_app_saved_in_two_spellings_keeps_only_the_newer_rule() {
+        let dir = scratch("two-spellings");
+        let path = r"C:\Apps\Sync.exe";
+        let from_plugin = Rule { app: AppId(path.into()), action: RuleAction::Block, ..rule(path) };
+        write_rules(&dir, &[(1, from_plugin), (2, rule(path))]);
+        let store = open(&dir);
+        let rules = store.list();
+        assert_eq!(rules.iter().map(|stored| stored.id).collect::<Vec<_>>(), [2]);
+        assert_eq!(live(&store), rules[0].filter_ids);
         drop(store);
         std::fs::remove_dir_all(&dir).unwrap();
     }
