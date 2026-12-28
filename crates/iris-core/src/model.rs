@@ -90,6 +90,30 @@ impl AppId {
             .filter(|s| !s.is_empty())
             .unwrap_or(&self.0)
     }
+
+    /// the path with each version in its folder names replaced by `*`, and those
+    /// versions' numbers in order: two versions of one app differ only in the
+    /// numbers. none without a version, which is numbers joined by dots
+    pub fn versioned(&self) -> Option<(String, Vec<u64>)> {
+        let (mut rest, file) = self.0.rsplit_once('\\')?;
+        let mut shape = String::new();
+        let mut version = Vec::new();
+        while let Some(start) = rest.find(|c: char| c.is_ascii_digit()) {
+            let (before, from) = rest.split_at(start);
+            let end = from.find(|c: char| !c.is_ascii_digit() && c != '.').unwrap_or(from.len());
+            let run = from[..end].trim_end_matches('.');
+            shape.push_str(before);
+            match run.split('.').map(str::parse).collect::<Result<Vec<u64>, _>>() {
+                Ok(numbers) if numbers.len() > 1 => {
+                    shape.push('*');
+                    version.extend(numbers);
+                }
+                _ => shape.push_str(run),
+            }
+            rest = &from[run.len()..];
+        }
+        (!version.is_empty()).then(|| (format!("{shape}{rest}\\{file}"), version))
+    }
 }
 
 /// an application retained in the durable Protect inventory
@@ -255,6 +279,22 @@ mod app_id_tests {
         let data = path.as_ptr();
         let id = AppId::from_owned_path(path);
         assert_eq!(id.as_str().as_ptr(), data);
+    }
+
+    #[test]
+    fn versions_of_an_app_share_a_shape_and_other_apps_do_not() {
+        let split = |path: &str| AppId::from_path(path).versioned();
+        let shape = |path: &str| split(path).unwrap().0;
+        assert_eq!(split(r"C:\chat\app-4.39.95\chat.exe"), Some((r"c:\chat\app-*\chat.exe".into(), vec![4, 39, 95])));
+        // the package's publisher is part of its folder name, so it still counts
+        let package = r"C:\Program Files\WindowsApps\Example.Chat_1.2.3.0_x64__2p2nqsd0c76g0\app\chat.exe";
+        assert_eq!(shape(package), r"c:\program files\windowsapps\example.chat_*_x64__2p2nqsd0c76g0\app\chat.exe");
+        assert_ne!(shape(package), shape(&package.replace("2p2nq", "8wekyb")));
+        assert!(split(r"C:\a\1.10\x.exe").unwrap().1 > split(r"C:\a\1.9\x.exe").unwrap().1, "compared as numbers");
+        // a version needs two numbers, in a folder's name
+        for path in [r"C:\tools\python312\python.exe", r"C:\Downloads\setup-1.2.3.exe", r"C:\a\v2.\x.exe", "System"] {
+            assert_eq!(split(path), None, "{path}");
+        }
     }
 
     #[test]

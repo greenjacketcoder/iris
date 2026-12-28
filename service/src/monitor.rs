@@ -9,7 +9,7 @@ use crate::plugins::registry::EnrichmentRegistry;
 use crate::rules::RuleStore;
 use crate::tracker::Tracker;
 use iris_core::enrich::ip_scope;
-use iris_core::{Aggregator, AlertKind, AppSample, EnrichTarget, FirewallMode, HostUsage, Severity, StatsTick};
+use iris_core::{Aggregator, Alert, AlertKind, AppId, AppSample, EnrichTarget, FirewallMode, HostUsage, Severity, StatsTick};
 use iris_ipc::ServerMessage;
 use iris_store::Store;
 use std::collections::HashSet;
@@ -130,16 +130,30 @@ where
 #[cfg(has_platform)]
 fn start_pending_publisher(
     pending: std::sync::mpsc::Receiver<crate::platform::PendingConnection>,
+    rules: Arc<Mutex<RuleStore>>,
     store: Arc<Mutex<Store>>,
     engine: Engine,
 ) -> io::Result<()> {
     respawn("iris-pending-publisher", move || {
         let mut last_notified = HashMap::new();
+        let mut met = HashSet::new();
         // drain whatever queued behind the first so a retry storm costs one
         // store lock per batch, not one per denied packet
         while let Ok(first) = pending.recv() {
-            let batch: Vec<_> = std::iter::once(first).chain(pending.try_iter()).collect();
+            let mut batch: Vec<_> = std::iter::once(first).chain(pending.try_iter()).collect();
             tracing::debug!(count = batch.len(), "received pending connections");
+            let unmet: Vec<AppId> = batch.iter().filter(|conn| met.insert(conn.app.clone())).map(|conn| conn.app.clone()).collect();
+            for app in unmet.iter().filter(|app| app.versioned().is_some()) {
+                if let Some(alert) = follow_update(&rules, &store, app, now_ms()) {
+                    engine.publish(ServerMessage::Alert(alert));
+                }
+            }
+            if batch.iter().any(|conn| conn.app.versioned().is_some()) {
+                // a block that came along answers what it covers, also what was
+                // held just before it took. the rest still asks
+                let rules = rules.lock().unwrap_or_else(|error| error.into_inner());
+                batch.retain(|conn| !rules.blocks(&conn.app, conn.direction, &conn.remote));
+            }
             publish_pending(batch, &store, &engine, &mut last_notified);
         }
     })
@@ -305,7 +319,7 @@ fn start_blocked_logger(
 #[cfg(all(test, has_platform))]
 mod tests {
     use super::*;
-    use iris_core::{AppId, Direction, Endpoint, Protocol};
+    use iris_core::{Direction, Endpoint, Protocol};
     use std::net::IpAddr;
 
     #[test]
@@ -351,7 +365,11 @@ mod tests {
         let mut events = engine.subscribe();
         let store = Arc::new(Mutex::new(Store::open_in_memory().unwrap()));
         let (send, pending) = std::sync::mpsc::channel();
-        start_pending_publisher(pending, store, engine).unwrap();
+        let dir = crate::rules::tests::scratch("pending-receiver");
+        let mut rules = crate::rules::tests::open(&dir);
+        rules.add(iris_core::Rule::block_outbound(AppId::from_path(r"C:\chat\1.0\chat.exe"))).unwrap();
+        let rules = Arc::new(Mutex::new(rules));
+        start_pending_publisher(pending, rules.clone(), store.clone(), engine).unwrap();
         send.send(crate::platform::PendingConnection {
             app: AppId::from_path("/usr/bin/receiver-example"),
             remote: Endpoint {
@@ -375,6 +393,27 @@ mod tests {
                 .unwrap()
         });
         assert!(matches!(alert.as_ref(), ServerMessage::Alert(_)));
+
+        // an update of an app blocked outbound is asked about only for the rest
+        let updated = AppId::from_path(r"C:\chat\1.1\chat.exe");
+        let hold = |version: &str, direction| {
+            let app = AppId::from_path(&format!(r"C:\chat\{version}\chat.exe"));
+            let remote = Endpoint { addr: "203.0.113.7".parse().unwrap(), port: 443, protocol: Protocol::Tcp };
+            send.send(crate::platform::PendingConnection { app, remote, direction, filter_id: 0 }).unwrap();
+        };
+        let mut next = || match runtime.block_on(async { tokio::time::timeout(Duration::from_secs(5), events.recv()).await.unwrap().unwrap() }).as_ref() {
+            ServerMessage::Alert(alert) => alert.kind.clone(),
+            other => panic!("unexpected {other:?}"),
+        };
+        hold("1.1", Direction::Outbound);
+        assert!(matches!(next(), AlertKind::Plugin { .. }));
+        hold("1.1", Direction::Outbound); // held before the block took, read after it
+        hold("1.2", Direction::Inbound);
+        assert!(matches!(next(), AlertKind::Plugin { .. }));
+        assert!(matches!(next(), AlertKind::NewApp { direction: Some(Direction::Inbound), .. }));
+        assert!(rules.lock().unwrap().list().iter().any(|stored| stored.rule.app == updated));
+        assert_eq!(store.lock().unwrap().list_prompt_alerts().len(), 2, "the first app's and the inbound one");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -644,7 +683,7 @@ pub fn spawn(
         .unwrap_or_else(|error| error.into_inner())
         .take_pending_receiver()
     {
-        if let Err(error) = start_pending_publisher(pending, store.clone(), engine.clone()) {
+        if let Err(error) = start_pending_publisher(pending, rules.clone(), store.clone(), engine.clone()) {
             tracing::error!("cannot start the pending publisher: {error}");
         }
     }
@@ -824,9 +863,14 @@ fn sample_forever(
         let suspicious = suspects.observe_tick(&tick, &heuristics);
         // answered before the store lock, which is never held while taking the rules
         let suspicious = if alerting { crate::respond::respond_all(&rules, suspicious, now) } else { Vec::new() };
+        let quiet = heuristics.quiet_localhost;
+        for app in unmet_versions(&store, &tick, quiet) {
+            if let Some(alert) = follow_update(&rules, &store, &app, now) {
+                engine.publish(ServerMessage::Alert(alert));
+            }
+        }
         {
             let mut store = store.lock().unwrap_or_else(|e| e.into_inner());
-            let quiet = heuristics.quiet_localhost;
             let fresh_apps = store.record_tick_with(&tick, |app| quiet && loopback_only(app));
             let host_usage = tracker.take_host_usage();
             if baseline_done {
@@ -991,6 +1035,39 @@ fn prune_history(store: &Mutex<Store>, now: u64) {
     }
 }
 
+/// online apps not seen before whose folder names a version, so that each may
+/// be an update. with localhost apps quiet, one counts once it reaches outside
+fn unmet_versions(store: &Mutex<Store>, tick: &StatsTick, quiet: bool) -> Vec<AppId> {
+    let store = store.lock().unwrap_or_else(|e| e.into_inner());
+    let counts = |app: &&AppSample| app.online && !(quiet && loopback_only(app));
+    let unmet = tick.apps.iter().filter(counts).map(|app| &app.app).filter(|app| !store.knows_app(app.as_str()));
+    unmet.filter(|app| app.versioned().is_some()).cloned().collect()
+}
+
+/// the first time `app` is seen, let the blocks of the version before it follow
+/// ([`RuleStore::follow_update`]) and return the alert that says so. an update
+/// with nothing blocked is noted without an alert when only an administrator can
+/// have put it there. any other app is left out of `store`, to be announced as new
+fn follow_update(rules: &Mutex<RuleStore>, store: &Mutex<Store>, app: &AppId, now: u64) -> Option<Alert> {
+    // both locks, rules first, so no one else announces the app in between
+    let mut rules = rules.lock().unwrap_or_else(|e| e.into_inner());
+    let store = store.lock().unwrap_or_else(|e| e.into_inner());
+    if store.knows_app(app.as_str()) {
+        return None;
+    }
+    let copied = rules.follow_update(app, &store.app_ids())?;
+    if copied || in_program_files(app) {
+        store.ensure_app(app.as_str(), None, now);
+    }
+    let message = format!("{} was updated into a new folder, so Iris copied its block rules there", app.file_name());
+    copied.then(|| store.insert_alert(&AlertKind::Plugin { source: "Iris".into(), message }, now))
+}
+
+fn in_program_files(app: &AppId) -> bool {
+    let mut roots = ["ProgramFiles", "ProgramFiles(x86)"].into_iter().filter_map(|name| std::env::var(name).ok());
+    roots.any(|root| app.as_str().starts_with(&format!("{}\\", root.to_lowercase())))
+}
+
 /// an app file that no longer exists, as after an update that moved it
 pub(crate) fn app_is_gone(path: &str) -> bool {
     let path = std::path::Path::new(path);
@@ -1079,9 +1156,10 @@ fn place_of(tick: &StatsTick, row: &HostUsage, country: impl Fn(IpAddr) -> Optio
 
 #[cfg(test)]
 mod localhost_tests {
-    use super::{is_loopback, loopback_only, place_of};
-    use iris_core::{AppId, AppSample, ByteCounts, Conn, ConnState, Direction, Endpoint, HostUsage, ProcSample, Protocol, StatsTick};
+    use super::{follow_update, is_loopback, loopback_only, place_of, unmet_versions};
+    use iris_core::{AlertKind, AppId, AppSample, ByteCounts, Conn, ConnState, Direction, Endpoint, HostUsage, ProcSample, Protocol, Rule, StatsTick};
     use iris_store::Store;
+    use std::sync::Mutex;
 
     fn app(conns: &[(&str, Direction)]) -> AppSample {
         AppSample {
@@ -1175,6 +1253,40 @@ mod localhost_tests {
             let row = HostUsage { app: AppId::from_path(path), host: "cdn.example".into(), bytes: ByteCounts::default() };
             assert_eq!(place_of(&tick, &row, |addr| Some(addr.to_string())).as_deref(), Some(expected), "{path}");
         }
+    }
+
+    #[test]
+    fn an_updated_app_keeps_its_block_and_is_new_only_outside_program_files() {
+        let dir = crate::rules::tests::scratch("first-seen-update");
+        let rules = Mutex::new(crate::rules::tests::open(&dir));
+        let store = Mutex::new(Store::open_in_memory().unwrap());
+        // the alert a first sighting raises, and whether the app is left to be announced as new
+        let meet = |path: &str| {
+            let sample = AppSample { app: AppId::from_path(path), ..app(&[("203.0.113.7", Direction::Outbound)]) };
+            let tick = tick(1_000, sample);
+            let unmet = unmet_versions(&store, &tick, true);
+            assert_eq!(unmet.len(), 1);
+            let alert = follow_update(&rules, &store, &unmet[0], 1_000);
+            let is_new = fresh(&mut store.lock().unwrap(), &tick, true) == 1;
+            assert!(unmet_versions(&store, &tick, true).is_empty(), "met once");
+            (alert.map(|alert| alert.kind), is_new)
+        };
+        let installed = |version: &str| format!(r"{}\chat\{version}\chat.exe", std::env::var("ProgramFiles").unwrap());
+        assert!(matches!(meet(&installed("1.0")), (None, true)));
+        assert!(matches!(meet(&installed("1.1")), (None, false)));
+        // anyone can make a folder elsewhere
+        assert!(matches!(meet(r"C:\Users\me\chat\1.0\chat.exe"), (None, true)));
+        assert!(matches!(meet(r"C:\Users\me\chat\1.1\chat.exe"), (None, true)));
+
+        rules.lock().unwrap().add(Rule::block_outbound(AppId::from_path(r"C:\Users\me\chat\1.1\chat.exe"))).unwrap();
+        let (Some(AlertKind::Plugin { message, .. }), false) = meet(r"C:\Users\me\chat\1.2\chat.exe") else { panic!("the block should follow") };
+        assert_eq!(message, "chat.exe was updated into a new folder, so Iris copied its block rules there");
+        assert_eq!(rules.lock().unwrap().list().len(), 2);
+
+        // a block left on another version is never passed over in silence
+        rules.lock().unwrap().add(Rule::block_outbound(AppId::from_path(&installed("1.0")))).unwrap();
+        assert!(matches!(meet(&installed("1.2")), (None, true)));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
