@@ -599,9 +599,9 @@ async fn handle(
                         let addresses = crate::platform::addresses_of(&engine.dns, &host);
                         reply(&mut send, req, Reply::HostAddresses(addresses)).await?;
                     }
-                    ClientMessage::HostNames { req, addrs } => {
+                    ClientMessage::HostNames { req, asked } => {
                         #[cfg(has_platform)]
-                        let names = crate::platform::names_of(&engine.dns, &addrs);
+                        let names = crate::platform::names_of(&engine.dns, &asked);
                         reply(&mut send, req, Reply::HostNames(names)).await?;
                     }
                     ClientMessage::ListAlerts { req, unacked_only } => {

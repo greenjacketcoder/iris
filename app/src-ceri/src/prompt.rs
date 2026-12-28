@@ -390,18 +390,18 @@ pub async fn prompt_cards() -> PromptCards {
 /// names for the decisions' addresses from the engine's DNS log; an address
 /// iris never saw looked up keeps showing as itself
 async fn decision_hosts(decisions: &[Alert]) -> std::collections::HashMap<i64, String> {
-    let asked: Vec<(i64, std::net::IpAddr)> = decisions
+    let (ids, asked): (Vec<i64>, Vec<_>) = decisions
         .iter()
         .filter_map(|alert| match &alert.kind {
-            iris_core::AlertKind::NewApp { remote: Some(remote), .. } => Some((alert.id, remote.addr)),
+            iris_core::AlertKind::NewApp { app, remote: Some(remote), .. } => Some((alert.id, (Some(app.clone()), remote.addr))),
             _ => None,
         })
-        .collect();
+        .unzip();
     if asked.is_empty() {
         return Default::default();
     }
-    let names = crate::ipc::host_names(asked.iter().map(|(_, addr)| *addr).collect()).await.unwrap_or_default();
-    asked.into_iter().zip(names).filter_map(|((id, _), name)| Some((id, name?))).collect()
+    let names = crate::ipc::host_names(asked).await.unwrap_or_default();
+    ids.into_iter().zip(names).filter_map(|(id, name)| Some((id, name?))).collect()
 }
 
 /// one card per app and direction, the newest: answering it decides what that

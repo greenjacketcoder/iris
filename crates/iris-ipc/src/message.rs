@@ -8,7 +8,7 @@ use std::net::IpAddr;
 
 /// bump when the wire shape changes incompatibly. the UI refuses to drive a
 /// service whose protocol differs, so a partial update never mismatches schemas.
-pub const PROTOCOL_VERSION: u32 = 30;
+pub const PROTOCOL_VERSION: u32 = 31;
 
 /// conditions that quietly undermine the engine, for the UI to surface
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -401,11 +401,12 @@ pub enum ClientMessage {
         req: u64,
         app: AppId,
     },
-    /// the host name each address was last looked up as, from the engine's
-    /// own DNS log; never a network lookup. read-only
+    /// the host name each address was looked up as, from the engine's own DNS
+    /// log; never a network lookup. the app's own lookup wins when one is
+    /// named, else the newest by any app. read-only
     HostNames {
         req: u64,
-        addrs: Vec<IpAddr>,
+        asked: Vec<(Option<AppId>, IpAddr)>,
     },
     /// delete the whole connection log. privileged like [`Self::SetRetention`]
     ClearConnectionLog {

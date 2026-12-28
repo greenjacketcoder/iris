@@ -13,7 +13,7 @@ name = "iris-engine"
 path = "src/main.rs"
 
 [build-dependencies]
-ceri-build = { git = "https://github.com/greenjacketcoder/ceri", rev = "97ab2bca5e9ae1b44403e5ee82114d5840880a00" }
+ceri-build = { git = "https://github.com/greenjacketcoder/ceri", rev = "0e16db0283d46d18d262cc41fd945185d1738ba4" }
 
 [dependencies]
 iris-core = { workspace = true }

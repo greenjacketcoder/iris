@@ -37,7 +37,7 @@ pub use adapters::AdapterMap;
 #[cfg(windows)]
 pub use conn::{kill_connection, ConnCounter};
 #[cfg(windows)]
-pub use dns::{addresses_of, names_of, new_map, DnsMap};
+pub use dns::{addresses_of, names_of, new_map, record_results, DnsMap};
 #[cfg(windows)]
 pub use egress::{AppPin, PluginNet};
 #[cfg(windows)]

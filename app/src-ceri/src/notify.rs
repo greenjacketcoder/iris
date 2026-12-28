@@ -250,9 +250,9 @@ fn new_app_line(
 }
 
 /// the address a card names, if any
-fn remote_of(alert: &Alert) -> Option<std::net::IpAddr> {
+fn remote_of(alert: &Alert) -> Option<(Option<iris_core::AppId>, std::net::IpAddr)> {
     match &alert.kind {
-        AlertKind::NewApp { remote: Some(remote), .. } | AlertKind::Blocked { remote, .. } => Some(remote.addr),
+        AlertKind::NewApp { app, remote: Some(remote), .. } | AlertKind::Blocked { app, remote } => Some((Some(app.clone()), remote.addr)),
         _ => None,
     }
 }
@@ -272,13 +272,13 @@ pub fn alert_toast(app: &ceri::AppHandle, alert: &Alert) {
         return;
     }
     mark_announced(alert.id);
-    let Some(addr) = remote_of(alert) else {
+    let Some(asked) = remote_of(alert) else {
         return present(app, alert, None);
     };
     // the name comes from the engine's own DNS log; nothing goes out
     let (app, alert) = (app.clone(), alert.clone());
     crate::runtime().spawn(async move {
-        let host = crate::ipc::host_names(vec![addr]).await.ok().and_then(|names| names.into_iter().next().flatten());
+        let host = crate::ipc::host_names(vec![asked]).await.ok().and_then(|names| names.into_iter().next().flatten());
         present(&app, &alert, host);
     });
 }
@@ -590,7 +590,7 @@ mod tests {
             new_app_line("Edge", Some(&remote), Some(Direction::Outbound), Some("updates.example")),
             "Edge is already connected to updates.example:443"
         );
-        assert_eq!(remote_of(&new_app(1, true)), Some(remote.addr));
+        assert_eq!(remote_of(&new_app(1, true)).map(|(_, addr)| addr), Some(remote.addr));
         assert_eq!(remote_of(&new_app(1, false)), None);
         assert_eq!(remote_of(&watch(1, WatchReason::DnsChanged)), None);
     }
