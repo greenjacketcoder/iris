@@ -325,9 +325,7 @@ IP or CIDR per line (with `#` comments) in `%ProgramData%\Iris\watchlist.txt`.
 
 </details>
 
-## What works and what does not
-
-Iris does not cover everything:
+## What Iris does not cover
 
 - **Other people who use this PC.** Anyone who signs in with their own Windows
   account can open Iris and see its history, including the sites every app
@@ -344,38 +342,6 @@ Iris does not cover everything:
   ([#84](https://github.com/greenjacketcoder/iris/pull/84)).
 - **Smart App Control.** Where this Windows 11 setting is on, Windows may refuse
   to run the setup, because it is not code-signed.
-
-<details>
-<summary><b>What has been tested, area by area</b></summary>
-
-| Area | Status |
-|---|---|
-| Windows upgrades | Tested 0.5.0 → 0.6.0 → 0.6.1 → 0.7.0 with existing rules, settings and history, and 0.7.0 → 0.7.1 → 0.7.2 test builds with existing settings and history. The rules file format is the same in both |
-| Offline map | Tested country selection, app filtering, switching views, both themes and resizing on Windows. Checked the revised projection at three window widths. The globe is tested in the installed app. |
-| Memory use | The installed app levelled off at about 86 MB in half an hour with the window open on Activity, and stayed below 145 MB in 12 minutes of changing tabs. In simulated runs it held about 91 MB over 24 hours, and stayed under 230 MB over 8 hours of constant tab switching. |
-| Firewall | Tested on Windows. Blocking and unblocking work, and a block survives a Windows restart and an upgrade while other apps stay online. |
-| Rule notes, conflict warnings and block counts | Tested in the installed app against the Windows firewall, including after an engine restart. Notes on rules from a plugin are only unit-tested |
-| Settings backup and app groups | Tested in the installed app against the Windows firewall: a group blocks, allows and opens its apps, and a restore brings back or removes the same rules and groups. Failures forced at each step are only unit-tested |
-| Past days and traffic by country in Usage | Tested in the installed app: stepping to and typing a past day, the globe, and a download counted for the right site and country over IPv4. The upgrade of saved history is only unit-tested |
-| DNS and DHCP in Ask mode | Tested on Windows 11: name lookup and address renewal work in Ask mode while another program on the DNS port is held. Not yet run on Windows 10 |
-| Activity and Usage | Process details, signature checks, connection rankings and period comparisons tested on Windows. The new process details opened in the installed app; script names are only unit-tested |
-| Threat feeds | Tested on Windows with a controlled address: blocking, exceptions, logging and range export work, and a failed download keeps the existing blocks. Entries touching private, Tailscale, loopback or multicast space are refused |
-| Domain feeds | Tested on Windows with a controlled domain. Alert only, no blocking. URLhaus is import-only: abuse.ch exports need a personal Auth-Key since October 2026 |
-| Suspicious behaviour | Runs on live traffic. The random-looking name check stays quiet about most hyphenated and abbreviated host names. It can still flag an ordinary one, or miss a made-up one |
-| Unusual traffic | **Built, no alert seen in real use yet.** Each app needs about two weeks of history first. Tuned on simulated traffic, so real false alarms may differ |
-| Alert triage, feed lookup, range export | Tested on Windows, including isolating an app from its alert |
-| History search, retention, alert CSV, diagnostics | Search, alert CSV and diagnostics tested on Windows. Pruning is tested on a temporary database file |
-| Connection log, traffic search | Tested in the installed app. Search limits and pruning are tested on temporary database files |
-| DNS and proxy change alerts | Tested on Windows, including the proxy alert over Remote Desktop |
-| Do Not Disturb | Tested on Windows: alert cards stay hidden while it is on. Ask mode's Allow and Block cards still show |
-| Restore internet | Tested on Windows, including right after an engine crash |
-| DNS log | Tested on Windows: lookups are matched to the app that asked, including one that exited at once |
-| Updates | Manual only: Check for updates opens the Releases page |
-
-</details>
-
-The latest test record is [0.7.2](tests/validation-0.7.2.md). To repeat the
-checks, see the [Windows test instructions](tests/live-windows.md).
 
 ## Privacy
 
