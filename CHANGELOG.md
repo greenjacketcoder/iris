@@ -10,6 +10,7 @@ All notable changes to this project are documented here. The format follows
 - The IP-to-country data is from December 2026. It was from July. Traffic already saved keeps the country it had.
 - A regular check-ins alert names the site the app contacts, when Iris knows it, and gives longer intervals in minutes.
 - A traffic spike alert says how much the app usually moves in a busy minute, instead of how many times more this was.
+- An app that already uses 10 or more sites, such as a browser, no longer raises a new destination alert for each new one. Apps that use only a few sites still do.
 
 ### Fixed
 - A connection shows the site its own app looked up. When two apps used different sites on the same address, Iris gave both the name looked up last, so History, Usage and new destination alerts could name a site the app never asked for.
