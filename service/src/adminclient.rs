@@ -310,140 +310,60 @@ async fn request(
 #[cfg(test)]
 mod tests {
     use super::{build_op, ClientMessage, FLAGS};
+    use iris_core::{AppId, FeedKind, Heuristics, QuotaAction, QuotaLimit, QuotaPeriod, Retention};
+
+    fn op(args: &[&str]) -> anyhow::Result<ClientMessage> {
+        build_op(&args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>())
+    }
 
     #[test]
     fn every_routed_flag_is_one_build_op_knows() {
-        for flag in FLAGS {
-            if let Err(error) = build_op(&[flag.to_string()]) {
-                assert_ne!(error.to_string(), "unknown rule command", "{flag}");
-            }
+        let unknown = |flag: &str| op(&[flag]).is_err_and(|error| error.to_string() == "unknown rule command");
+        assert!(unknown("--console") && !FLAGS.contains(&"--console"));
+        // only these do anything without being told what
+        let alone = ["--grant-rules", "--feed-refresh", "--clear-connection-log"];
+        for &flag in FLAGS {
+            assert!(!unknown(flag), "{flag}");
+            assert_eq!(op(&[flag]).is_ok(), alone.contains(&flag), "{flag}");
         }
     }
 
     #[test]
-    fn an_unlisted_flag_is_refused() {
-        assert!(!FLAGS.contains(&"--console"));
-        let error = build_op(&["--nope".to_string()]).err().unwrap();
-        assert_eq!(error.to_string(), "unknown rule command");
-    }
-
-    #[test]
-    fn a_restore_needs_the_id_of_a_preview() {
-        let args = |id: &str| ["--restore-backup", id].map(String::from);
-        assert!(matches!(build_op(&args("1900000000000")), Ok(ClientMessage::RestoreBackup { id: 1_900_000_000_000, .. })));
-        assert!(build_op(&args("C:\\backup.json")).is_err());
-    }
-
-    #[test]
-    fn a_json_quota_reaches_the_parser() {
-        let args = ["--quota", "C:\\a b\\app.exe", r#"{"period":"day","bytes":1,"reset_day":1}"#]
-            .map(String::from);
-        assert!(build_op(&args).is_ok());
-        let slow = r#"{"period":"day","bytes":1,"reset_day":1,"action":{"throttle":{"bytes_per_sec":2048}}}"#;
-        match build_op(&["--quota", "C:\\app.exe", slow].map(String::from)) {
-            Ok(iris_ipc::message::ClientMessage::SetQuota { limit: Some(limit), .. }) => {
-                assert_eq!(limit.action, iris_core::QuotaAction::Throttle { bytes_per_sec: 2048 });
-            }
-            _ => panic!("expected a throttle quota"),
+    fn a_flag_carries_what_the_user_chose_or_is_refused() {
+        let sends = |args: &[&str], message: ClientMessage| assert_eq!(op(args).unwrap(), message, "{args:?}");
+        sends(&["--restore-backup", "1900000000000"], ClientMessage::RestoreBackup { req: 1, id: 1_900_000_000_000 });
+        let (app, slow) = (r"C:\a b\app.exe", r#"{"period":"day","bytes":1,"reset_day":1,"action":{"throttle":{"bytes_per_sec":2048}}}"#);
+        let limit = QuotaLimit { period: QuotaPeriod::Day, bytes: 1, reset_day: 1, action: QuotaAction::Throttle { bytes_per_sec: 2048 } };
+        sends(&["--quota", app, slow], ClientMessage::SetQuota { req: 1, app: Some(AppId::from_path(app)), limit: Some(limit) });
+        let caps = ["enrich:endpoint", "ui:panel"].map(String::from).to_vec();
+        sends(&["--plugin-grant", "geo", "enrich:endpoint,ui:panel", ""], ClientMessage::GrantPlugin { req: 1, id: "geo".into(), caps, egress: Vec::new() });
+        for (verb, blocked) in [("add", true), ("remove", false)] {
+            sends(&["--address-block", verb, "198.51.100.7"], ClientMessage::SetAddressBlock { req: 1, entry: "198.51.100.7".into(), blocked });
         }
-    }
+        let heuristics = Heuristics { beaconing: false, ..Heuristics::default() };
+        sends(&["--heuristics-json", r#"{"beaconing":false}"#], ClientMessage::SetHeuristics { req: 1, heuristics });
+        let url = "https://lists.example.com/x.txt";
+        sends(&["--feed-custom", "add", "domain", url], ClientMessage::AddCustomFeed { req: 1, url: url.into(), kind: FeedKind::Domain });
+        sends(&["--feed-custom", "remove", "custom-1"], ClientMessage::RemoveCustomFeed { req: 1, id: "custom-1".into() });
+        // a note may look like a flag, and leaving it out clears it
+        let note = "--uninstall it later";
+        sends(&["--rule-note", "7", note], ClientMessage::SetRuleNote { req: 1, id: 7, note: Some(note.into()) });
+        sends(&["--rule-note", "7"], ClientMessage::SetRuleNote { req: 1, id: 7, note: None });
+        let retention = Retention { days: 30, max_db_mb: 200, log_connections: false };
+        sends(&["--retention", "30", "200", "false"], ClientMessage::SetRetention { req: 1, retention });
+        sends(&["--clear-connection-log"], ClientMessage::ClearConnectionLog { req: 1 });
 
-    #[test]
-    fn a_plugin_grant_splits_its_lists() {
-        let args = ["--plugin-grant", "geo", "enrich:endpoint,ui:panel", ""].map(String::from);
-        match build_op(&args) {
-            Ok(iris_ipc::message::ClientMessage::GrantPlugin { id, caps, egress, .. }) => {
-                assert_eq!(id, "geo");
-                assert_eq!(caps, ["enrich:endpoint", "ui:panel"]);
-                assert!(egress.is_empty());
-            }
-            _ => panic!("expected a plugin grant"),
+        for args in [
+            &["--restore-backup", r"C:\backup.json"][..],
+            &["--address-block", "drop", "198.51.100.7"],
+            &["--address-block", "add"],
+            &["--heuristics-json", "off"],
+            &["--feed-custom", "add", "files", url],
+            &["--feed-custom", "add", "ip"],
+            &["--retention", "30", "200"],
+            &["--retention", "-1", "200", "true"],
+        ] {
+            assert!(op(args).is_err(), "{args:?}");
         }
-    }
-
-    #[test]
-    fn an_address_block_travels_with_its_verb() {
-        let args = ["--address-block", "add", "198.51.100.7"].map(String::from);
-        assert!(matches!(
-            build_op(&args),
-            Ok(iris_ipc::message::ClientMessage::SetAddressBlock { blocked: true, ref entry, .. }) if entry == "198.51.100.7"
-        ));
-        assert!(build_op(&["--address-block", "drop", "198.51.100.7"].map(String::from)).is_err());
-        assert!(build_op(&["--address-block", "add"].map(String::from)).is_err());
-    }
-
-    #[test]
-    fn heuristics_travel_as_json() {
-        let args = ["--heuristics-json", r#"{"beaconing":false}"#].map(String::from);
-        match build_op(&args) {
-            Ok(iris_ipc::message::ClientMessage::SetHeuristics { heuristics, .. }) => {
-                assert!(!heuristics.beaconing && heuristics.bad_port);
-            }
-            _ => panic!("expected heuristics"),
-        }
-        assert!(build_op(&["--heuristics-json", "off"].map(String::from)).is_err());
-    }
-
-    #[test]
-    fn a_custom_feed_flag_carries_its_kind_and_url_or_id() {
-        use iris_ipc::message::ClientMessage;
-        let add = ["--feed-custom", "add", "domain", "https://lists.example.com/x.txt"].map(String::from);
-        match build_op(&add) {
-            Ok(ClientMessage::AddCustomFeed { url, kind, .. }) => {
-                assert_eq!((url.as_str(), kind), ("https://lists.example.com/x.txt", iris_core::FeedKind::Domain));
-            }
-            _ => panic!("expected a custom feed"),
-        }
-        assert!(matches!(
-            build_op(&["--feed-custom", "remove", "custom-1"].map(String::from)),
-            Ok(ClientMessage::RemoveCustomFeed { .. })
-        ));
-        assert!(build_op(&["--feed-custom", "add", "files", "https://a.example.com/x"].map(String::from)).is_err());
-        assert!(build_op(&["--feed-custom", "add", "ip"].map(String::from)).is_err());
-        assert!(build_op(&["--feed-custom".to_string()]).is_err());
-        assert!(super::FLAGS.contains(&"--feed-custom"));
-    }
-
-    #[test]
-    fn a_rule_note_flag_carries_the_text_or_clears_it() {
-        use iris_ipc::message::ClientMessage;
-        let note_of = |args: &[&str]| match build_op(&args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>()) {
-            Ok(ClientMessage::SetRuleNote { id: 7, note, .. }) => note,
-            _ => panic!("expected a rule note"),
-        };
-        assert_eq!(note_of(&["--rule-note", "7", "--uninstall it later"]).as_deref(), Some("--uninstall it later"));
-        assert_eq!(note_of(&["--rule-note", "7"]), None);
-        // the store reads an empty note as none
-        assert_eq!(note_of(&["--rule-note", "7", ""]).as_deref(), Some(""));
-        assert!(build_op(&["--rule-note".to_string()]).is_err());
-        assert!(FLAGS.contains(&"--rule-note"));
-    }
-
-    #[test]
-    fn a_plugin_flag_needs_an_id() {
-        assert!(build_op(&["--plugin-grant".to_string()]).is_err());
-        assert!(build_op(&["--plugin-enable".to_string()]).is_err());
-    }
-
-    #[test]
-    fn retention_takes_days_a_size_and_the_connection_log_switch() {
-        use iris_ipc::message::ClientMessage;
-        let args = ["--retention", "30", "200", "false"].map(String::from);
-        assert!(matches!(
-            build_op(&args),
-            Ok(ClientMessage::SetRetention { retention: iris_core::Retention { days: 30, max_db_mb: 200, log_connections: false }, .. })
-        ));
-        for bad in [&["--retention", "30"][..], &["--retention", "30", "200"], &["--retention", "-1", "200", "true"]] {
-            assert!(build_op(&bad.iter().map(|arg| arg.to_string()).collect::<Vec<_>>()).is_err());
-        }
-        assert!(super::FLAGS.contains(&"--retention"));
-    }
-
-    #[test]
-    fn clearing_the_connection_log_reaches_the_engine() {
-        use iris_ipc::message::ClientMessage;
-        let clear = ["--clear-connection-log".to_string()];
-        assert!(matches!(build_op(&clear), Ok(ClientMessage::ClearConnectionLog { .. })));
-        assert!(super::FLAGS.contains(&"--clear-connection-log"));
     }
 }

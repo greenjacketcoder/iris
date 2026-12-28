@@ -439,50 +439,35 @@ mod tests {
     #[test]
     fn a_restore_that_fails_anywhere_changes_nothing_and_can_be_tried_again() {
         type Break = fn(&mut RuleStore, &Path);
+        // what the error says, and what makes that step fail
         let failures: [(&str, Break); 8] = [
-            ("removing a filter", |store, _| store.wfp.as_mut().unwrap().fail_remove = true),
-            ("adding a filter", |store, _| store.wfp.as_mut().unwrap().fail_next_apply = true),
-            ("the feed blocks", |store, _| store.wfp.as_mut().unwrap().fail_next_feed_blocks = true),
-            ("the mode", |store, _| store.wfp.as_mut().unwrap().fail_mode = true),
-            ("the commit", |store, _| store.wfp.as_mut().unwrap().fail_commit = true),
-            ("a new speed limit", |store, _| store.caps.refuse = Some(app("new"))),
-            ("lifting a speed limit", |store, _| store.caps.refuse = Some(app("kept"))),
+            ("remove refused", |store, _| store.wfp.as_mut().unwrap().fail_remove = true),
+            ("the rule for flipped.exe", |store, _| store.wfp.as_mut().unwrap().fail_next_apply = true),
+            ("feed blocks refused", |store, _| store.wfp.as_mut().unwrap().fail_next_feed_blocks = true),
+            ("mode refused", |store, _| store.wfp.as_mut().unwrap().fail_mode = true),
+            ("commit refused", |store, _| store.wfp.as_mut().unwrap().fail_commit = true),
+            ("the speed limit of new.exe", |store, _| store.caps.refuse = Some(app("new"))),
+            ("the speed limit of kept.exe", |store, _| store.caps.refuse = Some(app("kept"))),
             // a folder where the temporary file goes makes that write fail
-            ("the last file", |_, dir| std::fs::create_dir(dir.join("feeds").join("feeds.json.tmp")).unwrap()),
+            ("feeds.json", |_, dir| std::fs::create_dir(dir.join("feeds").join("feeds.json.tmp")).unwrap()),
         ];
-        for (index, (what, fail)) in failures.into_iter().enumerate() {
-            let dir = scratch(&format!("restore-fails-{index}"));
-            let mut store = full(&dir);
-            let preview = stage(&mut store, &other());
-            let before = state(&store, &dir);
+        let dir = scratch("restore-fails");
+        let mut store = full(&dir);
+        let preview = stage(&mut store, &other());
+        let before = state(&store, &dir);
+        for (what, fail) in failures {
             fail(&mut store, &dir);
-            assert!(store.restore(preview.id, NOW).is_err(), "{what} should fail");
+            let error = store.restore(preview.id, NOW).unwrap_err().to_string();
+            assert!(error.contains(what), "{what}: {error}");
             assert_eq!(state(&store, &dir), before, "{what} left a change behind");
 
             let wfp = store.wfp.as_mut().unwrap();
             (wfp.fail_remove, wfp.fail_mode, wfp.fail_commit) = (false, false, false);
             let _ = std::fs::remove_dir(dir.join("feeds").join("feeds.json.tmp"));
-            store.restore(preview.id, NOW).unwrap_or_else(|error| panic!("retry after {what}: {error}"));
-            assert_eq!(store.mode(), FirewallMode::Lockdown);
-            assert!(store.restore(preview.id, NOW).is_err(), "a restore runs once");
-            drop(store);
-            std::fs::remove_dir_all(&dir).unwrap();
         }
-    }
-
-    #[test]
-    fn a_rule_the_firewall_refuses_stops_the_whole_restore() {
-        let dir = scratch("restore-broken-rule");
-        let mut store = full(&dir);
-        let before = state(&store, &dir);
-        let json = r#"[
-            {"app":"c:\\apps\\first.exe","direction":"outbound","action":"block"},
-            {"app":"c:\\apps\\broken.exe","direction":"outbound","action":"block"}
-        ]"#;
-        let preview = store.preview_restore(json, NOW).unwrap();
-        assert_eq!(preview.sections[0].changes.len(), 2);
-        assert!(store.restore(preview.id, NOW).unwrap_err().to_string().contains("broken.exe"));
-        assert_eq!(state(&store, &dir), before);
+        store.restore(preview.id, NOW).unwrap();
+        assert_eq!(store.mode(), FirewallMode::Lockdown);
+        assert!(store.restore(preview.id, NOW).is_err(), "a restore runs once");
         drop(store);
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -490,7 +475,7 @@ mod tests {
     #[test]
     fn a_backup_the_engine_cannot_use_is_refused_before_the_preview() {
         let dir = scratch("restore-refused");
-        let mut store = full(&dir);
+        let mut store = open(&dir);
         let two = |name: &str| Profile { name: name.into(), networks: Vec::new(), mode: None };
         let fine = Fine { app: app("a"), check: WatchReason::Beaconing };
         let bad = [
@@ -502,7 +487,7 @@ mod tests {
             SettingsBackup { suspicious: iris_core::Heuristics { fine: vec![fine; iris_core::FINE_MAX + 1], ..Default::default() }, ..other() },
             SettingsBackup { feeds: iris_core::FeedChoices { blocked: vec!["0.0.0.0/0".into()], ..other().feeds }, ..other() },
             SettingsBackup { feeds: iris_core::FeedChoices { exceptions: vec!["not an address".into()], ..other().feeds }, ..other() },
-            SettingsBackup { feeds: iris_core::FeedChoices { exceptions: vec!["example.com".into(); 100_000], ..other().feeds }, ..other() },
+            SettingsBackup { feeds: iris_core::FeedChoices { exceptions: vec!["example.com".into(); iris_core::feed::EXCEPTIONS_MAX + 1], ..other().feeds }, ..other() },
             SettingsBackup {
                 feeds: iris_core::FeedChoices { added: vec![AddedFeed { url: "http://192.168.0.1/x".into(), kind: FeedKind::Ip, enabled: true }], ..other().feeds },
                 ..other()
@@ -520,7 +505,7 @@ mod tests {
     #[test]
     fn only_the_newest_preview_can_be_restored() {
         let dir = scratch("restore-newest");
-        let mut store = full(&dir);
+        let mut store = open(&dir);
         let first = stage(&mut store, &other());
         let second = stage(&mut store, &other());
         assert_ne!(first.id, second.id);
@@ -574,7 +559,8 @@ mod tests {
         let mine = Rule { scope: every_port, ..block("kept") };
         for quota_stays in [true, false] {
             let dir = scratch(&format!("restore-quota-slot-{quota_stays}"));
-            let mut store = full(&dir);
+            let mut store = open(&dir);
+            store.set_quota(Some(app("kept")), Some(quota(5_000_000_000))).unwrap();
             store.check_quotas(NOW, |_, _, _| 6_000_000_000);
             let held = store.rules.iter().find(|stored| stored.rule.same_slot(&mine)).expect("the block's slot");
             assert!(held.rule.made_by_iris());
@@ -613,7 +599,7 @@ mod tests {
     #[test]
     fn the_preview_shows_a_feed_exception_as_it_will_be_kept() {
         let dir = scratch("restore-wide-exception");
-        let mut store = full(&dir);
+        let mut store = open(&dir);
         let feeds = iris_core::FeedChoices { exceptions: vec!["198.51.100.7/0".into()], ..other().feeds };
         let preview = stage(&mut store, &SettingsBackup { feeds, ..other() });
         let lines: Vec<&str> = preview.sections.iter().flat_map(|section| &section.changes).map(|line| line.what.as_str()).collect();

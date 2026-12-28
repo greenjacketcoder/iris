@@ -157,10 +157,6 @@ mod tests {
         .to_vec();
         let line = format!("iris-engine.exe {}", join_windows(&args).unwrap());
         assert_eq!(parse(&line)[1..], args[..]);
-    }
-
-    #[test]
-    fn a_nul_is_refused() {
-        assert!(join_windows(&["a\0b".to_string()]).is_err());
+        assert!(join_windows(&["a\0b".to_string()]).is_err(), "a nul would cut the line short");
     }
 }

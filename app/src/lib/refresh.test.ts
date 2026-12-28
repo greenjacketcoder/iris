@@ -1,6 +1,7 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { forgetKnownApp, forgetKnownApps, knownApps, refreshKnownApps } from "./apps";
 import { invoke } from "./host";
+import { panelPlugins, refreshPlugins, type PluginInfo } from "./plugins";
 import { proposals, refreshProposals, upsertProposal, type RuleProposal } from "./proposals";
 
 vi.mock("./host", () => ({ invoke: vi.fn() }));
@@ -16,28 +17,18 @@ beforeEach(async () => {
   await Promise.all([refreshKnownApps(), refreshProposals()]);
 });
 
-it.each(["forget first", "read first"])("preserves successful forgets and unrelated new rows: %s", async (order) => {
+it("preserves successful forgets and unrelated new rows", async () => {
   const snapshot = Promise.withResolvers<unknown[]>();
-  const removed = Promise.withResolvers<number>();
   const saved = [app("/one"), app("/two"), app("/three")];
   vi.mocked(invoke).mockResolvedValueOnce(saved);
   await refreshKnownApps();
-  vi.mocked(invoke).mockImplementation((name) =>
-    name === "list_apps" ? snapshot.promise : removed.promise,
-  );
+  vi.mocked(invoke).mockImplementation(async (name) => (name === "list_apps" ? snapshot.promise : 2));
   const read = refreshKnownApps();
-  const changes = Promise.all([forgetKnownApp("/one"), forgetKnownApps(["/two", "/three"])]);
+  await Promise.all([forgetKnownApp("/one"), forgetKnownApps(["/two", "/three"])]);
+  // the engine answered the read before it forgot them
   const reply = [...saved, app("/new")];
-  if (order === "forget first") {
-    removed.resolve(2);
-    await changes;
-    snapshot.resolve(reply);
-  } else {
-    snapshot.resolve(reply);
-    await read;
-    removed.resolve(2);
-  }
-  await Promise.all([read, changes]);
+  snapshot.resolve(reply);
+  await read;
   expect(knownApps()).toEqual([app("/new")]);
 
   // A later read can legitimately see the path again.
@@ -46,29 +37,15 @@ it.each(["forget first", "read first"])("preserves successful forgets and unrela
   expect(knownApps()).toEqual(reply);
 });
 
-it("does not suppress a row when forgetting failed", async () => {
-  const snapshot = Promise.withResolvers<unknown[]>();
-  vi.mocked(invoke).mockReturnValueOnce(snapshot.promise).mockRejectedValueOnce(new Error("offline"));
-  const read = refreshKnownApps();
-  await expect(forgetKnownApp("/one")).rejects.toThrow("offline");
-  snapshot.resolve([app("/one")]);
-  await read;
-  expect(knownApps()).toEqual([app("/one")]);
-});
-
-it.each(["push first", "read first"])("preserves live proposals in newest-first order: %s", async (order) => {
+it("preserves live proposals in newest-first order", async () => {
   const snapshot = Promise.withResolvers<RuleProposal[]>();
   vi.mocked(invoke).mockReturnValueOnce(snapshot.promise);
   const read = refreshProposals();
-  const push = () => {
-    upsertProposal(proposal(7, "first"));
-    upsertProposal(proposal(8, "second"));
-    upsertProposal(proposal(7, "updated"));
-  };
-  if (order === "push first") push();
+  upsertProposal(proposal(7, "first"));
+  upsertProposal(proposal(8, "second"));
+  upsertProposal(proposal(7, "updated"));
   snapshot.resolve([proposal(7, "older"), proposal(6, "unrelated")]);
   await read;
-  if (order === "read first") push();
   expect(proposals()).toEqual([proposal(7, "updated"), proposal(8, "second"), proposal(6, "unrelated")]);
 
   vi.mocked(invoke).mockResolvedValueOnce([]);
@@ -94,4 +71,18 @@ it("finishing an obsolete read does not detach the newer read's changes", async 
   await second;
   expect(proposals()).toEqual([proposal(2, "pushed"), proposal(1, "read")]);
   expect(knownApps()).toEqual([app("/new")]);
+});
+
+it("only publishes a plugin tab when its panel is available", async () => {
+  const plugin: PluginInfo = {
+    id: "dev.iris.lab", name: "Lab Test Plugin", version: "0.1.0", description: "test fixture",
+    capabilities: ["ui:panel"], egress: [], granted: true, enabled: true,
+  };
+  vi.mocked(invoke).mockResolvedValueOnce([plugin]).mockRejectedValueOnce(new Error("no panel"));
+  await refreshPlugins();
+  expect(panelPlugins()).toEqual([]);
+
+  vi.mocked(invoke).mockResolvedValueOnce([plugin]).mockResolvedValueOnce({ title: "Lab", widgets: [] });
+  await refreshPlugins();
+  expect(panelPlugins()).toEqual([plugin]);
 });

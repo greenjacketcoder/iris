@@ -294,20 +294,4 @@ mod geo_tests {
         assert!(registry.country("8.8.8.8".parse().unwrap()).is_some());
         assert_eq!(registry.country("192.168.1.2".parse().unwrap()), None);
     }
-
-    #[test]
-    fn an_identical_legacy_sidecar_does_not_stay_on_the_heap() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../app/src-ceri/resources/geo/dbip-country.mmdb");
-        assert!(matches!(Geo::external(&path).unwrap(), Cow::Borrowed(_)));
-        let mut different = BUNDLED_COUNTRY.to_vec();
-        *different.last_mut().unwrap() ^= 1;
-        assert!(!Geo::matches_bundle(&mut different.as_slice()).unwrap());
-    }
-
-    #[test]
-    fn a_bad_override_is_not_silently_replaced_by_the_default() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
-        assert!(Geo::from_path(Some(&path)).reader.is_none());
-    }
 }

@@ -1,3 +1,4 @@
+/// <reference types="vitest/config" />
 import { defineConfig } from "vite";
 import solidPlugin from "vite-plugin-solid";
 import { readFileSync } from "node:fs";
@@ -13,6 +14,12 @@ export default defineConfig({
   clearScreen: false,
   // 1423 leaves 1420 (capscr) and 1421 (orchard) free to run side by side
   server: { port: 1423, strictPort: true },
+  test: {
+    // tests that need a browser name it in their first line; the rest start without one
+    environment: "node",
+    // for a test that hangs, not for a busy pc
+    testTimeout: 30_000,
+  },
   define: {
     __APP_VERSION__: JSON.stringify(manifest.version),
   },

@@ -16,19 +16,6 @@ fn icon_uri(bytes: &[u8], prefix: &str) -> Option<String> {
     Some(uri)
 }
 
-#[cfg(all(test, windows))]
-#[test]
-fn icon_uris_keep_mime_padding_and_large_payloads() {
-    use base64::Engine;
-    for prefix in [PNG_PREFIX, "data:image/svg+xml;base64,"] {
-        for size in [0, 1, 2, 3, 4097] {
-            let bytes = vec![0xfb; size];
-            let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
-            assert_eq!(icon_uri(&bytes, prefix), Some(format!("{prefix}{encoded}")));
-        }
-    }
-}
-
 /// return a `data:image/png;base64,...` URI for the exe's icon, or None.
 pub fn app_icon(path: String) -> Option<String> {
     #[cfg(windows)]

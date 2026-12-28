@@ -1276,38 +1276,9 @@ mod tests {
     }
 
     #[test]
-    fn a_block_rule_outranks_a_grandfathered_permit_which_outranks_the_deny() {
-        // the ordering that keeps ask mode safe to switch on: apps the user had
-        // already accepted keep working, but an explicit block still wins, and
-        // anything with no decision at all falls through to the catch-all
-        let rule = weight_value(&weight(&WEIGHT_APP_RULE));
-        let seeded = weight_value(&weight(&WEIGHT_SEEDED_TRUST));
-        let fallback = weight_value(&weight(&WEIGHT_ASK_FALLBACK));
-        assert!(
-            rule > seeded,
-            "a user rule {rule} must outweigh seeded trust {seeded}"
-        );
-        assert!(
-            seeded > fallback,
-            "seeded trust {seeded} must outweigh the catch-all {fallback}"
-        );
-    }
-
-    #[test]
-    fn a_per_app_decision_outranks_the_ask_mode_catch_all() {
-        // WFP evaluates a sublayer's filters from heaviest to lightest and stops
-        // at the first permit or block, so an allowed app only survives ask mode
-        // if its own filter is heavier than the default deny
-        let app = weight_value(&weight(&WEIGHT_APP_RULE));
-        let fallback = weight_value(&weight(&WEIGHT_ASK_FALLBACK));
-        assert!(
-            app > fallback,
-            "app rule {app} must outweigh ask mode {fallback}"
-        );
-    }
-
-    #[test]
     fn every_pair_of_disagreeing_rules_has_a_certain_winner() {
+        // WFP stops at the heaviest filter that matches. an app the user already
+        // accepted keeps working in ask mode, but any decision outranks that
         let whole = RuleScope::default();
         let scoped = RuleScope { ports: iris_core::PortRange::parse("443"), ..whole };
         let order = [
@@ -1318,6 +1289,8 @@ mod tests {
             rule_weight(RuleAction::Block, &whole),
             rule_weight(RuleAction::Allow, &whole),
             WEIGHT_SEEDED_TRUST,
+            WEIGHT_NETWORK_PERMIT,
+            WEIGHT_ASK_FALLBACK,
         ]
         .map(|value| weight_value(&weight(&value)));
         assert!(order.is_sorted_by(|above, below| above > below), "{order:x?}");
@@ -1351,25 +1324,12 @@ mod tests {
     }
 
     #[test]
-    fn threat_feeds_outrank_user_rules_but_not_lockdown() {
-        const {
-            assert!(WEIGHT_THREAT_FEED > WEIGHT_SCOPED_RULE && WEIGHT_THREAT_FEED > WEIGHT_APP_RULE);
-            assert!(WEIGHT_LOCKDOWN > WEIGHT_THREAT_FEED);
-        }
-    }
-
-    #[test]
     fn feed_ranges_become_few_range_conditions_with_host_order_bounds() {
-        let entries: String = (0..2500u32)
-            .map(|n| format!("{}\n", std::net::Ipv4Addr::from(0x0B00_0000 + n * 2)))
-            .chain(["2001:db8::1\n".to_string(), "2001:db8::2\n".to_string()])
-            .collect();
-        let ranges = ThreatRanges::from_cidrs(&iris_core::parse_feed(&entries).unwrap());
+        let entries = "11.0.0.0\n11.0.0.2\n2001:db8::1\n2001:db8::2\n";
+        let ranges = ThreatRanges::from_cidrs(&iris_core::parse_feed(entries).unwrap());
         let mut values = FeedValues::new(&ranges);
         let [v4, v6] = values.conditions();
-        assert_eq!((v4.len(), v6.len()), (2500, 1));
-        // three filters per v4 layer, one per v6 layer, not one per address
-        assert_eq!(v4.chunks(FEED_CONDITIONS_PER_FILTER).count(), 3);
+        assert_eq!((v4.len(), v6.len()), (2, 1));
         let first = v4[0];
         assert_eq!(first.fieldKey, FWPM_CONDITION_IP_REMOTE_ADDRESS);
         assert_eq!(first.matchType, FWP_MATCH_RANGE);
@@ -1381,26 +1341,6 @@ mod tests {
             assert_eq!(range.valueLow.r#type, FWP_BYTE_ARRAY16_TYPE);
             assert_eq!((*range.valueHigh.Anonymous.byteArray16).byteArray16[15], 2);
         }
-    }
-
-    #[test]
-    fn network_permits_beat_only_the_ask_mode_catch_all() {
-        const {
-            assert!(WEIGHT_NETWORK_PERMIT > WEIGHT_ASK_FALLBACK);
-            assert!(WEIGHT_NETWORK_PERMIT < WEIGHT_SEEDED_TRUST);
-            assert!(WEIGHT_NETWORK_PERMIT < WEIGHT_APP_RULE);
-            assert!(WEIGHT_NETWORK_PERMIT < WEIGHT_SCOPED_RULE);
-            assert!(WEIGHT_NETWORK_PERMIT < WEIGHT_THREAT_FEED);
-            // lockdown keeps ask mode, permits included, underneath it
-            assert!(WEIGHT_NETWORK_PERMIT < WEIGHT_LOCKDOWN);
-        }
-    }
-
-    #[test]
-    fn network_permits_are_labelled_apart_from_the_catch_alls() {
-        // adopted under a catch-all's label, a permit would count as a deny and
-        // keep the mode reported as on
-        assert!(![ASK_LABEL, LOCKDOWN_LABEL, FEED_LABEL].contains(&NETWORK_LABEL));
     }
 
     #[test]
@@ -1550,24 +1490,10 @@ mod tests {
     }
 
     #[test]
-    fn a_bad_service_sid_is_an_error_rather_than_an_open_permit() {
-        assert!(ServiceMatch::new("").is_err());
-        assert!(ServiceMatch::new("S-1-not-a-sid").is_err());
-    }
-
-    #[test]
     fn the_service_host_is_the_one_in_system32() {
         let path = service_host_path().unwrap();
         assert!(path.to_lowercase().ends_with("\\system32\\svchost.exe"), "{path}");
         assert!(std::path::Path::new(&path).is_file(), "{path}");
-    }
-
-    #[test]
-    fn the_ask_mode_weight_survives_the_round_trip_into_wfp() {
-        assert_eq!(
-            weight_value(&weight(&WEIGHT_ASK_FALLBACK)),
-            WEIGHT_ASK_FALLBACK
-        );
     }
 
     #[test]

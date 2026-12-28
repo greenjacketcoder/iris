@@ -46,17 +46,11 @@ mod tests {
     use super::restore_failure;
 
     #[test]
-    fn a_declined_restore_says_nothing_changed() {
-        assert_eq!(
-            restore_failure(crate::elevate::DECLINED.into()),
-            "Windows approval was declined, so nothing was changed."
-        );
-    }
-
-    #[test]
     fn a_failed_restore_says_blocks_may_remain_and_why() {
         let message = restore_failure("the engine reported failure (exit code 1)".into());
         assert!(message.contains("some may still apply"), "{message}");
         assert!(message.contains("exit code 1"), "{message}");
+        let declined = restore_failure(crate::elevate::DECLINED.into());
+        assert!(declined.contains("nothing was changed"), "{declined}");
     }
 }

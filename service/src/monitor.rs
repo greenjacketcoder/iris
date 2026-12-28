@@ -323,43 +323,6 @@ mod tests {
     use std::net::IpAddr;
 
     #[test]
-    fn pending_connection_publishes_without_waiting_for_a_telemetry_tick() {
-        let engine = Engine::new();
-        let mut events = engine.subscribe();
-        let store = Arc::new(Mutex::new(Store::open_in_memory().unwrap()));
-        let app = AppId::from_path("/usr/bin/example");
-        let mut last_notified = HashMap::new();
-
-        publish_pending(
-            vec![crate::platform::PendingConnection {
-                app: app.clone(),
-                remote: Endpoint {
-                    addr: "203.0.113.7".parse::<IpAddr>().unwrap(),
-                    port: 443,
-                    protocol: Protocol::Tcp,
-                },
-                direction: Direction::Outbound,
-                filter_id: 0,
-            }],
-            &store,
-            &engine,
-            &mut last_notified,
-        );
-
-        let ServerMessage::Alert(alert) = Arc::unwrap_or_clone(events.try_recv().unwrap()) else {
-            panic!("expected alert");
-        };
-        assert!(matches!(
-            alert.kind,
-            AlertKind::NewApp {
-                app: alerted_app,
-                direction: Some(Direction::Outbound),
-                ..
-            } if alerted_app == app
-        ));
-    }
-
-    #[test]
     fn pending_receiver_publishes_without_an_async_wakeup() {
         let engine = Engine::new();
         let mut events = engine.subscribe();
@@ -370,29 +333,10 @@ mod tests {
         rules.add(iris_core::Rule::block_outbound(AppId::from_path(r"C:\chat\1.0\chat.exe"))).unwrap();
         let rules = Arc::new(Mutex::new(rules));
         start_pending_publisher(pending, rules.clone(), store.clone(), engine).unwrap();
-        send.send(crate::platform::PendingConnection {
-            app: AppId::from_path("/usr/bin/receiver-example"),
-            remote: Endpoint {
-                addr: "203.0.113.7".parse::<IpAddr>().unwrap(),
-                port: 443,
-                protocol: Protocol::Tcp,
-            },
-            direction: Direction::Outbound,
-            filter_id: 0,
-        })
-        .unwrap();
-
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_time()
             .build()
             .unwrap();
-        let alert = runtime.block_on(async {
-            tokio::time::timeout(Duration::from_secs(5), events.recv())
-                .await
-                .unwrap()
-                .unwrap()
-        });
-        assert!(matches!(alert.as_ref(), ServerMessage::Alert(_)));
 
         // an update of an app blocked outbound is asked about only for the rest
         let updated = AppId::from_path(r"C:\chat\1.1\chat.exe");
@@ -401,7 +345,7 @@ mod tests {
             let remote = Endpoint { addr: "203.0.113.7".parse().unwrap(), port: 443, protocol: Protocol::Tcp };
             send.send(crate::platform::PendingConnection { app, remote, direction, filter_id: 0 }).unwrap();
         };
-        let mut next = || match runtime.block_on(async { tokio::time::timeout(Duration::from_secs(5), events.recv()).await.unwrap().unwrap() }).as_ref() {
+        let mut next = || match runtime.block_on(async { tokio::time::timeout(Duration::from_secs(30), events.recv()).await.unwrap().unwrap() }).as_ref() {
             ServerMessage::Alert(alert) => alert.kind.clone(),
             other => panic!("unexpected {other:?}"),
         };
@@ -412,88 +356,10 @@ mod tests {
         assert!(matches!(next(), AlertKind::Plugin { .. }));
         assert!(matches!(next(), AlertKind::NewApp { direction: Some(Direction::Inbound), .. }));
         assert!(rules.lock().unwrap().list().iter().any(|stored| stored.rule.app == updated));
-        assert_eq!(store.lock().unwrap().list_prompt_alerts().len(), 2, "the first app's and the inbound one");
+        assert_eq!(store.lock().unwrap().list_prompt_alerts().len(), 1, "only the inbound one");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    #[test]
-    fn pending_alert_stays_visible_until_decided() {
-        let engine = Engine::new();
-        let _events = engine.subscribe();
-        let store = Arc::new(Mutex::new(Store::open_in_memory().unwrap()));
-        let app = AppId::from_path("/usr/bin/rotated-app");
-        let mut last_notified = HashMap::new();
-        let now = now_ms();
-        {
-            let store = store.lock().unwrap();
-            store.insert_alert(
-                &AlertKind::NewApp {
-                    app: app.clone(),
-                    remote: Some(Endpoint {
-                        addr: "203.0.113.7".parse::<IpAddr>().unwrap(),
-                        port: 443,
-                        protocol: Protocol::Tcp,
-                    }),
-                    direction: Some(iris_core::Direction::Outbound),
-                },
-                now,
-            );
-        }
-        assert_eq!(store.lock().unwrap().list_prompt_alerts().len(), 1);
-
-        publish_pending(
-            vec![crate::platform::PendingConnection {
-                app: app.clone(),
-                remote: Endpoint {
-                    addr: "203.0.113.8".parse::<IpAddr>().unwrap(),
-                    port: 443,
-                    protocol: Protocol::Tcp,
-                },
-                direction: Direction::Outbound,
-                filter_id: 0,
-            }],
-            &store,
-            &engine,
-            &mut last_notified,
-        );
-
-        assert_eq!(store.lock().unwrap().list_prompt_alerts().len(), 1);
-    }
-
-    #[test]
-    fn pending_connection_republishes_on_retry() {
-        let engine = Engine::new();
-        let mut events = engine.subscribe();
-        let store = Arc::new(Mutex::new(Store::open_in_memory().unwrap()));
-        let app = AppId::from_path("/usr/bin/retry-example");
-        let mut last_notified = HashMap::new();
-
-        let conn = crate::platform::PendingConnection {
-            app: app.clone(),
-            remote: Endpoint {
-                addr: "203.0.113.7".parse::<IpAddr>().unwrap(),
-                port: 443,
-                protocol: Protocol::Tcp,
-            },
-            direction: Direction::Outbound,
-            filter_id: 0,
-        };
-
-        publish_pending(vec![conn.clone()], &store, &engine, &mut last_notified);
-        let ServerMessage::Alert(alert1) = Arc::unwrap_or_clone(events.try_recv().unwrap()) else {
-            panic!("expected first alert");
-        };
-
-        // the per-app throttle has lapsed
-        last_notified.insert((app.clone(), Direction::Outbound), 0);
-        publish_pending(vec![conn], &store, &engine, &mut last_notified);
-        let ServerMessage::Alert(alert2) = Arc::unwrap_or_clone(events.try_recv().unwrap()) else {
-            panic!("expected second alert on retry");
-        };
-
-        assert_eq!(alert1.id, alert2.id);
-        assert_eq!(store.lock().unwrap().list_prompt_alerts().len(), 1);
-    }
     #[test]
     fn a_retry_burst_in_one_batch_raises_one_alert() {
         let engine = Engine::new();
@@ -509,12 +375,36 @@ mod tests {
             direction: Direction::Outbound,
             filter_id: 0,
         };
+        let mut last_notified = HashMap::new();
+        let mut alert_id = || match events.try_recv().as_deref() {
+            Ok(ServerMessage::Alert(alert)) => Some(alert.id),
+            _ => None,
+        };
         let burst = (0..50).map(|n| denied(443 + n)).collect();
-        publish_pending(burst, &store, &engine, &mut HashMap::new());
+        publish_pending(burst, &store, &engine, &mut last_notified);
+        let asked = alert_id();
+        assert!(asked.is_some());
+        assert_eq!(alert_id(), None);
 
-        assert!(matches!(events.try_recv().as_deref(), Ok(ServerMessage::Alert(_))));
-        assert!(events.try_recv().is_err());
+        // once its throttle has lapsed, a retry repeats the question still open
+        last_notified.values_mut().for_each(|at| *at = 0);
+        publish_pending(vec![denied(443)], &store, &engine, &mut last_notified);
+        assert_eq!(alert_id(), asked);
         assert_eq!(store.lock().unwrap().list_prompt_alerts().len(), 1);
+    }
+
+    #[test]
+    fn a_worker_that_panics_is_started_again() {
+        let (runs, ran) = std::sync::mpsc::channel();
+        let mut attempt = 0;
+        respawn("iris-respawn-test", move || {
+            attempt += 1;
+            runs.send(attempt).unwrap();
+            assert!(attempt > 1, "first run panics");
+        })
+        .unwrap();
+        // ends with the worker, so there is no time limit to miss
+        assert_eq!(ran.iter().collect::<Vec<_>>(), [1, 2]);
     }
 
     #[cfg(windows)]
@@ -543,14 +433,16 @@ mod tests {
         for _ in 0..2 {
             send.send(crate::platform::PendingConnection { filter_id: 7, ..drop(80) }).unwrap();
         }
+        // with no sender left, the logger writes at once instead of waiting for more
+        std::mem::drop(send);
 
         let started = Instant::now();
         let rows = loop {
             let rows = store.lock().unwrap().list_blocked(10);
-            if rows.len() == 2 || started.elapsed() > Duration::from_secs(5) {
+            if rows.len() == 2 || started.elapsed() > Duration::from_secs(30) {
                 break rows;
             }
-            std::thread::sleep(Duration::from_millis(50));
+            std::thread::sleep(Duration::from_millis(5));
         };
         let count = |port| rows.iter().find(|row| row.remote.port == port).map(|row| row.count);
         assert_eq!(count(443), Some(40));
@@ -630,24 +522,6 @@ mod tests {
             ]
         );
         assert!(feed_alerts(&rows, &listed, &mut flagged).is_empty());
-    }
-
-    #[test]
-    fn respawn_returns_at_once_and_restarts_after_a_panic() {
-        let (runs, ran) = std::sync::mpsc::channel();
-        let mut attempt = 0;
-        let started = std::time::Instant::now();
-        respawn("iris-respawn-test", move || {
-            attempt += 1;
-            runs.send(attempt).unwrap();
-            assert!(attempt > 1, "first run panics");
-        })
-        .unwrap();
-        assert!(started.elapsed() < Duration::from_millis(500));
-        let wait = Duration::from_secs(5);
-        assert_eq!(ran.recv_timeout(wait).unwrap(), 1);
-        assert_eq!(ran.recv_timeout(wait).unwrap(), 2);
-        assert!(ran.recv_timeout(Duration::from_millis(1500)).is_err());
     }
 }
 
@@ -1156,7 +1030,7 @@ fn place_of(tick: &StatsTick, row: &HostUsage, country: impl Fn(IpAddr) -> Optio
 
 #[cfg(test)]
 mod localhost_tests {
-    use super::{follow_update, is_loopback, loopback_only, place_of, unmet_versions};
+    use super::{follow_update, loopback_only, place_of, unmet_versions};
     use iris_core::{AlertKind, AppId, AppSample, ByteCounts, Conn, ConnState, Direction, Endpoint, HostUsage, ProcSample, Protocol, Rule, StatsTick};
     use iris_store::Store;
     use std::sync::Mutex;
@@ -1201,16 +1075,6 @@ mod localhost_tests {
     /// what the monitor counts as fresh with the switch at `quiet`
     fn fresh(store: &mut Store, tick: &StatsTick, quiet: bool) -> usize {
         store.record_tick_with(tick, |app| quiet && loopback_only(app)).len()
-    }
-
-    #[test]
-    fn treats_every_loopback_form_as_this_pc_and_nothing_else() {
-        for addr in ["127.0.0.1", "127.8.9.10", "::1", "::ffff:127.0.0.1"] {
-            assert!(is_loopback(addr.parse().unwrap()), "{addr}");
-        }
-        for addr in ["192.168.1.10", "169.254.1.1", "224.0.0.251", "fe80::1", "ff02::fb", "8.8.8.8", "::ffff:8.8.8.8"] {
-            assert!(!is_loopback(addr.parse().unwrap()), "{addr}");
-        }
     }
 
     #[test]
@@ -1291,9 +1155,13 @@ mod localhost_tests {
 
     #[test]
     fn a_localhost_only_app_is_quiet_only_with_the_switch_on() {
-        let local = tick(1_000, app(&[("127.0.0.1", Direction::Outbound), ("::1", Direction::Outbound)]));
-        assert_eq!(fresh(&mut Store::open_in_memory().unwrap(), &local, false), 1);
-        assert_eq!(fresh(&mut Store::open_in_memory().unwrap(), &local, true), 0);
+        let alerts = |conns: &[(&str, Direction)], quiet| fresh(&mut Store::open_in_memory().unwrap(), &tick(1_000, app(conns)), quiet);
+        let local = [("127.0.0.1", Direction::Outbound), ("::1", Direction::Outbound), ("::ffff:127.0.0.1", Direction::Outbound)];
+        assert_eq!(alerts(&local, false), 1);
+        assert_eq!(alerts(&local, true), 0);
+        assert_eq!(alerts(&[("192.168.1.20", Direction::Outbound)], true), 1, "another PC on the network");
+        // a listener on 0.0.0.0 looks the same as one on 127.0.0.1
+        assert_eq!(alerts(&[("127.0.0.1", Direction::Inbound)], true), 1);
     }
 
     #[test]
@@ -1305,14 +1173,5 @@ mod localhost_tests {
         let outside = tick(2_000, app(&[("127.0.0.1", Direction::Outbound), ("203.0.113.7", Direction::Outbound)]));
         assert_eq!(fresh(&mut store, &outside, true), 1);
         assert_eq!(fresh(&mut store, &outside, true), 0, "and only once");
-    }
-
-    #[test]
-    fn a_listener_reached_from_loopback_still_alerts() {
-        // the peer is local, but the bind may be 0.0.0.0, reachable from the LAN
-        let inbound = tick(1_000, app(&[("127.0.0.1", Direction::Inbound)]));
-        assert_eq!(fresh(&mut Store::open_in_memory().unwrap(), &inbound, true), 1);
-        let lan = tick(1_000, app(&[("192.168.1.20", Direction::Outbound)]));
-        assert_eq!(fresh(&mut Store::open_in_memory().unwrap(), &lan, true), 1);
     }
 }

@@ -288,7 +288,7 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::{incoming, write_frame};
+    use super::{incoming, read_frame, read_frame_limited, write_frame, MAX_FRAME_LEN};
     use super::{listen_with, served_by_engine, TELEMETRY_SDDL};
 
     /// the telemetry DACL with its user grant moved to Everyone and the
@@ -340,7 +340,14 @@ mod tests {
         assert!(!served_by_engine(41, None, false));
         assert!(served_by_engine(41, None, true));
     }
-    use crate::message::{ClientMessage, ServerMessage};
+    use crate::message::{ClientMessage, Reply, ServerMessage};
+    use iris_core::{
+        Alert, AlertKind, AlertTriage, AppId, AppSample, BackupChange, BackupPreview, BackupSection, ByteCounts, Direction,
+        FeedInfo, FeedKind, FeedLookup, FeedState, FirewallMode, Flagged, Heuristics, HistoryEntry, HistoryPage, HistoryQuery,
+        LoggedConnection, PlaceUsage, PortRange, Profile, ProfileState, Quota, QuotaAction, QuotaLimit, QuotaPeriod, Rule,
+        RuleLifetime, StatsTick, StoredRule, WatchReason,
+    };
+    use serde::{de::DeserializeOwned, Serialize};
     use std::io::ErrorKind;
     use std::time::Duration;
     use tokio::io::{duplex, AsyncReadExt, AsyncWriteExt};
@@ -355,7 +362,7 @@ mod tests {
         peer.write_all(&[32, 0, 0, 0, 1, 2]).await.unwrap();
         drop(frames);
         let mut buf = [0];
-        let read = timeout(Duration::from_secs(3), peer.read(&mut buf)).await;
+        let read = timeout(Duration::from_secs(30), peer.read(&mut buf)).await;
         assert_eq!(read.unwrap().unwrap(), 0);
     }
 
@@ -374,5 +381,125 @@ mod tests {
         let err = frames.recv().await.unwrap().unwrap_err();
         assert_eq!(err.kind(), ErrorKind::UnexpectedEof);
         assert!(frames.recv().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn oversize_length_prefix_is_rejected() {
+        // the payload is cut short, so a reader that trusted the length would
+        // fail with an end of file instead
+        for (limit, len) in [(u32::MAX, MAX_FRAME_LEN + 1), (64, 65)] {
+            let mut framed = len.to_le_bytes().to_vec();
+            framed.extend_from_slice(&[0u8; 8]);
+            let read = read_frame_limited::<_, ClientMessage>(&mut framed.as_slice(), limit).await;
+            assert_eq!(read.unwrap_err().kind(), ErrorKind::InvalidData);
+        }
+    }
+
+    async fn over_the_pipe<T: Serialize + DeserializeOwned>(msg: &T) -> T {
+        let mut frame = Vec::new();
+        write_frame(&mut frame, msg).await.unwrap();
+        read_frame(&mut frame.as_slice()).await.unwrap().unwrap()
+    }
+
+    /// a frame carries no field names, so an attribute that leaves out an empty
+    /// value would shift everything after it: hence all the empty values here
+    #[tokio::test]
+    async fn messages_survive_a_binary_frame() {
+        let app = AppId::from_path("c:/a.exe");
+        let bytes = ByteCounts::default();
+        let plain = Rule::block_outbound(app.clone());
+        let mut timed = plain.clone();
+        timed.lifetime = RuleLifetime::Until { at_ms: 5 };
+        timed.scope.ports = Some(PortRange { start: 0, end: 65535 });
+        let limit = QuotaLimit {
+            period: QuotaPeriod::Month,
+            bytes: 5,
+            reset_day: 3,
+            action: QuotaAction::Throttle { bytes_per_sec: 50 },
+        };
+        for msg in [
+            ClientMessage::AddRule { req: 1, rule: plain.clone() },
+            ClientMessage::AddRule { req: 1, rule: timed },
+            ClientMessage::SetRuleNote { req: 1, id: 3, note: None },
+            ClientMessage::SetQuota { req: 1, app: None, limit: Some(limit) },
+            ClientMessage::PreviewGroup { req: 1, name: "Games".into(), action: None },
+            ClientMessage::SearchHistory { req: 1, query: HistoryQuery::default() },
+            ClientMessage::HostNames { req: 1, asked: vec![(None, "::1".parse().unwrap())] },
+        ] {
+            assert_eq!(over_the_pipe(&msg).await, msg);
+        }
+
+        let alert = |kind| ServerMessage::Alert(Alert { id: 1, at_ms: 2, kind, acknowledged: false, triage: AlertTriage::New });
+        let watch = |detail| alert(AlertKind::Watch { reason: WatchReason::ThreatFeed, app: None, message: "m".into(), detail });
+        let sample = AppSample {
+            app: app.clone(),
+            name: None,
+            rate_sent: 0,
+            rate_recv: 0,
+            total: bytes,
+            connections: 0,
+            online: true,
+            hosts: Vec::new(),
+            processes: Vec::new(),
+        };
+        let tick = StatsTick {
+            at_ms: 1,
+            total_rate_sent: 0,
+            total_rate_recv: 0,
+            apps: vec![sample],
+            adapters: Vec::new(),
+            mode: FirewallMode::Lockdown,
+        };
+        let pushes = [
+            ServerMessage::Tick(tick),
+            alert(AlertKind::NewApp { app: app.clone(), remote: None, direction: None }),
+            watch(None),
+            watch(Some(Flagged::default())),
+        ];
+        let feed = FeedInfo {
+            id: "feodo".into(),
+            name: "Feodo".into(),
+            kind: FeedKind::Ip,
+            url: None,
+            enabled: true,
+            entries: 5,
+            updated_ms: None,
+            error: None,
+            custom: false,
+            skipped: 0,
+        };
+        let connection = LoggedConnection {
+            id: 1,
+            app: app.clone(),
+            remote: None,
+            host: None,
+            local_port: None,
+            direction: Direction::Inbound,
+            country: None,
+            first_ms: 1,
+            last_ms: 2,
+            count: 3,
+            bytes,
+        };
+        let change = BackupChange { what: "Mode".into(), path: None, before: None, after: None };
+        let section = BackupSection { title: "Mode".into(), changes: vec![change] };
+        let replies = [
+            Reply::Rules(vec![StoredRule { id: 1, rule: plain, filter_ids: Vec::new(), enabled: true, blocked: None, overridden: None }]),
+            Reply::Heuristics(Heuristics::default()),
+            Reply::Profiles(ProfileState {
+                profiles: vec![Profile { name: "home".into(), networks: Vec::new(), mode: None }],
+                ..Default::default()
+            }),
+            Reply::Quotas(vec![Quota { app: None, limit, used: 7, period_start_ms: 1, period_end_ms: 2 }]),
+            Reply::Feeds(FeedState { feeds: vec![feed], ..Default::default() }),
+            Reply::FeedLookups(vec![Ok(FeedLookup::default()), Err("not an address".into())]),
+            Reply::History(HistoryPage { entries: vec![HistoryEntry::Connection(connection)], more: true }),
+            Reply::BackupPreview(BackupPreview { id: 7, sections: vec![section], notes: Vec::new() }),
+            Reply::PlaceUsage(vec![PlaceUsage { place: None, app, host: String::new(), bytes }]),
+            Reply::HostNames(vec![None, Some("updates.example".into())]),
+        ];
+        for msg in pushes.into_iter().chain(replies.map(|result| ServerMessage::Reply { req: 1, result })) {
+            assert_eq!(over_the_pipe(&msg).await, msg);
+        }
     }
 }

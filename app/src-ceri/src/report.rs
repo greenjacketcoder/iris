@@ -33,14 +33,9 @@ mod tests {
     use super::safe_name;
 
     #[test]
-    fn the_names_the_ui_uses_are_kept() {
-        for name in ["iris-blocked-ranges.txt", "iris-alerts.csv", "iris-usage-week.csv", "iris-rules.json"] {
-            assert_eq!(safe_name(name), name);
-        }
-    }
-
-    #[test]
     fn a_hostile_name_cannot_leave_downloads_or_change_type() {
+        assert_eq!(safe_name("iris-usage.csv"), "iris-usage.csv");
+        assert_eq!(safe_name("iris-rules.json"), "iris-rules.json");
         // only the last part of a path is used
         assert_eq!(safe_name(r"C:\Windows\System32\evil.txt"), "evil.txt");
         assert_eq!(safe_name("../../evil.txt"), "evil.txt");

@@ -1,227 +1,382 @@
 // @vitest-environment jsdom
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
-import { expect, it, vi } from "vitest";
-import { activityExpanded, engine, type AppSample } from "../lib/engine";
-import * as path from "../lib/path";
-import * as format from "../lib/format";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { activityExpanded, engine, type Annotation, type AppSample, type Conn } from "../lib/engine";
 import { invoke } from "../lib/host";
 import { setRateUnits } from "../lib/settings";
 import { Activity } from "./Activity";
+// the page loads the map on demand; loaded here, no test waits for it to compile
+import "../components/NetworkMap";
 
-vi.mock("../lib/host", () => ({ invoke: vi.fn(async () => null), listen: vi.fn() }));
+vi.mock("../lib/host", () => ({ invoke: vi.fn(), listen: vi.fn(), openUrl: vi.fn() }));
 
-it("skips unchanged compact rows without hiding changes, unit switches or immediate details", () => {
-  const sample: AppSample = {
-    app: "/fixture/one", name: null, online: true, connections: 2,
-    total: { sent: 100, recv: 200 }, rate_sent: 0, rate_recv: 0,
-    hosts: ["first.invalid"], processes: [],
-  };
-  const [apps, setApps] = createSignal([sample]);
+const stats = { online: true, rate_sent: 0, rate_recv: 0, total: { sent: 8, recv: 12 } };
+const app = (path: string, change: Partial<AppSample> = {}): AppSample =>
+  ({ ...stats, app: path, name: null, connections: 0, hosts: [], processes: [], ...change });
+const conn = (addr: string, local_port = 1000): Conn => ({
+  remote: { addr, port: 443, protocol: "tcp" }, local_port, host: addr + ".example",
+  direction: "outbound", state: "active", rate_sent: 0, rate_recv: 0,
+});
+// processes are only sent while an app is open
+const running = (conns: Conn[], change: Partial<AppSample> = {}) =>
+  app("/a.exe", { connections: conns.length, processes: [{ ...stats, pid: 42, service: null, conns }], ...change });
+
+const [apps, setApps] = createSignal<AppSample[]>([]);
+const root = document.createElement("div");
+let dispose: () => void;
+
+beforeEach(() => {
+  vi.mocked(invoke).mockReset().mockResolvedValue(null);
   vi.spyOn(engine, "apps").mockImplementation(apps);
-  const bytes = vi.spyOn(format, "bytes");
-  const host = document.createElement("div");
-  document.body.append(host);
-  const dispose = render(Activity, host);
-  const update = (patch: Partial<AppSample>) => setApps([{ ...structuredClone(apps()[0]), ...patch }]);
-  try {
-    const row = host.querySelector<HTMLTableRowElement>(".app-row")!;
-    expect(row.querySelector(".name")?.textContent).toBe("one");
-    expect(row.cells[7].textContent).toBe("300 B");
-    bytes.mockClear();
-    update({ hosts: ["other.invalid"] });
-    expect(bytes).not.toHaveBeenCalled();
-    setRateUnits("bits");
-    expect(row.cells[1].textContent).toBe("0 bit/s");
-    setRateUnits("bytes");
-    update({ connections: 3 });
-    expect(row.cells[6].textContent).toBe("3");
-    update({ total: { sent: 101, recv: 200 } });
-    expect(row.cells[7].textContent).toBe("301 B");
-    update({ total: { sent: 101, recv: 201 } });
-    expect(row.cells[7].textContent).toBe("302 B");
-    update({ online: false });
-    expect(row.classList.contains("off")).toBe(true);
-    update({ name: "Renamed" });
-    expect(row.querySelector(".name")?.textContent).toBe("Renamed");
-    update({ online: true, rate_recv: 20, rate_sent: 10 });
-    expect(row.cells[1].textContent).toBe("20 B/s");
-    expect(row.cells[2].textContent).toBe("10 B/s");
-    update({ rate_recv: 0, rate_sent: 0 });
-    expect(row.cells[1].textContent).toBe("0 B/s");
-    expect(row.cells[2].textContent).toBe("0 B/s");
-
-    row.click();
-    expect(activityExpanded()).toBe(true);
-    const proc = {
-      pid: 42, online: true, service: null, conns: [], total: sample.total, rate_recv: 0, rate_sent: 0,
-    };
-    update({ processes: [proc] });
-    expect(host.querySelector(".proc-row .name")?.textContent).toBe("Process 42");
-    update({ processes: [{ ...proc, service: "Service" }] });
-    expect(host.querySelector(".proc-row .name")?.textContent).toBe("Service");
-    update({ processes: [] });
-    expect(host.querySelector(".proc-row")).toBeNull();
-    expect(host.querySelector(".app-row")).toBe(row);
-    expect(vi.mocked(invoke).mock.calls.every(([name]) => ["app_icon", "host_prefs"].includes(name))).toBe(true);
-  } finally {
-    dispose();
-    host.remove();
-    setRateUnits("bytes");
-    localStorage.removeItem("settings.rateUnits");
-    vi.restoreAllMocks();
-  }
+  document.body.append(root);
+  dispose = render(Activity, root);
+});
+afterEach(() => {
+  dispose();
+  root.remove();
+  setApps([]);
+  setRateUnits("bytes");
+  localStorage.clear();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
-it("reuses unchanged name order but breaks ties in the latest stream order", () => {
-  const sample = (app: string, connections: number, name: string | null = null): AppSample => ({
-    app, name, connections, online: true, rate_sent: 0, rate_recv: 0,
-    total: { sent: 0, recv: 0 }, hosts: [], processes: [],
-  });
-  const initial = () => [sample("/z", 1), sample("/a", 2)];
-  const [apps, setApps] = createSignal(initial());
-  vi.spyOn(engine, "apps").mockImplementation(apps);
-  const names = vi.spyOn(path, "fileName");
-  const host = document.createElement("div");
-  const dispose = render(Activity, host);
-  const rows = () => Array.from(host.querySelectorAll<HTMLTableRowElement>(".app-row"));
-  try {
-    setApps(initial());
-    expect(rows().map((r) => r.cells[6].textContent)).toEqual(["2", "1"]);
-    names.mockClear();
-    setApps(initial());
-    expect(names).not.toHaveBeenCalled();
+const search = () => root.querySelector<HTMLInputElement>('input[aria-label="Filter apps"]')!;
+const filter = (text: string) => {
+  search().value = text;
+  search().dispatchEvent(new Event("input", { bubbles: true }));
+};
+const press = (target: EventTarget, key: string) =>
+  target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+const openProcess = () => {
+  root.querySelector<HTMLElement>(".app-row")!.click();
+  root.querySelector<HTMLElement>(".proc-row")!.click();
+};
+const details = () => root.querySelector(".process-details")!.textContent;
+const drawer = () => root.querySelector<HTMLElement>(".details");
 
-    // both names collate equally, so stream order wins: /z first, with its fresh data
-    setApps([sample("/z", 3, "same"), sample("/a", 4, "same")]);
-    expect(rows().map((r) => r.cells[6].textContent)).toEqual(["3", "4"]);
-    setApps([sample("/a", 5, "same"), sample("/z", 6, "same")]);
-    expect(rows().map((r) => r.cells[6].textContent)).toEqual(["5", "6"]);
-  } finally {
-    dispose();
-    vi.restoreAllMocks();
+it("shows each change to a quiet app", () => {
+  let one = app("/one");
+  setApps([one]);
+  const row = root.querySelector<HTMLTableRowElement>(".app-row")!;
+  for (const [change, column, text] of [
+    [{ connections: 3 }, 6, "3"],
+    [{ total: { sent: 101, recv: 200 } }, 7, "301 B"],
+    [{ total: { sent: 101, recv: 201 } }, 7, "302 B"],
+    [{ rate_sent: 10 }, 2, "10 B/s"],
+    [{ rate_sent: 0 }, 2, "0 B/s"],
+    [{ rate_recv: 20 }, 1, "20 B/s"],
+  ] as const) {
+    one = { ...structuredClone(one), ...change };
+    setApps([one]);
+    expect(row.cells[column].textContent).toBe(text);
   }
+  setRateUnits("bits");
+  expect(row.cells[1].textContent).toBe("160 bit/s");
+  setApps([app("/one")]);
+  expect(row.cells[1].textContent).toBe("0 bit/s");
+
+  setApps([app("/one", { name: "Renamed" })]);
+  expect(row.querySelector(".name")?.textContent).toBe("Renamed");
+  setApps([app("/one", { name: "Renamed", online: false })]);
+  expect(row.classList.contains("off")).toBe(true);
+});
+
+it("keeps apps in name order with their latest numbers, however ticks list them", () => {
+  const rows = () => Array.from(root.querySelectorAll<HTMLTableRowElement>(".app-row"), (row) =>
+    `${row.querySelector(".name")!.textContent} ${row.cells[6].textContent}`);
+  // the order worked out on one tick is tried first on the next
+  [["/b", "/c", "/a"], ["/b", "/c", "/a"], ["/b", "/c", "/a"], ["/c", "/a", "/b"]].forEach((paths, connections) => {
+    setApps(paths.map((path) => app(path, { connections })));
+    expect(rows()).toEqual([`a ${connections}`, `b ${connections}`, `c ${connections}`]);
+  });
 });
 
 it("requests details only for visible expanded apps and restores expansion when they return", () => {
-  const sample = (app: string): AppSample => ({
-    app, name: null, connections: 1, online: true, rate_sent: 0, rate_recv: 0,
-    total: { sent: 0, recv: 0 }, hosts: [], processes: [],
-  });
-  const a = sample("/alpha");
-  const b = sample("/beta");
-  const [apps, setApps] = createSignal([a, b]);
-  vi.spyOn(engine, "apps").mockImplementation(apps);
-  const host = document.createElement("div");
-  document.body.append(host);
-  const dispose = render(Activity, host);
-  const search = (value: string) => {
-    const input = host.querySelector<HTMLInputElement>('input[aria-label="Filter apps"]')!;
-    input.value = value;
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-  };
-  try {
-    host.querySelector<HTMLElement>(".app-row")!.click();
-    expect(activityExpanded()).toBe(true);
-    search("beta");
-    expect(activityExpanded()).toBe(false);
-    host.querySelector<HTMLElement>(".app-row")!.click();
-    expect(activityExpanded()).toBe(true);
-    search("");
-    expect(host.querySelectorAll(".app-row .chev.open")).toHaveLength(2);
-    setApps([b]);
-    expect(activityExpanded()).toBe(true);
-    setApps([sample("/other")]);
-    expect(activityExpanded()).toBe(false);
-    // Compact rows have no processes yet. Request the host's cached full tick.
-    setApps([a]);
-    expect(activityExpanded()).toBe(true);
-    expect(host.querySelector(".app-row .chev.open")).not.toBeNull();
-  } finally {
-    dispose();
-    host.remove();
-    vi.restoreAllMocks();
-  }
+  const [alpha, beta] = [app("/alpha"), app("/beta")];
+  setApps([alpha, beta]);
+  const button = () => root.querySelector<HTMLButtonElement>('[aria-label="Processes of alpha"]')!;
+  expect(button().getAttribute("aria-expanded")).toBe("false");
+  expect(activityExpanded()).toBe(false);
+  button().click();
+  expect(button().getAttribute("aria-expanded")).toBe("true");
+  expect(activityExpanded()).toBe(true);
+  filter("beta");
+  expect(root.querySelector(".app-row .name")?.textContent).toBe("beta");
+  expect(activityExpanded()).toBe(false);
+  filter("");
+  expect(activityExpanded()).toBe(true);
+  setApps([beta]);
+  expect(activityExpanded()).toBe(false);
+  setApps([alpha, beta]);
+  expect(activityExpanded()).toBe(true);
+  expect(button().getAttribute("aria-expanded")).toBe("true");
+  dispose();
   expect(activityExpanded()).toBe(false);
 });
 
-it("skips filtering and counting a shared idle list but still responds to a query and fresh data", () => {
-  const reads = vi.fn(() => 2);
-  const row: AppSample = {
-    app: "/idle", name: null, online: true, get connections() { return reads(); },
-    total: { sent: 0, recv: 0 }, rate_sent: 0, rate_recv: 0, hosts: [], processes: [],
-  };
-  const shared = [row];
-  const [apps, update] = createSignal(shared, { equals: false });
-  vi.spyOn(engine, "apps").mockImplementation(apps);
-  const host = document.createElement("div");
-  document.body.append(host);
-  const dispose = render(Activity, host);
-  try {
-    expect(host.querySelector(".app-row")).not.toBeNull();
-    reads.mockClear();
-    update(shared);
-    expect(reads).not.toHaveBeenCalled();
-    const input = host.querySelector<HTMLInputElement>("input")!;
-    input.value = "editor";
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-    expect(host.querySelector(".app-row")).toBeNull();
-    update([{ ...row, name: "Editor", connections: 3 }]);
-    const current = host.querySelector<HTMLTableRowElement>(".app-row")!;
-    expect(current.querySelector(".name")?.textContent).toBe("Editor");
-    expect(current.cells[6].textContent).toBe("3");
-  } finally {
-    dispose();
-    host.remove();
-    vi.restoreAllMocks();
-  }
-});
-
 it("says when the filters hide every app, and clears them", () => {
-  const stats = { online: true, connections: 1, total: { sent: 0, recv: 0 }, rate_sent: 0, rate_recv: 0, hosts: [], processes: [] };
-  const [apps, setApps] = createSignal<AppSample[]>([{ ...stats, app: "/editor", name: "Editor" }]);
-  vi.spyOn(engine, "apps").mockImplementation(apps);
-  vi.spyOn(engine, "online").mockReturnValue(true);
-  const host = document.createElement("div");
-  document.body.append(host);
-  const dispose = render(Activity, host);
-  const title = () => host.querySelector(".empty h3")?.textContent;
-  try {
-    const search = host.querySelector<HTMLInputElement>('input[aria-label="Filter apps"]')!;
-    search.value = "browser";
-    search.dispatchEvent(new Event("input", { bubbles: true }));
-    host.querySelectorAll<HTMLButtonElement>('[aria-label="status"] button')[2].click();
-    expect(title()).toBe("No apps match");
-    host.querySelector<HTMLButtonElement>(".empty button")!.click();
-    expect(host.querySelector(".app-row .name")?.textContent).toBe("Editor");
-    expect(search.value).toBe("");
-    expect(host.querySelector('[aria-label="status"] [aria-pressed="true"]')?.textContent).toBe("All");
-    expect(document.activeElement).toBe(search);
-    setApps([]);
-    expect(title()).toBe("No traffic yet");
-  } finally {
-    dispose();
-    host.remove();
-    localStorage.removeItem("activity.filter");
-    vi.restoreAllMocks();
+  setApps([app("/editor")]);
+  const status = root.querySelectorAll<HTMLButtonElement>('[aria-label="status"] button');
+  filter("browser");
+  status[2].click();
+  expect(root.querySelector(".empty h3")?.textContent).toBe("No apps match");
+  root.querySelector<HTMLButtonElement>(".empty button")!.click();
+  expect(root.querySelector(".app-row .name")?.textContent).toBe("editor");
+  expect(search().value).toBe("");
+  expect(status[0].getAttribute("aria-pressed")).toBe("true");
+  expect(document.activeElement).toBe(search());
+});
+
+it("shows an app's first-seen date, product and script once opened", async () => {
+  const first_seen = new Date(2026, 2, 4, 15).getTime();
+  const answers: Record<string, unknown> = {
+    list_apps: [{ app: "C:\\Tools\\node.exe", name: null, last_seen: Date.now(), first_seen, installed: true }],
+    process_product: { name: "Example Runtime", version: "4.2.1" },
+    process_script: "server.js in shop-api",
+  };
+  vi.mocked(invoke).mockImplementation(async (name) => answers[name] ?? null);
+  setApps([running([], { app: "c:\\tools\\node.exe" })]);
+  root.querySelector<HTMLElement>(".app-row")!.click();
+  const asked = vi.mocked(invoke).mock.calls.map(([name]) => name);
+  expect(asked.filter((name) => name === "list_apps" || name.startsWith("process_"))).toEqual([]);
+  root.querySelector<HTMLElement>(".proc-row")!.click();
+  const day = new Date(first_seen).toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" });
+  await vi.waitFor(() => {
+    expect(details()).toContain(`First seen by Iris ${day}`);
+    expect(details()).toContain("Example Runtime · Version 4.2.1 · Stated by the file, not verified");
+    expect(details()).toContain("Script · server.js in shop-api · From its command line; arguments are not shown");
+  });
+});
+
+it("keeps the parents and signature result while a process is idle", async () => {
+  vi.mocked(invoke).mockImplementation(async (name) => name === "process_parents" ? [{ pid: 12, path: "/p.exe" }]
+    : name === "process_signature" ? { status: "Verified", publisher: "Example Ltd" } : null);
+  setApps([running([conn("192.0.2.1")])]);
+  openProcess();
+  await vi.waitFor(() => expect(details()).toContain("Parent · /p.exe (PID 12)"));
+  expect(details()).toContain("Downloaded 12 B · Uploaded 8 B");
+  // what Iris does not know is left out, and a signature is only checked on request
+  expect(details()).not.toMatch(/First seen|Script/);
+  expect(invoke).not.toHaveBeenCalledWith("process_signature", expect.anything());
+  root.querySelector<HTMLButtonElement>(".process-details button")!.click();
+  await vi.waitFor(() => expect(details()).toContain("Example Ltd"));
+  for (const next of [running([], { online: false }), running([conn("192.0.2.1")])]) {
+    setApps([next]);
+    expect(details()).toContain("Example Ltd");
+    expect(details()).toContain("Parent · /p.exe");
   }
 });
 
-it("names each app's expand button and says whether it is open", () => {
-  const stats = { online: true, connections: 1, total: { sent: 0, recv: 0 }, rate_sent: 0, rate_recv: 0, hosts: [], processes: [] };
-  vi.spyOn(engine, "apps").mockReturnValue([{ ...stats, app: "/editor", name: "Editor" }]);
-  const host = document.createElement("div");
-  document.body.append(host);
-  const dispose = render(Activity, host);
-  try {
-    const button = host.querySelector<HTMLButtonElement>(".app-row .chev")!;
-    expect(button.getAttribute("aria-label")).toBe("Processes of Editor");
-    expect(button.getAttribute("aria-expanded")).toBe("false");
-    button.click();
-    expect(button.getAttribute("aria-expanded")).toBe("true");
-  } finally {
-    dispose();
-    host.remove();
-    vi.restoreAllMocks();
+it("drops the old parent when the PID was reused behind a hidden window or between ticks", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  let parent: string | null = "/old.exe";
+  let calls = 0;
+  vi.mocked(invoke).mockImplementation(async (name) => {
+    if (name === "process_script") return parent && `${parent}.js`;
+    if (name !== "process_parents") return null;
+    calls++;
+    return parent && [{ pid: 12, path: parent }];
+  });
+  setApps([running([conn("192.0.2.1")])]);
+  openProcess();
+  await vi.waitFor(() => expect(details()).toContain("Parent · /old.exe"));
+
+  parent = "/second.exe";
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  vi.advanceTimersByTime(60_000);
+  expect(calls).toBe(1);
+  hidden.mockReturnValue(false);
+  document.dispatchEvent(new Event("visibilitychange"));
+  await vi.waitFor(() => expect(details()).toContain("Parent · /second.exe"));
+  await vi.waitFor(() => expect(details()).toContain("Script · /second.exe.js"));
+  expect(details()).not.toContain("/old.exe");
+
+  parent = "/third.exe";
+  vi.advanceTimersByTime(10_000);
+  await vi.waitFor(() => expect(details()).toContain("Parent · /third.exe"));
+
+  // the process exited but its row lingers: what it showed is still true
+  parent = null;
+  vi.advanceTimersByTime(10_000);
+  await new Promise((resolve) => setTimeout(resolve));
+  expect(calls).toBe(4);
+  expect(details()).toContain("Parent · /third.exe");
+
+  root.querySelector<HTMLElement>(".proc-row")!.click();
+  vi.advanceTimersByTime(60_000);
+  document.dispatchEvent(new Event("visibilitychange"));
+  expect(calls).toBe(4);
+});
+
+it("keeps the focused connection through ticks, and opens the one that was chosen", () => {
+  let first = conn("192.0.2.1", 1111);
+  const second = conn("192.0.2.1", 2222);
+  setApps([running([first, second])]);
+  openProcess();
+  const row = root.querySelector<HTMLTableRowElement>(".conn-row")!;
+  row.focus();
+  for (const [change, text] of [
+    [{ rate_recv: 100 }, "100 B/s"],
+    [{ rate_sent: 7 }, "7 B/s"],
+    [{ state: "closing" }, "closing"],
+    [{ host: null }, "192.0.2.1:443"],
+    [{ host: "resolved.example" }, "resolved.example:443"],
+  ] as const) {
+    first = { ...first, ...change };
+    setApps([running([first, structuredClone(second)])]);
+    expect(row.textContent).toContain(text);
+    expect(document.activeElement).toBe(row);
   }
+
+  // the two change places
+  setApps([running([second, first])]);
+  for (const choose of [() => row.click(), () => press(row, "Enter"), () => press(row, " ")]) {
+    choose();
+    expect(drawer()?.textContent).toContain("Local port:1111");
+    press(document.body, "Escape");
+    expect(drawer()).toBeNull();
+  }
+});
+
+it("moves focus into the named connection details and back to the row on Escape", () => {
+  setApps([running([conn("192.0.2.1")])]);
+  openProcess();
+  const row = root.querySelector<HTMLTableRowElement>(".conn-row")!;
+  const close = () => drawer()!.querySelector<HTMLButtonElement>('[aria-label="close"]')!;
+  const open = () => {
+    row.focus();
+    press(row, "Enter");
+    expect(document.activeElement).toBe(close());
+  };
+
+  open();
+  expect(document.getElementById(drawer()!.getAttribute("aria-labelledby")!)?.textContent).toBe("Outgoing connection");
+  press(close(), "Escape");
+  expect(drawer()).toBeNull();
+  expect(document.activeElement).toBe(row);
+
+  // a button that disables itself drops the focus to the page
+  open();
+  close().blur();
+  press(document.body, "Escape");
+  expect(document.activeElement).toBe(row);
+
+  // focus that has moved elsewhere stays there
+  open();
+  const elsewhere = root.querySelector<HTMLButtonElement>(".seg button")!;
+  elsewhere.focus();
+  press(elsewhere, "Escape");
+  expect(drawer()).toBeNull();
+  expect(document.activeElement).toBe(elsewhere);
+
+  // the connection ends while its details are open, so its row is gone
+  open();
+  setApps([running([])]);
+  expect(row.isConnected).toBe(false);
+  close().click();
+  expect(document.activeElement).toBe(search());
+});
+
+const countries: Record<string, string> = { "192.0.2.1": "Canada", "192.0.2.2": "France", "192.0.2.3": "Japan" };
+const country = (ip: string): Annotation[] =>
+  [{ key: "geo.country", label: "Country", value: { Text: countries[ip] }, severity: "info" }];
+const openRanks = async () => {
+  root.querySelector("details")!.open = true;
+  await vi.waitFor(() => expect(root.querySelector(".activity-ranks .seg")).toBeTruthy());
+};
+const openMap = async () => {
+  await openRanks();
+  root.querySelectorAll<HTMLButtonElement>(".activity-ranks .seg button")[1].click();
+  await vi.waitFor(() => expect(root.querySelector(".map-list button")).toBeTruthy());
+};
+const place = (name: string) =>
+  [...root.querySelectorAll<HTMLButtonElement>(".map-list button")].find((b) => b.textContent!.startsWith(name))!;
+
+it("keeps keyboard focus through re-ranking, selecting and going back", async () => {
+  vi.spyOn(engine, "annotationsFor").mockImplementation(country);
+  const [a, f, j] = ["192.0.2.1", "192.0.2.2", "192.0.2.3"];
+  const start = [conn(a, 1), conn(a, 2), conn(f, 3), conn(j, 4)];
+  setApps([running(start)]);
+  await openMap();
+  // each step takes the focused country from the bottom of the list to the top
+  const steps: [string, Conn[]][] = [
+    ["Japan", [conn(a, 1), conn(f, 3), conn(j, 4), conn(j, 5)]],
+    ["France", [conn(a, 1), conn(f, 3), conn(f, 6), conn(f, 7), conn(j, 4), conn(j, 5)]],
+    ["Canada", start],
+  ];
+  for (const [name, conns] of steps) {
+    const button = place(name);
+    button.focus();
+    setApps([running(conns)]);
+    expect(root.querySelector(".map-list button")).toBe(button);
+    expect(document.activeElement).toBe(button);
+  }
+  place("France").focus();
+  place("France").click();
+  expect(document.activeElement).toBe(root.querySelector(".map-back"));
+  root.querySelector<HTMLButtonElement>(".map-back")!.click();
+  expect(document.activeElement).toBe(place("France"));
+  // the focused country's connections all closed
+  setApps([running([conn(a)])]);
+  expect(document.activeElement).toBe(root.querySelector(".map-list"));
+
+  search().focus();
+  setApps([running(start)]);
+  expect(document.activeElement).toBe(search());
+});
+
+it("lists local connections apart from the countries", async () => {
+  const scopes: Record<string, string> = {
+    "127.0.0.1": "Loopback", "192.168.1.9": "Private network", "224.0.0.251": "Multicast", "198.51.100.7": "Public internet",
+  };
+  vi.spyOn(engine, "annotationsFor").mockImplementation((ip) => scopes[ip]
+    ? [{ key: "net.scope", label: "Network", value: { Text: scopes[ip] }, severity: "info" as const }]
+    : country(ip));
+  setApps([running([
+    conn("127.0.0.1", 1), conn("127.0.0.1", 2), conn("127.0.0.1", 3),
+    conn("192.168.1.9", 4), conn("224.0.0.251", 5), conn("198.51.100.7", 6), conn("192.0.2.1", 7),
+  ])]);
+  await openRanks();
+  const top = Array.from(root.querySelectorAll(".activity-ranks .tile"), (tile) => tile.querySelector(".sub")?.textContent);
+  expect(top).toEqual(["127.0.0.1.example3", "Canada1"]);
+
+  await openMap();
+  const listed = [...root.querySelectorAll(".map-list > *")].map((el) =>
+    [(el.querySelector("span") ?? el).firstChild!.textContent, el.querySelector("strong")?.textContent]);
+  expect(listed).toEqual([
+    ["Canada", "1"], ["Not on the map", undefined], ["This PC", "3"], ["Local network", "2"], ["Unknown location", "1"],
+  ]);
+  expect(root.querySelector(".map-caption")!.textContent).toBe("All locations · 7 active · 5 local");
+  place("This PC").click();
+  expect(root.querySelector(".map-caption")!.textContent).toBe("This PC · 3 active");
+  expect(root.querySelector(".map-list > div strong")!.textContent).toBe("3");
+  filter("another app");
+  expect(root.querySelector(".map-list")!.textContent).toContain("No active connections");
+});
+
+it("asks for a country again after a failed or skipped lookup", async () => {
+  let calls = 0;
+  vi.mocked(invoke).mockImplementation(async (name) => {
+    if (name !== "get_enrichment") return null;
+    if (++calls === 1) throw new Error("timeout");
+    return calls === 2 ? [] : [{ target: { Endpoint: "192.0.2.1" }, annotations: country("192.0.2.1") }];
+  });
+  const tick = (conns = [conn("192.0.2.1")]) => setApps([running(conns)]);
+  const known = () => root.querySelectorAll(".activity-ranks .tile")[1].textContent;
+  tick();
+  await openRanks();
+  expect(known()).toContain("No data");
+  tick();
+  await vi.waitFor(() => expect(calls).toBe(2));
+  await new Promise((resolve) => setTimeout(resolve));
+  tick();
+  await vi.waitFor(() => expect(known()).toContain("Canada"));
+  tick();
+  expect(calls).toBe(3);
+  // while an address is away, its country can be dropped to save memory
+  tick([]);
+  tick();
+  expect(calls).toBe(4);
 });

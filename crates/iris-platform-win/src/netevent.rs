@@ -321,63 +321,26 @@ mod tests {
     use super::{map_device_path, to_drive_path};
 
     #[test]
-    fn leaves_a_drive_letter_path_alone() {
-        assert_eq!(
-            to_drive_path("c:\\windows\\system32\\svchost.exe"),
-            "c:\\windows\\system32\\svchost.exe"
-        );
-    }
-
-    #[test]
-    fn leaves_an_unmapped_device_path_intact_rather_than_mangling_it() {
-        let path = "\\device\\nothingmapped\\app.exe";
-        assert_eq!(to_drive_path(path), path);
-    }
-
-    fn volumes() -> Vec<(String, String)> {
-        vec![
-            ("\\Device\\HarddiskVolume1".to_string(), "c:".to_string()),
-            ("\\Device\\HarddiskVolume10".to_string(), "d:".to_string()),
+    fn a_device_path_becomes_the_drive_path_of_its_own_volume() {
+        let map = [
+            (r"\Device\HarddiskVolume1", "c:"),
+            (r"\Device\HarddiskVolume10", "d:"),
+            (r"\Device\Mup", "x:"),
+            (r"\Device\Mup\server\share", "z:"),
         ]
-    }
-
-    #[test]
-    fn device_volume_one_does_not_capture_volume_ten() {
-        assert_eq!(
-            map_device_path("\\device\\harddiskvolume10\\games\\x.exe", &volumes()).as_deref(),
-            Some("d:\\games\\x.exe")
-        );
-    }
-
-    #[test]
-    fn device_prefix_matches_case_insensitively() {
-        assert_eq!(
-            map_device_path("\\DEVICE\\HARDDISKVOLUME1\\Tools\\X.EXE", &volumes()).as_deref(),
-            Some("c:\\Tools\\X.EXE")
-        );
-    }
-
-    #[test]
-    fn device_path_with_a_multibyte_char_at_the_cut_does_not_panic() {
-        let path = "\\device\\harddiskvolume\u{e9}\\x.exe";
-        assert!(!path.is_char_boundary("\\Device\\HarddiskVolume1".len()));
-        assert_eq!(map_device_path(path, &volumes()), None);
-    }
-
-    #[test]
-    fn device_name_alone_is_not_a_path() {
-        assert_eq!(map_device_path("\\device\\harddiskvolume1", &volumes()), None);
-    }
-
-    #[test]
-    fn device_longest_prefix_wins() {
-        let map = vec![
-            ("\\Device\\Mup".to_string(), "x:".to_string()),
-            ("\\Device\\Mup\\server\\share".to_string(), "z:".to_string()),
-        ];
-        assert_eq!(
-            map_device_path("\\device\\mup\\server\\share\\app.exe", &map).as_deref(),
-            Some("z:\\app.exe")
-        );
+        .map(|(device, letter)| (device.to_string(), letter.to_string()));
+        for (path, expected) in [
+            (r"\DEVICE\HARDDISKVOLUME1\Tools\X.EXE", Some(r"c:\Tools\X.EXE")),
+            (r"\device\harddiskvolume10\games\x.exe", Some(r"d:\games\x.exe")),
+            (r"\device\mup\server\share\app.exe", Some(r"z:\app.exe")),
+            (r"\device\harddiskvolume1", None),
+            // two bytes long, so the end of a device name falls inside it
+            ("\\device\\harddiskvolume\u{e9}\\x.exe", None),
+        ] {
+            assert_eq!(map_device_path(path, &map).as_deref(), expected, "{path}");
+        }
+        for path in [r"c:\windows\system32\svchost.exe", r"\device\nothingmapped\app.exe"] {
+            assert_eq!(to_drive_path(path), path);
+        }
     }
 }

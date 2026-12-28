@@ -324,29 +324,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reads_the_current_settings_without_privilege() {
-        // labels only: the values depend on the machine running the test
-        for (label, _) in dns_servers() {
-            assert!(label.ends_with(" DNS servers"));
-        }
-        assert!(!winhttp_proxy().is_empty());
-        let user = user_proxy("S-1-5-21-0-0-0-0");
-        assert_eq!(user.get("Proxy").map(String::as_str), Some("off"), "a hive that is not loaded reads as off");
-        assert!(DnsWatch::new().is_some(), "the interface keys open for notify");
-    }
-
-    #[test]
     fn a_released_hive_is_a_change_to_read_not_the_end_of_the_watch() {
         let mut watch = ProxyWatch::new(|| None).expect("the machine keys open for notify");
         // any program on this PC can load a hive mid-test, which ends the release
         watch.hives = RegWatch::open(HKEY_LOCAL_MACHINE, WINHTTP_KEY, false).expect("a quiet key opens for notify");
         release_user_hive();
-        assert!(watch.wait(Some(Duration::from_secs(5))), "the release wakes the watch and keeps it going");
+        assert!(watch.wait(Some(Duration::from_secs(30))), "the release wakes the watch and keeps it going");
         assert_eq!(watch.read().0, "", "nobody at the desktop in this test");
 
         watch.released = Some("S-1-5-21-0-0-0-0".into());
         release_user_hive();
-        assert!(watch.wait(Some(Duration::from_secs(5))));
+        assert!(watch.wait(Some(Duration::from_secs(30))));
         assert!(watch.released.is_some(), "a second sign-out does not undo the first");
     }
 

@@ -123,12 +123,8 @@ mod tests {
         assert_eq!(addrs.len(), 2);
         assert!(addrs.contains(&"192.0.2.7:443".parse().unwrap()));
         assert!(addrs.contains(&"[2001:db8::1]:8443".parse().unwrap()));
-    }
-
-    #[test]
-    fn named_hosts_are_flagged_for_dns() {
+        // DNS is only opened for a grant that names a host
+        assert!(!host_is_name("192.0.2.7:443") && !host_is_name("[2001:db8::1]:8443"));
         assert!(host_is_name("api.example.com:443"));
-        assert!(!host_is_name("192.0.2.7:443"));
-        assert!(!host_is_name("[2001:db8::1]:8443"));
     }
 }

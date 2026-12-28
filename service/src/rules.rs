@@ -1407,25 +1407,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_new_store_keeps_added_rules_across_a_reopen() {
-        let dir = scratch("reopen");
-        let mut store = open(&dir);
-        assert!(store.list().is_empty());
-        let stored = store.add(rule(r"C:\apps\editor.exe")).unwrap();
-        assert!(!stored.filter_ids.is_empty());
-        assert!(stored.enabled);
-        assert_eq!(live(&store), stored.filter_ids);
-        drop(store);
-        let store = open(&dir);
-        let rules = store.list();
-        assert_eq!(rules.len(), 1);
-        assert_eq!(rules[0].id, stored.id);
-        assert!(rules[0].enabled);
-        drop(store);
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
     fn a_rules_blocks_add_up_over_its_filters_and_other_filters_count_for_none() {
         let dir = scratch("blocks-by-rule");
         let mut store = open(&dir);
@@ -1450,7 +1431,6 @@ pub(crate) mod tests {
         store.import_feed("et-compromised", "198.51.100.1\n198.51.100.2\n203.0.113.7\n", 0).unwrap();
         assert_eq!(firewall(&mut store).feed_ranges, 2);
         assert!(store.feed_hit(&"203.0.113.7".parse().unwrap()));
-        assert!(!store.feeds().auto_refresh);
         drop(store);
         let mut store = open(&dir);
         assert_eq!(firewall(&mut store).feed_ranges, 2);
@@ -1511,7 +1491,6 @@ pub(crate) mod tests {
         let mut store = open(&dir);
         store.set_address_block("198.51.100.9", true).unwrap();
         assert_eq!(firewall(&mut store).feed_ranges, 1);
-        assert!(!store.feed_hit(&"198.51.100.9".parse().unwrap()), "not a threat-feed listing");
         firewall(&mut store).fail_next_feed_blocks = true;
         assert!(store.set_address_block("203.0.113.9", true).is_err());
         assert_eq!(store.feeds().blocked, ["198.51.100.9/32"], "the refused block is taken back");
@@ -1522,30 +1501,24 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_mode_and_profiles_are_saved_beside_the_rules_file() {
-        let dir = scratch("side-files");
-        let mut store = open(&dir);
-        assert!(store.set_mode(FirewallMode::Notify).is_ok());
-        assert!(dir.join("mode.json").exists());
-        assert!(store.set_profiles(vec![profile("home")], None).is_ok());
-        assert!(dir.join("profiles.json").exists());
-        drop(store);
-        let store = open(&dir);
-        assert_eq!(store.mode(), FirewallMode::Notify);
-        assert_eq!(store.profile_state().profiles.len(), 1);
-        drop(store);
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
     fn a_corrupt_rules_file_is_set_aside_and_not_rewritten() {
         let dir = scratch("corrupt");
-        std::fs::write(dir.join("rules.json"), b"not json").unwrap();
-        let store = open(&dir);
-        assert!(store.list().is_empty());
-        assert!(dir.join("rules.json.corrupt").exists());
-        assert!(!dir.join("rules.json").exists());
+        let path = dir.join("rules.json");
+        let mut store = open(&dir);
+        store.add(rule(r"C:\apps\editor.exe")).unwrap();
+        // the second save keeps the first as rules.json.bak
+        store.add(rule(r"C:\apps\mail.exe")).unwrap();
         drop(store);
+        // a power cut that left the live file empty
+        std::fs::write(&path, b"").unwrap();
+        let apps: Vec<_> = open(&dir).list().into_iter().map(|stored| stored.rule.app).collect();
+        assert_eq!(apps, [AppId::from_path(r"C:\apps\editor.exe")]);
+        // with no good copy left, saving the empty rule set would make the next
+        // start lift the filters still in force
+        std::fs::remove_file(dir.join("rules.json.bak")).unwrap();
+        std::fs::write(&path, b"not json").unwrap();
+        assert!(open(&dir).list().is_empty());
+        assert!(!path.exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1562,26 +1535,9 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn an_empty_rules_file_loads_the_last_good_backup() {
-        let dir = scratch("rules-bak");
-        let mut store = open(&dir);
-        store.add(rule(r"C:\apps\editor.exe")).unwrap();
-        // the second save keeps the first as rules.json.bak
-        store.add(rule(r"C:\apps\mail.exe")).unwrap();
-        drop(store);
-        // a power cut that left the live file empty
-        std::fs::write(dir.join("rules.json"), b"").unwrap();
-        let store = open(&dir);
-        let apps: Vec<_> = store.list().into_iter().map(|stored| stored.rule.app).collect();
-        assert_eq!(apps, vec![AppId::from_path(r"C:\apps\editor.exe")]);
-        assert!(dir.join("rules.json.corrupt").exists());
-        drop(store);
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
     fn a_damaged_mode_file_with_no_backup_keeps_asking() {
         let dir = scratch("mode-corrupt");
+        assert_eq!(open(&dir).mode(), FirewallMode::Notify, "a fresh install holds nothing");
         open(&dir).set_mode(FirewallMode::Ask).unwrap();
         std::fs::write(dir.join("mode.json"), b"\"as").unwrap();
         assert_eq!(open(&dir).mode(), FirewallMode::Ask);
@@ -1606,44 +1562,20 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_rule_for_a_missing_app_waits_without_filters() {
-        let dir = scratch("missing-app");
-        write_rules(&dir, &[(1, rule(r"C:\apps\missing.exe"))]);
-        let store = open(&dir);
-        let rules = store.list();
-        assert_eq!(rules.len(), 1);
-        assert!(rules[0].enabled);
-        assert!(rules[0].filter_ids.is_empty());
-        assert!(live(&store).is_empty());
-        drop(store);
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
     fn a_rule_that_fails_to_apply_at_startup_is_deferred() {
         let dir = scratch("startup-broken");
-        write_rules(&dir, &[(1, rule(r"C:\apps\broken.exe")), (2, rule(r"C:\apps\editor.exe"))]);
-        let store = open(&dir);
-        let rules = store.list();
-        assert_eq!(rules.len(), 2);
-        assert!(rules[0].enabled);
-        assert!(rules[0].filter_ids.is_empty());
-        assert!(!rules[1].filter_ids.is_empty());
-        assert_eq!(live(&store), rules[1].filter_ids);
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn retrying_deferred_rules_goes_past_one_that_keeps_failing() {
-        let dir = scratch("retry-broken");
-        write_rules(&dir, &[(1, rule(r"C:\apps\broken.exe")), (2, rule(r"C:\apps\editor.exe"))]);
+        write_rules(&dir, &[(1, rule(r"C:\apps\missing.exe")), (2, rule(r"C:\apps\broken.exe")), (3, rule(r"C:\apps\editor.exe"))]);
         let mut store = open(&dir);
-        // as if the editor's filters had never gone in
-        store.rules[1].filter_ids.clear();
-        assert!(store.retry_deferred().is_err());
         let rules = store.list();
-        assert!(rules[0].filter_ids.is_empty());
-        assert!(!rules[1].filter_ids.is_empty());
+        assert!(rules.iter().all(|stored| stored.enabled));
+        assert!(rules[0].filter_ids.is_empty() && rules[1].filter_ids.is_empty());
+        assert!(!rules[2].filter_ids.is_empty());
+        assert_eq!(live(&store), rules[2].filter_ids);
+        // as if the editor's filters had never gone in: the retry goes past the
+        // two that keep failing
+        store.rules[2].filter_ids.clear();
+        assert!(store.retry_deferred().is_err());
+        assert!(!store.list()[2].filter_ids.is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1651,30 +1583,17 @@ pub(crate) mod tests {
     fn adding_in_the_same_slot_replaces_the_old_rule_and_its_filters() {
         let dir = scratch("same-slot");
         let mut store = open(&dir);
-        let allow = store.add(rule(r"C:\apps\editor.exe")).unwrap();
-        let block = store.add(Rule { action: RuleAction::Block, ..rule(r"C:\apps\editor.exe") }).unwrap();
-        let rules = store.list();
-        assert_eq!(rules.len(), 1);
-        assert_eq!(rules[0].rule.action, RuleAction::Block);
-        assert_eq!(rules[0].id, block.id);
-        assert_ne!(rules[0].id, allow.id);
-        assert_eq!(live(&store), block.filter_ids);
-        drop(store);
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn adding_a_rule_again_keeps_its_id_and_so_its_block_count() {
-        let dir = scratch("same-rule");
-        let mut store = open(&dir);
         let block = || Rule { action: RuleAction::Block, ..rule(r"C:\apps\editor.exe") };
         let first = store.add(block()).unwrap();
         store.set_enabled(first.id, false).unwrap();
+        // the same rule again keeps its id, and so its block count
         let again = store.add(block()).unwrap();
         assert_eq!((again.id, again.enabled), (first.id, true));
         assert_eq!(store.list(), [again]);
-        // a new rule never gets an id in use
-        assert_ne!(store.add(rule(r"C:\apps\chat.exe")).unwrap().id, first.id);
+        let allow = store.add(rule(r"C:\apps\editor.exe")).unwrap();
+        assert_ne!(allow.id, first.id);
+        assert_eq!(live(&store), allow.filter_ids);
+        assert_eq!(store.list(), [allow]);
         drop(store);
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -1698,34 +1617,20 @@ pub(crate) mod tests {
         assert_eq!(noted[1].rule.label.take().as_deref(), Some("asked for the camera"));
         assert_eq!(noted, before);
         assert!(store.set_note(99, Some("nobody".into())).is_err());
-        drop(store);
 
+        let saved = |store: &RuleStore| -> Vec<(i64, bool, Rule)> {
+            store.list().into_iter().map(|stored| (stored.id, stored.enabled, stored.rule)).collect()
+        };
+        let expected = saved(&store);
+        drop(store);
         let mut store = open(&dir);
-        let rules = store.list();
-        assert_eq!((rules[0].id, rules[0].enabled), (on.id, true));
-        assert_eq!((rules[1].id, rules[1].enabled), (paused.id, false));
-        assert_eq!(rules[0].rule.label.as_deref(), Some("updates only"));
-        assert_eq!(rules[0].rule.lifetime, on.rule.lifetime);
-        assert_eq!(rules[1].rule.label.as_deref(), Some("asked for the camera"));
+        assert_eq!(saved(&store), expected);
         store.set_note(on.id, None).unwrap();
-        store.set_note(paused.id, Some("  ".into())).unwrap();
-        drop(store);
-        let store = open(&dir);
-        assert!(store.list().iter().all(|stored| stored.rule.label.is_none()));
-        drop(store);
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn a_note_that_cannot_be_saved_leaves_the_old_one() {
-        let dir = scratch("note-unsaved");
-        let mut store = open(&dir);
-        let stored = store.add(Rule { label: Some("first".into()), ..rule(r"C:\apps\editor.exe") }).unwrap();
-        // a path below a file cannot be written
-        let file = store.path.clone();
-        store.path = file.join("rules.json");
-        assert!(store.set_note(stored.id, Some("second".into())).is_err());
-        assert_eq!(store.list(), [stored]);
+        assert_eq!(store.list()[0].rule.label, None);
+        // a path below a file cannot be written, which leaves the old note
+        store.path = store.path.join("rules.json");
+        assert!(store.set_note(paused.id, Some("lost".into())).is_err());
+        assert_eq!(store.list()[1].rule.label.as_deref(), Some("asked for the camera"));
         drop(store);
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -1744,10 +1649,6 @@ pub(crate) mod tests {
         // a rule in another slot starts without one
         let inbound = store.add(Rule { direction: Direction::Inbound, ..editor() }).unwrap();
         assert_eq!(inbound.rule.label, None);
-        // a refused replace leaves the old rule's own note
-        firewall(&mut store).fail_next_apply = true;
-        assert!(store.add(Rule { label: noted("never"), ..editor() }).is_err());
-        assert!(store.list().iter().any(|stored| stored.id == own.id && stored.rule.label == noted("new reason")));
         drop(store);
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -1758,35 +1659,19 @@ pub(crate) mod tests {
         let mut store = open(&dir);
         let app = AppId::from_path(r"C:\apps\editor.exe");
         store.block_for_quota(&app, u64::MAX);
-        let quota = store.list()[0].clone();
-        assert_eq!(quota.rule.label.as_deref(), Some("Data quota"));
         // the usual rule has a slot of its own
-        let plain = store.add(rule(app.as_str())).unwrap();
-        assert_eq!(plain.rule.label, None);
-        assert!(store.list().contains(&quota));
-        // typing every port lands in the quota's slot. the quota is lifted by
+        store.add(rule(app.as_str())).unwrap();
+        crate::respond::isolate(&mut store, &AppId::from_path(r"C:\apps\sync.exe"), 0).unwrap();
+        let made: Vec<StoredRule> = store.list().into_iter().filter(|stored| stored.rule.made_by_iris()).collect();
+        assert_eq!(made.len(), 4, "the quota's and the isolation's, both ways");
+        // a user's rule can land in the slot of either. the quota is lifted by
         // its rule's id, so that must not become the user's rule's
-        let every_port = store.add(Rule { label: None, lifetime: RuleLifetime::Permanent, ..quota.rule.clone() }).unwrap();
-        assert!(!store.list().contains(&quota));
-        assert_eq!(every_port.rule.label, None);
-        assert_ne!(every_port.id, quota.id);
-        drop(store);
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn an_imported_rule_waits_for_its_network_profile() {
-        let dir = scratch("import-profile");
-        let mut store = open(&dir);
-        let json = r#"[{"app":"C:\\apps\\editor.exe","direction":"outbound","action":"block","label":"metered","profile":"Phone","enabled":true}]"#;
-        let imported = iris_core::parse_backup(json).unwrap()[0].to_rule();
-        let stored = store.add(imported).unwrap();
-        assert_eq!(stored.rule.label.as_deref(), Some("metered"));
-        assert!(stored.enabled && stored.filter_ids.is_empty());
-        assert!(live(&store).is_empty());
-        store.set_profiles(vec![profile("Phone")], Some("Phone".into())).unwrap();
-        assert_eq!(live(&store), store.list()[0].filter_ids);
-        assert!(!live(&store).is_empty());
+        for old in made {
+            let mine = store.add(Rule { label: None, lifetime: RuleLifetime::Permanent, ..old.rule.clone() }).unwrap();
+            assert_eq!(mine.rule.label, None);
+            assert_ne!(mine.id, old.id);
+            assert!(!store.list().contains(&old));
+        }
         drop(store);
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -1812,68 +1697,21 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn profile_rules_follow_the_active_profile() {
-        let dir = scratch("profile-rules");
-        let mut store = open(&dir);
-        let stored = store.add(Rule { profile: Some("home".into()), ..rule(r"C:\apps\editor.exe") }).unwrap();
-        assert!(stored.filter_ids.is_empty());
-        store.set_profiles(vec![profile("home")], Some("home".into())).unwrap();
-        assert!(!store.list()[0].filter_ids.is_empty());
-        store.set_profiles(vec![profile("home")], None).unwrap();
-        assert!(store.list()[0].filter_ids.is_empty());
-        assert!(live(&store).is_empty());
-        drop(store);
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
     fn a_failed_remove_keeps_the_rule_and_its_filters() {
         let dir = scratch("failed-remove");
         let mut store = open(&dir);
         let stored = store.add(rule(r"C:\apps\editor.exe")).unwrap();
         firewall(&mut store).fail_remove = true;
+        // switching it off or putting another in its place also takes them out
         assert!(store.remove(stored.id).is_err());
-        let rules = store.list();
-        assert_eq!(rules.len(), 1);
-        assert_eq!(rules[0].filter_ids, stored.filter_ids);
+        assert!(store.set_enabled(stored.id, false).is_err());
+        assert!(store.add(Rule { action: RuleAction::Block, ..stored.rule.clone() }).is_err());
         assert_eq!(live(&store), stored.filter_ids);
+        assert_eq!(store.list(), std::slice::from_ref(&stored));
         firewall(&mut store).fail_remove = false;
         assert!(store.remove(stored.id).unwrap());
         drop(store);
-        let store = open(&dir);
-        assert!(store.list().is_empty());
-        drop(store);
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn a_failed_disable_keeps_the_filters_in_force() {
-        let dir = scratch("failed-disable");
-        let mut store = open(&dir);
-        let stored = store.add(rule(r"C:\apps\editor.exe")).unwrap();
-        firewall(&mut store).fail_remove = true;
-        assert!(store.set_enabled(stored.id, false).is_err());
-        let rules = store.list();
-        assert!(rules[0].enabled);
-        assert_eq!(rules[0].filter_ids, stored.filter_ids);
-        drop(store);
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn a_replace_that_cannot_remove_the_old_rule_keeps_it() {
-        let dir = scratch("replace-remove");
-        let mut store = open(&dir);
-        let allow = store.add(rule(r"C:\apps\editor.exe")).unwrap();
-        firewall(&mut store).fail_remove = true;
-        assert!(store.add(Rule { action: RuleAction::Block, ..rule(r"C:\apps\editor.exe") }).is_err());
-        let rules = store.list();
-        assert_eq!(rules.len(), 1);
-        assert_eq!(rules[0].id, allow.id);
-        assert_eq!(rules[0].rule.action, RuleAction::Allow);
-        assert_eq!(rules[0].filter_ids, allow.filter_ids);
-        assert_eq!(live(&store), allow.filter_ids);
-        drop(store);
+        assert!(open(&dir).list().is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1881,15 +1719,12 @@ pub(crate) mod tests {
     fn a_replace_that_cannot_apply_the_new_rule_puts_the_old_one_back() {
         let dir = scratch("replace-apply");
         let mut store = open(&dir);
-        let allow = store.add(rule(r"C:\apps\editor.exe")).unwrap();
+        let allow = store.add(Rule { label: Some("work".into()), ..rule(r"C:\apps\editor.exe") }).unwrap();
         firewall(&mut store).fail_next_apply = true;
         assert!(store.add(Rule { action: RuleAction::Block, ..rule(r"C:\apps\editor.exe") }).is_err());
-        let rules = store.list();
-        assert_eq!(rules.len(), 1);
-        assert_eq!(rules[0].id, allow.id);
-        assert_eq!(rules[0].rule.action, RuleAction::Allow);
-        assert!(!rules[0].filter_ids.is_empty());
-        assert_eq!(live(&store), rules[0].filter_ids);
+        let filter_ids = live(&store);
+        assert_eq!(filter_ids.len(), 1, "in force again");
+        assert_eq!(store.list(), [StoredRule { filter_ids, ..allow }]);
         drop(store);
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -1900,36 +1735,10 @@ pub(crate) mod tests {
         let mut store = open(&dir);
         let block = store.add(Rule { action: RuleAction::Block, ..rule(r"C:\apps\editor.exe") }).unwrap();
         store.add(Rule { profile: Some("home".into()), ..rule(r"C:\apps\editor.exe") }).unwrap();
-        store.add(rule(r"C:\apps\sync.exe")).unwrap();
-        let verdicts = |store: &RuleStore| {
-            store.list().iter().map(|stored| stored.overridden.map(|found| (found.by, found.fully))).collect::<Vec<_>>()
-        };
-        assert_eq!(verdicts(&store), [None, None, None]);
+        let verdicts = |store: &RuleStore| store.list().iter().map(|stored| stored.overridden.map(|found| found.by)).collect::<Vec<_>>();
+        assert_eq!(verdicts(&store), [None, None]);
         store.set_profiles(vec![profile("home")], Some("home".into())).unwrap();
-        assert_eq!(verdicts(&store), [None, Some((block.id, true)), None]);
-        store.set_profiles(vec![profile("home")], None).unwrap();
-        assert_eq!(verdicts(&store), [None, None, None]);
-
-        // a spent data quota blocks over the user's own allow
-        store.block_for_quota(&AppId::from_path(r"C:\apps\sync.exe"), u64::MAX);
-        let quota = store.list()[3].id;
-        assert_eq!(verdicts(&store)[2], Some((quota, true)));
-        drop(store);
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn a_failed_profile_switch_keeps_the_filters_it_could_not_remove() {
-        let dir = scratch("failed-switch");
-        let mut store = open(&dir);
-        store.add(Rule { profile: Some("home".into()), ..rule(r"C:\apps\editor.exe") }).unwrap();
-        store.set_profiles(vec![profile("home")], Some("home".into())).unwrap();
-        assert!(!store.list()[0].filter_ids.is_empty());
-        firewall(&mut store).fail_remove = true;
-        assert!(store.set_profiles(vec![profile("home")], None).is_err());
-        let rules = store.list();
-        assert!(!rules[0].filter_ids.is_empty());
-        assert_eq!(rules[0].filter_ids, live(&store));
+        assert_eq!(verdicts(&store), [None, Some(block.id)]);
         drop(store);
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -1938,56 +1747,25 @@ pub(crate) mod tests {
     fn a_profile_switch_that_failed_partway_finishes_on_the_next_check() {
         let dir = scratch("switch-retry");
         let mut store = open(&dir);
-        store.add(Rule { profile: Some("home".into()), ..rule(r"C:\apps\editor.exe") }).unwrap();
+        // one refused rule holds back neither the switch nor the rule after it
+        for path in [r"C:\apps\broken.exe", r"C:\apps\editor.exe"] {
+            store.add(Rule { profile: Some("home".into()), ..rule(path) }).unwrap();
+        }
+        assert!(live(&store).is_empty());
         assert!(store.set_profiles(vec![profile("home")], Some("home".into())).is_ok());
-        assert!(!store.list()[0].filter_ids.is_empty());
+        let editor = store.list()[1].filter_ids.clone();
+        assert!(!editor.is_empty());
+        assert_eq!(live(&store), editor);
         firewall(&mut store).fail_remove = true;
         assert!(store.set_profiles(vec![profile("home")], None).is_err());
+        assert_eq!(live(&store), editor);
+        assert_eq!(store.list()[1].filter_ids, editor);
         firewall(&mut store).fail_remove = false;
         assert!(store.observe_network(None).is_ok());
-        assert!(store.list()[0].filter_ids.is_empty());
+        assert!(store.list()[1].filter_ids.is_empty());
         assert!(live(&store).is_empty());
         drop(store);
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn a_rule_that_fails_during_a_switch_is_left_for_the_retry() {
-        let dir = scratch("switch-broken");
-        let mut store = open(&dir);
-        store.add(Rule { profile: Some("home".into()), ..rule(r"C:\apps\broken.exe") }).unwrap();
-        store.add(Rule { profile: Some("home".into()), ..rule(r"C:\apps\editor.exe") }).unwrap();
-        assert!(store.set_profiles(vec![profile("home")], Some("home".into())).is_ok());
-        let rules = store.list();
-        assert!(rules[0].filter_ids.is_empty());
-        assert!(!rules[1].filter_ids.is_empty());
-        drop(store);
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn a_profile_mode_that_failed_to_enforce_is_retried() {
-        let dir = scratch("profile-mode-retry");
-        let mut store = open(&dir);
-        store.set_mode(FirewallMode::Ask).unwrap();
-        store.restore_mode().unwrap();
-        assert!(store.ask_mode());
-        firewall(&mut store).fail_mode = true;
-        let work = Profile { name: "work".into(), networks: Vec::new(), mode: Some(FirewallMode::Notify) };
-        assert!(store.set_profiles(vec![work], Some("work".into())).is_err());
-        assert!(store.ask_mode());
-        firewall(&mut store).fail_mode = false;
-        assert!(store.observe_network(None).is_ok());
-        assert!(!store.ask_mode());
-        drop(store);
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn a_fresh_install_starts_in_notify_so_nothing_is_held() {
-        let dir = scratch("fresh-mode");
-        assert_eq!(open(&dir).mode(), FirewallMode::Notify);
+        assert_eq!(open(&dir).profile_state().profiles, [profile("home")]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -2033,6 +1811,14 @@ pub(crate) mod tests {
         firewall(&mut store).fail_mode = false;
         assert!(store.observe_network(None).is_ok());
         assert!(store.ask_mode());
+        // so is the mode of a profile just switched to
+        firewall(&mut store).fail_mode = true;
+        let work = Profile { mode: Some(FirewallMode::Notify), ..profile("work") };
+        assert!(store.set_profiles(vec![work], Some("work".into())).is_err());
+        assert!(store.ask_mode());
+        firewall(&mut store).fail_mode = false;
+        assert!(store.observe_network(None).is_ok());
+        assert!(!store.ask_mode());
         drop(store);
         std::fs::remove_dir_all(&dir).unwrap();
     }

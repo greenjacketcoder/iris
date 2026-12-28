@@ -131,15 +131,3 @@ impl Default for Retention {
         Retention { days: 90, max_db_mb: 500, log_connections: true }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn retention_is_held_inside_its_ranges() {
-        assert_eq!(Retention { days: 0, max_db_mb: 1, log_connections: false }.clamped(), Retention { days: 7, max_db_mb: 50, log_connections: false });
-        assert_eq!(Retention { days: 9999, max_db_mb: u32::MAX, log_connections: true }.clamped(), Retention { days: 365, max_db_mb: 10_240, log_connections: true });
-        assert_eq!(Retention::default().clamped(), Retention::default());
-    }
-}

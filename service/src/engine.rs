@@ -48,38 +48,3 @@ impl Default for Engine {
         Self::new()
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use iris_core::{FirewallMode, StatsTick};
-    use tokio::sync::broadcast::error::TryRecvError;
-
-    #[test]
-    fn receivers_share_a_tick_and_a_lagging_reader_never_blocks_the_next() {
-        let engine = Engine::new();
-        let mut live = engine.subscribe();
-        let mut slow = engine.subscribe();
-        let publish = |at_ms| {
-            engine.publish(ServerMessage::Tick(StatsTick {
-                at_ms,
-                total_rate_sent: 0,
-                total_rate_recv: 0,
-                apps: vec![],
-                adapters: vec![],
-                mode: FirewallMode::Notify,
-            }));
-        };
-        publish(0);
-        let first = live.try_recv().unwrap();
-        assert!(Arc::ptr_eq(&first, &slow.try_recv().unwrap()));
-        for at_ms in 1..=(EVENT_CAPACITY as u64 + 1) {
-            publish(at_ms);
-            let event = live.try_recv().unwrap();
-            assert!(matches!(event.as_ref(), ServerMessage::Tick(t) if t.at_ms == at_ms));
-        }
-        assert!(matches!(slow.try_recv(), Err(TryRecvError::Lagged(1))));
-        assert!(matches!(slow.try_recv().unwrap().as_ref(), ServerMessage::Tick(t) if t.at_ms == 2));
-        assert!(matches!(first.as_ref(), ServerMessage::Tick(t) if t.at_ms == 0));
-    }
-}

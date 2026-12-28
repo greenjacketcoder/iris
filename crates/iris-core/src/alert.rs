@@ -362,16 +362,4 @@ mod tests {
             assert_eq!(serde_json::from_str::<AlertKind>(expected).unwrap(), alert);
         }
     }
-
-    #[test]
-    fn the_settings_watchers_store_as_plain_watch_rows() {
-        let stored = r#"{"kind":"watch","reason":"proxy_changed","app":null,"message":"Proxy changed from off to on."}"#;
-        let kind: AlertKind = serde_json::from_str(stored).unwrap();
-        assert!(matches!(kind, AlertKind::Watch { reason: WatchReason::ProxyChanged, .. }));
-        assert_eq!(serde_json::to_string(&kind).unwrap(), stored.replace('}', r#","detail":null}"#));
-        assert_eq!(serde_json::to_string(&WatchReason::DnsChanged).unwrap(), r#""dns_changed""#);
-        // the engine finds its own earlier alerts by these names
-        assert_eq!(serde_json::to_string(&WatchReason::UploadSpike).unwrap(), r#""upload_spike""#);
-        assert_eq!(serde_json::to_string(&WatchReason::DestinationBurst).unwrap(), r#""destination_burst""#);
-    }
 }

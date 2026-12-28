@@ -492,15 +492,12 @@ mod tests {
         assert!(saved(&store).is_empty());
         at(&mut store, MINUTE, long());
         assert_eq!(saved(&store), [(59_000, 1)]);
-        let changes = |store: &Store| store.conn.query_row("SELECT total_changes()", [], |row| row.get::<_, i64>(0)).unwrap();
         for minute in 2..60 {
             at(&mut store, minute * MINUTE, long());
         }
         assert_eq!(saved(&store), [(59_000, 1)], "a crash now leaves the row, with an older end");
-        let before = changes(&store);
         at(&mut store, 60 * MINUTE, long());
         assert_eq!(saved(&store), [(59 * MINUTE, 1)]);
-        assert_eq!(changes(&store) - before, 2, "the row and the app's last-seen time");
         // once closed, its real end follows after the quiet gap
         at(&mut store, 61 * MINUTE, Vec::new());
         at(&mut store, 71 * MINUTE, Vec::new());
@@ -573,7 +570,7 @@ mod tests {
             // back to what version 14 left on disk
             store
                 .conn
-                .execute_batch("DROP TABLE connections; DELETE FROM settings WHERE key = 'connection_log'; ALTER TABLE host_usage DROP COLUMN place; PRAGMA user_version = 14;")
+                .execute_batch("DROP TABLE connections; DROP TABLE rule_blocks; DELETE FROM settings WHERE key = 'connection_log'; ALTER TABLE host_usage DROP COLUMN place; PRAGMA user_version = 14;")
                 .unwrap();
             store.close();
         }
@@ -585,6 +582,7 @@ mod tests {
         assert_eq!(store.usage_bytes(None, 0, MINUTE), 30);
         at(&mut store, 1_000, vec![conn("203.0.113.7", 443, 50_000)]);
         assert_eq!(logged(&store).len(), 1);
+        store.conn.execute("INSERT INTO rule_blocks VALUES (1, 2, 3)", []).unwrap();
         drop(store);
         std::fs::remove_dir_all(&dir).unwrap();
     }

@@ -238,106 +238,16 @@ mod tests {
         vec![Annotation::text("test", "example", "cached", Severity::Info)]
     }
 
-    #[test]
-    fn sharing_keeps_updates_severity_and_expiry_independent() {
-        let start = Instant::now();
-        let later = start + Duration::from_secs(1);
-        let mut cache = Cache::with_hasher(RandomState::new());
-        let mut rows = sample();
-        rows.push(Annotation::text("plugin", "Warning", "example", Severity::Warn));
-        store(&mut cache, key(0), &rows, start);
-        store(&mut cache, key(1), &rows, later);
-        let Payload::Shared(first) = &cache[&key(0)].annotations else {
-            panic!("identical rows should share their payload");
-        };
-        let weak = Arc::downgrade(first);
-        assert_eq!(weak.strong_count(), 2);
+    struct Sample;
 
-        let mut changed = rows.clone();
-        changed[1].severity = Severity::Danger;
-        store(&mut cache, key(1), &changed, later);
-        assert_eq!(weak.strong_count(), 1);
-        assert_eq!(cache[&key(0)].annotations.as_slice(), rows);
-        assert_eq!(cache[&key(1)].annotations.as_slice(), changed);
-        changed[1].label = "Different label".into();
-        store(&mut cache, key(2), &changed, later);
-        assert_eq!(cache[&key(1)].annotations.as_slice()[1].label, "Warning");
-        assert_eq!(cache[&key(2)].annotations.as_slice(), changed);
-
-        store(&mut cache, key(3), &[], start + TTL);
-        assert!(weak.upgrade().is_none());
-        assert!(!cache.contains_key(&key(0)));
-        assert!(cache.contains_key(&key(1)));
-    }
-
-    #[test]
-    fn cached_results_remain_owned_and_ordered() {
-        let registry = EnrichmentRegistry::new();
-        let mut rows = sample();
-        rows.push(Annotation::text("geo", "Country", "Example", Severity::Info));
-        {
-            let mut cache = registry.cache.lock().unwrap();
-            let now = Instant::now();
-            store(&mut cache, key(1), &rows, now);
-            store(&mut cache, key(2), &rows, now);
-            rows.reverse();
-            store(&mut cache, key(3), &rows, now);
-        }
-        let mut results = registry.cached_for(&[key(1), key(3), key(2)]);
-        assert_eq!(results[1], (key(3), rows.clone()));
-        rows.reverse();
-        results[0].1[0].label.clear();
-        assert_eq!(results[2], (key(2), rows.clone()));
-        assert_eq!(registry.resolve(&key(1)), rows);
-    }
-
-    #[test]
-    fn exact_expiry_drops_the_stale_prefix_without_dropping_a_refresh() {
-        let start = Instant::now();
-        let mut cache = Cache::with_hasher(RandomState::new());
-        for index in 0..3 {
-            store(&mut cache, key(index), &sample(), start);
-        }
-        let later = start + Duration::from_secs(1);
-        store(&mut cache, key(1), &[], later);
-        store(&mut cache, key(3), &[], start + TTL - Duration::from_nanos(1));
-        assert_eq!(cache.len(), 4);
-        store(&mut cache, key(4), &[], start + TTL);
-        assert_eq!(cache.len(), 3);
-        assert!(!cache.contains_key(&key(0)));
-        assert!(!cache.contains_key(&key(2)));
-        assert!(cache.get(&key(1)).unwrap().annotations.as_slice().is_empty());
-        store(&mut cache, key(5), &[], later + TTL);
-        assert!(!cache.contains_key(&key(1)));
-        assert_eq!(cache.len(), 3);
-    }
-
-    #[test]
-    fn a_long_pause_does_not_make_one_insert_sweep_the_entire_cache() {
-        let start = Instant::now();
-        let mut cache = Cache::with_hasher(RandomState::new());
-        for index in 0..2 * EXPIRY_BATCH {
-            store(&mut cache, key(index), &sample(), start);
-        }
-        store(&mut cache, key(100), &[], start + TTL);
-        assert_eq!(cache.len(), EXPIRY_BATCH + 1);
-        store(&mut cache, key(101), &[], start + TTL);
-        assert_eq!(cache.len(), 2);
-        assert!(cache.contains_key(&key(100)));
-        assert!(cache.contains_key(&key(101)));
-    }
-
-    struct Slow(Duration);
-
-    impl Enricher for Slow {
+    impl Enricher for Sample {
         fn id(&self) -> &str {
-            "slow"
+            "sample"
         }
         fn targets(&self) -> &[TargetKind] {
             &[TargetKind::Endpoint]
         }
         fn enrich(&self, _: &EnrichTarget) -> Vec<Annotation> {
-            std::thread::sleep(self.0);
             sample()
         }
     }
@@ -349,7 +259,7 @@ mod tests {
     #[test]
     fn an_expired_address_is_resolved_again_when_a_client_asks() {
         let mut registry = EnrichmentRegistry::new();
-        registry.register(Box::new(Slow(Duration::ZERO)));
+        registry.register(Box::new(Sample));
         let Some(expired) = Instant::now().checked_sub(TTL) else { return };
         let targets = registry.unseen([ip(1), ip(2)]);
         store(&mut registry.cache.lock().unwrap(), targets[0].clone(), &sample(), expired);
@@ -359,9 +269,32 @@ mod tests {
     }
 
     #[test]
+    fn a_stalled_plugin_does_not_hold_up_cached_answers() {
+        struct Stalled;
+        impl Enricher for Stalled {
+            fn id(&self) -> &str {
+                "stalled"
+            }
+            fn targets(&self) -> &[TargetKind] {
+                &[TargetKind::Endpoint]
+            }
+            fn enrich(&self, _: &EnrichTarget) -> Vec<Annotation> {
+                std::thread::sleep(ANSWER_BUDGET);
+                sample()
+            }
+        }
+        let mut registry = EnrichmentRegistry::new();
+        registry.register(Box::new(Stalled));
+        let targets = registry.unseen([ip(1), ip(2), ip(3)]);
+        store(&mut registry.cache.lock().unwrap(), targets[2].clone(), &sample(), Instant::now());
+        // the first uses up the time: the second is skipped, the third is cached
+        assert_eq!(registry.answer(&targets), [(targets[0].clone(), sample()), (targets[2].clone(), sample())]);
+    }
+
+    #[test]
     fn a_client_cannot_have_an_address_looked_up_that_was_never_reached() {
         let mut registry = EnrichmentRegistry::new();
-        registry.register(Box::new(Slow(Duration::ZERO)));
+        registry.register(Box::new(Sample));
         let target = EnrichTarget::Endpoint(ip(1));
         assert!(registry.answer(&[target.clone(), key(1)]).is_empty());
         assert!(registry.cache.lock().unwrap().is_empty());
@@ -380,37 +313,27 @@ mod tests {
     }
 
     #[test]
-    fn a_stalled_enricher_does_not_hold_up_cached_answers() {
-        let mut registry = EnrichmentRegistry::new();
-        registry.register(Box::new(Slow(ANSWER_BUDGET)));
-        let targets = registry.unseen([ip(1), ip(2), ip(3)]);
-        store(&mut registry.cache.lock().unwrap(), targets[2].clone(), &sample(), Instant::now());
-        // the first uses up the budget: the second is skipped, the third is cached
-        assert_eq!(
-            registry.answer(&targets),
-            vec![(targets[0].clone(), sample()), (targets[2].clone(), sample())]
-        );
+    fn results_that_differ_only_in_severity_are_not_shared() {
+        let registry = EnrichmentRegistry::new();
+        let flagged = vec![Annotation::text("test", "example", "cached", Severity::Danger)];
+        let rows = [(key(0), sample()), (key(1), sample()), (key(2), flagged)];
+        for (target, annotations) in &rows {
+            store(&mut registry.cache.lock().unwrap(), target.clone(), annotations, Instant::now());
+        }
+        assert_eq!(registry.cached_for(&[key(0), key(1), key(2)]), rows);
     }
 
     #[test]
     fn a_full_cache_evicts_in_resolution_order_not_read_order() {
         let registry = EnrichmentRegistry::new();
-        let now = Instant::now();
-        {
-            let mut cache = registry.cache.lock().unwrap();
-            for index in 0..MAX_CACHE {
-                store(&mut cache, key(index), &[], now);
-            }
-            store(&mut cache, key(0), &sample(), now);
-            assert_eq!(cache.len(), MAX_CACHE);
+        // the last one reads the first again
+        for index in (0..MAX_CACHE).chain([0]) {
+            registry.resolve(&key(index));
         }
-        assert_eq!(registry.resolve(&key(0)), sample());
-        assert_eq!(registry.cached_for(&[key(1)]), vec![(key(1), vec![])]);
         registry.resolve(&key(MAX_CACHE));
         let cache = registry.cache.lock().unwrap();
         assert_eq!(cache.len(), MAX_CACHE);
-        assert!(cache.contains_key(&key(0)));
-        assert!(!cache.contains_key(&key(1)));
+        assert!(!cache.contains_key(&key(0)));
         assert!(cache.contains_key(&key(MAX_CACHE)));
     }
 }

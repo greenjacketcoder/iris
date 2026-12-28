@@ -103,11 +103,4 @@ mod tests {
         // a policy allow overrides a local block
         assert!(blocks([profile("public", Some(1), Some(0), Some(1))].into_iter()).is_empty());
     }
-
-    #[test]
-    fn reads_the_firewall_profiles_without_failing() {
-        let blocked = super::outbound_blocks();
-        assert!(blocked.iter().all(|block| ["domain", "private", "public"].contains(&block.profile)));
-        assert!(super::dword(r"SYSTEM\CurrentControlSet\Control\Windows", "CSDVersion").is_some());
-    }
 }

@@ -36,8 +36,9 @@ env:
 
 jobs:
   # build, test, and clippy on Windows. compiling the app crate embeds the built
-  # frontend and validates the bundled engine binary, so the frontend is built and
-  # the release engine produced before the cargo steps.
+  # frontend, so that comes first. the two release builds take most of the time and
+  # rarely find anything the tests do not, so a pull request skips them; main, the
+  # weekly run and every release still do them.
   windows:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: windows-latest
@@ -65,9 +66,11 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm build
           pnpm test
-      - name: build engine (release, for the app resource)
+      - name: build engine (release)
+        if: github.event_name != 'pull_request'
         run: cargo build --release --locked -p iris-service
       - name: verify packaged desktop
+        if: github.event_name != 'pull_request'
         run: |
           cargo build --release --locked -p iris-app
           $binary = [IO.File]::ReadAllBytes("target/release/iris.exe")

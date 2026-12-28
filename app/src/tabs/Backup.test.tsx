@@ -96,18 +96,16 @@ it("reads every restored setting again without a reload", async () => {
   expect(checked("Known-bad ports")).toBe("false");
   expect(checked("Ignore apps that only talk to this PC")).toBe("true");
   expect(root.textContent).toContain("203.0.113.9");
-});
 
-it("reads the settings again when the engine comes back, in case a restore finished meanwhile", async () => {
-  await vi.waitFor(() => expect([mode(), checked("Known-bad ports")]).toEqual(["Allow and notify", "true"]));
+  // another restore can finish while the engine is away
   const connected = (online: boolean) => heard.get("engine-status")!({ payload: { online, version: "1", mismatch: false } });
   connected(false);
-  restored = true;
+  restored = false;
   connected(true);
-  await vi.waitFor(() => expect(checked("Known-bad ports")).toBe("false"));
-  expect(checked("Ignore apps that only talk to this PC")).toBe("true");
-  expect(root.querySelector('[aria-label="Home mode"]')).not.toBeNull();
-  expect(root.textContent).toContain("203.0.113.9");
+  await vi.waitFor(() => expect([mode(), checked("Known-bad ports")]).toEqual(["Allow and notify", "true"]));
+  expect(checked("Ignore apps that only talk to this PC")).toBe("false");
+  expect(root.querySelector('[aria-label="Home mode"]')).toBeNull();
+  expect(root.textContent).not.toContain("203.0.113.9");
 });
 
 it("gives the focus back when the picker is cancelled, and shows why a file can't be read", async () => {

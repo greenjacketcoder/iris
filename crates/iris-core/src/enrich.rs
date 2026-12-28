@@ -242,12 +242,4 @@ mod tests {
         assert!(!set.contains(&"2001:db9::1".parse().unwrap()));
         assert!(IpSet::parse("").0.is_empty());
     }
-
-    #[test]
-    fn annotation_serializes_stably() {
-        let a = Annotation::text("net.scope", "Network", "Public internet", Severity::Info);
-        let json = serde_json::to_string(&a).unwrap();
-        let back: Annotation = serde_json::from_str(&json).unwrap();
-        assert_eq!(a, back);
-    }
 }

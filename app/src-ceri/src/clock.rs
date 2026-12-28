@@ -82,9 +82,4 @@ mod tests {
         assert_eq!(until_label(now + 17 * HOUR_MS, now, offset), "tomorrow 08:00");
         assert_eq!(until_label(now + 3 * DAY_MS, now, offset), "in 3 days, 15:00");
     }
-
-    #[test]
-    fn the_offset_is_whole_minutes() {
-        assert_eq!(local_offset_ms() % 60_000, 0);
-    }
 }

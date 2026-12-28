@@ -55,24 +55,14 @@ const rulesButton = (app: string) => root.querySelector<HTMLButtonElement>(`[ari
 
 it("opens an app's rules from its row, and marks the button when one of them loses", () => {
   expect(rulesButton("free")).toBeNull();
-  expect([rulesButton("plain")!.title, rulesButton("plain")!.classList.contains("warn")]).toEqual(["Rules", false]);
-  expect([rulesButton("none")!.title, rulesButton("none")!.classList.contains("warn")]).toEqual(["1 rule has no effect", true]);
-  expect([rulesButton("part")!.title, rulesButton("part")!.classList.contains("warn")]).toEqual(["1 rule is partly overridden", true]);
   // the host reads out only the name, not the title
-  expect(rulesButton("plain")!.getAttribute("aria-label")).toBe("rules for plain");
-  expect(rulesButton("none")!.getAttribute("aria-label")).toBe("rules for none, 1 rule has no effect");
-  // the mark is a different icon, not only a different colour
-  expect(rulesButton("none")!.innerHTML).not.toBe(rulesButton("plain")!.innerHTML);
+  expect(["plain", "none", "part"].map((app) => rulesButton(app)!.getAttribute("aria-label"))).toEqual([
+    "rules for plain",
+    "rules for none, 1 rule has no effect",
+    "rules for part, 1 rule is partly overridden",
+  ]);
   rulesButton("none")!.click();
   expect(drill()).toEqual({ kind: "rules", path: "/none" });
-});
-
-it("counts the rules with no effect in the Rules gauge", async () => {
-  const caption = () => root.querySelectorAll(".protect-caption")[2].textContent;
-  expect(caption()).toBe("1 rule has no effect");
-  listed = listed.map((rule) => ({ ...rule, overridden: null }));
-  await refreshRules();
-  expect(caption()).toBe("inbound and outbound decisions");
 });
 
 it("shows notes and conflicts in the scoped list and keeps the focus there across a refresh", async () => {

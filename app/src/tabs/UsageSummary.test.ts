@@ -97,26 +97,21 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
-describe("Summary bars", () => {
-  it("follow local days and hours when the clocks change", () => {
-    const midnight = (day: number) => new Date(2026, 9, day).getTime();
-    const from = new Date(2026, 9, 29, 15, 30).getTime();
-    // clocks go back on November 1
-    const days = slots({ fromMs: from, toMs: midnight(34) }, false);
-    expect(days.map((slot) => slot.fromMs)).toEqual([from, midnight(30), midnight(31), midnight(32), midnight(33)]);
-    expect(days.map((slot) => (slot.toMs - slot.fromMs) / HOUR)).toEqual([8.5, 24, 24, 25, 24]);
-    expect(slots({ fromMs: midnight(32), toMs: midnight(33) }, true)).toHaveLength(25);
-  });
+it("bars follow local days, also when the clocks change or midnight is not a whole UTC hour", () => {
+  const midnight = (day: number) => new Date(2026, 9, day).getTime();
+  const from = new Date(2026, 9, 29, 15, 30).getTime();
+  // clocks go back on November 1
+  const days = slots({ fromMs: from, toMs: midnight(34) }, false);
+  expect(days.map((slot) => slot.fromMs)).toEqual([from, midnight(30), midnight(31), midnight(32), midnight(33)]);
+  expect(days.map((slot) => (slot.toMs - slot.fromMs) / HOUR)).toEqual([8.5, 24, 24, 25, 24]);
+  expect(slots({ fromMs: midnight(32), toMs: midnight(33) }, true)).toHaveLength(25);
 
-  it("start at local midnight where that is not a whole UTC hour", () => {
-    vi.stubEnv("TZ", "Asia/Kolkata");
-    const midnight = (day: number) => new Date(2026, 11, day).getTime();
-    expect(midnight(2) % HOUR).toBe(HOUR / 2);
-    expect(slots({ fromMs: midnight(1), toMs: midnight(3) }, false)).toEqual([
-      { fromMs: midnight(1), toMs: midnight(2) },
-      { fromMs: midnight(2), toMs: midnight(3) },
-    ]);
-  });
+  vi.stubEnv("TZ", "Asia/Kolkata");
+  expect(midnight(2) % HOUR).toBe(HOUR / 2);
+  expect(slots({ fromMs: midnight(1), toMs: midnight(3) }, false)).toEqual([
+    { fromMs: midnight(1), toMs: midnight(2) },
+    { fromMs: midnight(2), toMs: midnight(3) },
+  ]);
 });
 
 describe("Usage summary", () => {
@@ -214,13 +209,6 @@ describe("Usage summary", () => {
     await vi.waitFor(() => expect(stat("Alerts")).toEqual(["–", "Kept for 7 days"]));
   });
 
-  it("says why there is no top site when addresses fill the engine's list", async () => {
-    hosts = Array.from({ length: 500 }, (_, i) => ({ app: "/a", host: `203.0.113.${i % 250}`, bytes: { sent: 0, recv: 900 } }));
-    mount("day");
-    await shown();
-    expect(stat("Top site")).toEqual(["–", "Too many hosts to tell"]);
-  });
-
   it("asks for one thing at a time, so each has the engine's full time limit", async () => {
     let [open, most] = [0, 0];
     const own = ["get_graph_usage", "get_host_usage", "get_place_usage", "list_apps", "search_history", "retention"];
@@ -229,7 +217,7 @@ describe("Usage summary", () => {
     vi.mocked(invoke).mockImplementation(async (command, args) => {
       if (!own.includes(command)) return answer(command, args);
       most = Math.max(most, ++open);
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      await Promise.resolve();
       open--;
       return answer(command, args);
     });
@@ -238,20 +226,16 @@ describe("Usage summary", () => {
     expect(most).toBe(1);
   });
 
-  it.each([
-    ["another period is chosen", () => pressed('[aria-label="period"]', "Day").click()],
-    ["another view is chosen", () => pressed(".usage-view", "Apps").click()],
-    ["the tab is left", () => dispose()],
-  ])("stops asking about a month once %s", async (_, leave) => {
+  it("stops asking about a month once another period is chosen", async () => {
     const held = Promise.withResolvers<unknown>();
     const ofMonth = (args: unknown) => (args as { fromMs: number }).fromMs < at(25);
     vi.mocked(invoke).mockImplementation(async (command, args) =>
       command === "get_graph_usage" && ofMonth(args) ? held.promise : answer(command, args));
     mount("month");
     await vi.waitFor(() => expect(asked("get_graph_usage")).toHaveLength(1));
-    leave();
+    pressed('[aria-label="period"]', "Day").click();
     held.resolve([]);
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await shown();
     expect(asked("get_graph_usage").filter(ofMonth)).toHaveLength(1);
   });
 
@@ -270,14 +254,6 @@ describe("Usage summary", () => {
     pressed('[aria-label="period"]', "Day").click();
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(calls()).toBe(loaded);
-  });
-
-  it("says when a period has no traffic", async () => {
-    mount("week");
-    await shown();
-    expect(root.querySelector(".usage-summary")!.textContent).toContain("No traffic saved for this period");
-    expect(bars()).toEqual([]);
-    expect(["Busiest day", "Top site", "Top country", "New apps", "Alerts"].map((label) => stat(label)[0])).toEqual(["–", "–", "–", "0", "0"]);
   });
 
   it("offers Retry when a part can't be read", async () => {

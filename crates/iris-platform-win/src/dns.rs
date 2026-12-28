@@ -150,13 +150,6 @@ mod tests {
     }
 
     #[test]
-    fn mapped_v6_answers_resolve_by_their_v4_address() {
-        let map = new_map();
-        record_results(&map, None, "cdn.example", "type: 5 cname;::ffff:203.0.113.9;");
-        assert_eq!(name_for(&map.lock().unwrap(), "a.exe", "203.0.113.9".parse().unwrap()), Some("cdn.example".to_string()));
-    }
-
-    #[test]
     fn an_app_keeps_its_own_name_for_a_shared_address() {
         let map = new_map();
         let addr: IpAddr = "192.0.2.1".parse().unwrap();

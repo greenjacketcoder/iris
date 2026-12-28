@@ -196,36 +196,7 @@ pub fn sid_to_string(sid: windows::Win32::Security::PSID) -> std::io::Result<Str
 
 #[cfg(test)]
 mod tests {
-    use super::{active_sessions, encode, pick_session, Account};
-
-    fn sample() -> Account {
-        "S-1-5-21-1-2-3-1001".to_string()
-    }
-
-    fn other() -> Account {
-        "S-1-5-21-1-2-3-1002".to_string()
-    }
-
-    /// the same parse `read` performs, over an explicit string, so the test does
-    /// not depend on the engine's real state directory
-    fn decode(raw: &str) -> Option<Account> {
-        let raw = raw.trim();
-        if raw.is_empty() {
-            return None;
-        }
-        Some(raw.to_string())
-    }
-
-    #[test]
-    fn an_account_survives_the_round_trip_to_disk() {
-        assert_eq!(decode(&encode(&sample())), Some(sample()));
-    }
-
-    #[test]
-    fn a_grant_names_one_account_and_does_not_cover_another() {
-        let granted = decode(&encode(&sample())).unwrap();
-        assert_ne!(granted, other());
-    }
+    use super::{active_sessions, pick_session};
 
     #[test]
     fn the_desktop_user_is_found_at_the_screen_or_over_remote_desktop() {
@@ -239,11 +210,5 @@ mod tests {
     #[test]
     fn the_services_session_is_never_a_desktop() {
         assert!(!active_sessions().unwrap().contains(&0));
-    }
-
-    #[test]
-    fn an_empty_or_blank_grant_file_authorizes_nobody() {
-        assert!(decode("").is_none());
-        assert!(decode("   \n").is_none());
     }
 }

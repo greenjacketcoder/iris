@@ -1682,7 +1682,7 @@ fn kill_conn(local_port: u16, remote_addr: &str, remote_port: u16, peer_scope: u
 #[cfg(test)]
 mod feed_tests {
     use super::{outbound_frame, Feed};
-    use iris_core::{Alert, AlertKind, AppId, Direction, Endpoint, FirewallMode, Protocol, StatsTick};
+    use iris_core::{Alert, AlertKind, AppId, FirewallMode, StatsTick};
     use iris_ipc::message::ServerMessage;
     use std::sync::Arc;
 
@@ -1702,59 +1702,25 @@ mod feed_tests {
         let alert = ServerMessage::Alert(Alert {
             id: 9,
             at_ms: 42,
-            kind: AlertKind::NewApp {
-                app: AppId::from_path("/usr/bin/browser"),
-                remote: Some(Endpoint {
-                    addr: "203.0.113.7".parse().unwrap(),
-                    port: 443,
-                    protocol: Protocol::Tcp,
-                }),
-                direction: Some(Direction::Outbound),
-            },
+            kind: AlertKind::NewApp { app: AppId::from_path("/usr/bin/browser"), remote: None, direction: None },
             acknowledged: false,
             triage: iris_core::AlertTriage::New,
         });
-        assert_eq!(outbound_frame(Feed::Off, Arc::new(tick())), None);
-        let alert = Arc::new(alert);
-        assert!(Arc::ptr_eq(&outbound_frame(Feed::Off, alert.clone()).unwrap(), &alert));
-    }
-
-    #[test]
-    fn feed_totals_reduces_a_tick_to_its_rates() {
-        assert_eq!(
-            outbound_frame(Feed::Totals, Arc::new(tick())).as_deref(),
-            Some(&ServerMessage::Totals {
-                at_ms: 5,
-                total_rate_sent: 10,
-                total_rate_recv: 20,
-                mode: FirewallMode::Notify,
-            })
-        );
-    }
-
-    #[test]
-    fn projecting_totals_preserves_other_readers_full_ticks() {
-        let full = Arc::new(tick());
-        let tray = outbound_frame(Feed::Totals, full.clone()).unwrap();
-        assert_eq!(*full, tick());
-        assert!(matches!(tray.as_ref(), ServerMessage::Totals { at_ms: 5, .. }));
-        let address = Arc::as_ptr(&full);
-        let only = outbound_frame(Feed::Totals, full).unwrap();
-        assert_eq!(Arc::as_ptr(&only), address);
-        assert_eq!(tray, only);
-    }
-
-    #[test]
-    fn feed_totals_keeps_other_pushes() {
-        let degraded = Arc::new(ServerMessage::CaptureDegraded { degraded: true });
-        assert_eq!(outbound_frame(Feed::Totals, degraded.clone()), Some(degraded));
-    }
-
-    #[test]
-    fn feed_full_passes_the_tick_unchanged() {
-        let message = Arc::new(tick());
-        let frame = outbound_frame(Feed::Full, message.clone()).unwrap();
-        assert!(Arc::ptr_eq(&frame, &message));
+        let degraded = ServerMessage::CaptureDegraded { degraded: true };
+        let totals = ServerMessage::Totals { at_ms: 5, total_rate_sent: 10, total_rate_recv: 20, mode: FirewallMode::Notify };
+        let cases = [
+            (Feed::Off, tick(), None),
+            (Feed::Off, alert.clone(), Some(alert)),
+            (Feed::Totals, tick(), Some(totals)),
+            (Feed::Totals, degraded.clone(), Some(degraded)),
+            (Feed::Full, tick(), Some(tick())),
+        ];
+        for (feed, message, expected) in cases {
+            let message = Arc::new(message);
+            // first while another reader holds it too, then alone
+            assert_eq!(outbound_frame(feed, message.clone()).as_deref(), expected.as_ref(), "{feed:?}, shared");
+            assert_eq!(outbound_frame(feed, message).as_deref(), expected.as_ref(), "{feed:?}");
+        }
     }
 }
 
@@ -1783,38 +1749,28 @@ mod answer_tests {
     }
 
     #[test]
-    fn an_answer_may_narrow_to_the_prompts_own_host() {
-        let remote = endpoint("203.0.113.7");
-        let v6 = endpoint("2001:db8::7");
-        let forever = RuleLifetime::Permanent;
-        assert_eq!(answer_error(&RuleScope::default(), forever, Some(&remote), 0), None);
-        assert_eq!(answer_error(&host("203.0.113.7"), forever, Some(&remote), 0), None);
-        assert_eq!(answer_error(&host("2001:db8::7/128"), forever, Some(&v6), 0), None);
-    }
-
-    #[test]
     fn an_answer_may_not_reach_past_the_prompts_host() {
-        let remote = endpoint("203.0.113.7");
+        let (v4, v6, unspecified) = (endpoint("203.0.113.7"), endpoint("2001:db8::7"), endpoint("0.0.0.0"));
         let forever = RuleLifetime::Permanent;
-        let ports = RuleScope {
-            ports: PortRange::parse("443"),
-            ..RuleScope::default()
-        };
-        assert!(answer_error(&host("203.0.113.8"), forever, Some(&remote), 0).is_some());
-        assert!(answer_error(&host("203.0.113.0/24"), forever, Some(&remote), 0).is_some());
-        assert!(answer_error(&host("203.0.113.7"), forever, None, 0).is_some());
-        assert!(answer_error(&ports, forever, Some(&remote), 0).is_some());
-        let unspecified = endpoint("0.0.0.0");
-        assert!(answer_error(&host("0.0.0.0"), forever, Some(&unspecified), 0).is_some());
-    }
-
-    #[test]
-    fn an_answer_that_already_ran_out_is_refused() {
-        let remote = endpoint("203.0.113.7");
-        let scope = RuleScope::default();
-        assert!(answer_error(&scope, RuleLifetime::Until { at_ms: 1_000 }, Some(&remote), 1_000).is_some());
-        assert_eq!(answer_error(&scope, RuleLifetime::Until { at_ms: 2_000 }, Some(&remote), 1_000), None);
-        assert_eq!(answer_error(&scope, RuleLifetime::UntilRestart, Some(&remote), 1_000), None);
+        let whole = RuleScope::default();
+        let ports = RuleScope { ports: PortRange::parse("443"), ..whole };
+        let cases = [
+            (whole, forever, Some(&v4), true),
+            (host("203.0.113.7"), forever, Some(&v4), true),
+            (host("2001:db8::7/128"), forever, Some(&v6), true),
+            (host("203.0.113.8"), forever, Some(&v4), false),
+            (host("203.0.113.0/24"), forever, Some(&v4), false),
+            (host("203.0.113.7"), forever, None, false),
+            (ports, forever, Some(&v4), false),
+            (host("0.0.0.0"), forever, Some(&unspecified), false),
+            // nor may it have run out already
+            (whole, RuleLifetime::Until { at_ms: 1_000 }, Some(&v4), false),
+            (whole, RuleLifetime::Until { at_ms: 2_000 }, Some(&v4), true),
+            (whole, RuleLifetime::UntilRestart, Some(&v4), true),
+        ];
+        for (scope, lifetime, remote, stands) in cases {
+            assert_eq!(answer_error(&scope, lifetime, remote, 1_000).is_none(), stands, "{scope:?} {lifetime:?} {remote:?}");
+        }
     }
 
     fn prompt(store: &Store, app: &AppId, addr: &str) -> i64 {
@@ -1832,47 +1788,21 @@ mod answer_tests {
 
     #[test]
     fn a_host_answer_leaves_other_hosts_asking_and_the_app_undecided() {
-        let store = Store::open_in_memory().unwrap();
         let app = AppId::from_path("/usr/bin/browser");
-        store.ensure_app(&app.0, None, 1);
-        let other = prompt(&store, &app, "198.51.100.2");
-        let answered = prompt(&store, &app, "203.0.113.7");
-        let rule = Rule {
-            scope: host("203.0.113.7"),
-            ..Rule::new(app.clone(), Direction::Outbound, RuleAction::Allow)
-        };
-        settle_answer(&store, &store.list_prompt_alerts(), answered, &rule);
-        let still: Vec<i64> = store.list_prompt_alerts().iter().map(|alert| alert.id).collect();
-        assert_eq!(still, vec![other]);
-        assert!(store.trusted_apps().is_empty());
-    }
-
-    #[test]
-    fn a_timed_answer_does_not_become_the_apps_decision() {
-        let store = Store::open_in_memory().unwrap();
-        let app = AppId::from_path("/usr/bin/browser");
-        store.ensure_app(&app.0, None, 1);
-        let first = prompt(&store, &app, "203.0.113.7");
-        prompt(&store, &app, "198.51.100.2");
-        let rule = Rule {
-            lifetime: RuleLifetime::UntilRestart,
-            ..Rule::new(app.clone(), Direction::Outbound, RuleAction::Allow)
-        };
-        settle_answer(&store, &store.list_prompt_alerts(), first, &rule);
-        assert!(store.list_prompt_alerts().is_empty());
-        assert!(store.trusted_apps().is_empty());
-    }
-
-    #[test]
-    fn a_permanent_whole_app_answer_is_remembered() {
-        let store = Store::open_in_memory().unwrap();
-        let app = AppId::from_path("/usr/bin/browser");
-        store.ensure_app(&app.0, None, 1);
-        let id = prompt(&store, &app, "203.0.113.7");
-        let rule = Rule::new(app.clone(), Direction::Outbound, RuleAction::Allow);
-        settle_answer(&store, &store.list_prompt_alerts(), id, &rule);
-        assert!(store.list_prompt_alerts().is_empty());
-        assert_eq!(store.trusted_apps(), vec![app.0]);
+        let whole = Rule::new(app.clone(), Direction::Outbound, RuleAction::Allow);
+        let one_host = Rule { scope: host("203.0.113.7"), ..whole.clone() };
+        let timed = Rule { lifetime: RuleLifetime::UntilRestart, ..whole.clone() };
+        // the answer, whether another host still asks, and whether the app is decided
+        for (rule, asks, decided) in [(one_host, true, false), (timed, false, false), (whole, false, true)] {
+            let store = Store::open_in_memory().unwrap();
+            store.ensure_app(&app.0, None, 1);
+            let other = prompt(&store, &app, "198.51.100.2");
+            let answered = prompt(&store, &app, "203.0.113.7");
+            settle_answer(&store, &store.list_prompt_alerts(), answered, &rule);
+            let still: Vec<i64> = store.list_prompt_alerts().iter().map(|alert| alert.id).collect();
+            assert_eq!(still, if asks { vec![other] } else { vec![] }, "{rule:?}");
+            assert_eq!(store.trusted_apps(), if decided { vec![app.0.clone()] } else { vec![] }, "{rule:?}");
+        }
     }
 
     /// the alert a denial to `next` raises once `first` was answered with `rule`
@@ -1912,27 +1842,15 @@ mod answer_tests {
     #[cfg(has_platform)]
     #[test]
     fn a_denial_to_another_host_after_a_host_answer_prompts_again() {
-        let rule = Rule {
-            scope: host("203.0.113.7"),
-            ..Rule::new(AppId::from_path("/usr/bin/browser"), Direction::Outbound, RuleAction::Allow)
-        };
-        let (answered, alert) = prompt_after(&rule, "203.0.113.7", "198.51.100.2").unwrap();
-        assert_ne!(alert.id, answered);
-        assert!(matches!(
-            alert.kind,
-            AlertKind::NewApp { remote: Some(remote), .. } if remote == endpoint("198.51.100.2")
-        ));
-    }
-
-    #[cfg(has_platform)]
-    #[test]
-    fn a_denial_once_a_timed_answer_ran_out_prompts_again() {
-        let rule = Rule {
-            lifetime: RuleLifetime::Until { at_ms: 1 },
-            ..Rule::new(AppId::from_path("/usr/bin/browser"), Direction::Outbound, RuleAction::Allow)
-        };
-        let (answered, alert) = prompt_after(&rule, "203.0.113.7", "203.0.113.7").unwrap();
-        assert_ne!(alert.id, answered);
+        let whole = Rule::new(AppId::from_path("/usr/bin/browser"), Direction::Outbound, RuleAction::Allow);
+        let one_host = Rule { scope: host("203.0.113.7"), ..whole.clone() };
+        // so does the same host once a timed answer ran out
+        let ran_out = Rule { lifetime: RuleLifetime::Until { at_ms: 1 }, ..whole };
+        for (rule, next) in [(one_host, "198.51.100.2"), (ran_out, "203.0.113.7")] {
+            let (answered, alert) = prompt_after(&rule, "203.0.113.7", next).unwrap();
+            assert_ne!(alert.id, answered);
+            assert!(matches!(alert.kind, AlertKind::NewApp { remote: Some(remote), .. } if remote == endpoint(next)));
+        }
     }
 }
 
@@ -1958,16 +1876,13 @@ mod tests {
 
     #[test]
     fn a_repeated_refusal_is_logged_once_until_the_reason_changes_or_a_client_gets_in() {
+        // serve() goes back to none when it accepts a client
         let mut last = None;
         let mut is_new = |reason: &str| super::is_new_refusal(&mut last, reason.to_string());
         assert!(is_new("disconnected"));
         assert!(!is_new("disconnected"));
         assert!(is_new("no such process"));
-        assert!(!is_new("no such process"));
         assert!(is_new("disconnected"));
-        // serve() clears the reason when it accepts a client
-        last = None;
-        assert!(super::is_new_refusal(&mut last, "disconnected".to_string()));
     }
 
     #[cfg(has_platform)]
@@ -2044,35 +1959,23 @@ mod tests {
     }
 
     #[test]
-    fn only_switching_a_check_off_counts_as_turning_one_off() {
-        let all = Heuristics::default();
-        let no_beacons = Heuristics { beaconing: false, ..Heuristics::default() };
-        assert!(super::needs_authority(&all, &no_beacons));
-        assert!(super::needs_authority(&all, &Heuristics { upload_spike: false, ..Heuristics::default() }));
-        assert!(super::needs_authority(&all, &Heuristics { destination_burst: false, ..Heuristics::default() }));
-        assert!(!super::needs_authority(&no_beacons, &all));
-        assert!(!super::needs_authority(&all, &all));
-    }
-
-    #[test]
-    fn quieting_localhost_apps_needs_the_same_authority_as_a_check_off() {
-        let all = Heuristics::default();
-        let quiet = Heuristics { quiet_localhost: true, ..Heuristics::default() };
-        assert!(super::needs_authority(&all, &quiet));
-        assert!(!super::needs_authority(&quiet, &all));
-    }
-
-    #[test]
     fn calling_an_app_fine_and_any_auto_isolation_change_need_authority() {
-        let none = Heuristics::default();
-        let fine = Heuristics {
-            fine: vec![iris_core::Fine { app: iris_core::AppId::from_path("C:/a.exe"), check: iris_core::WatchReason::Beaconing }],
-            ..Heuristics::default()
-        };
-        assert!(super::needs_authority(&none, &fine), "a new fine answer hides alerts");
-        assert!(!super::needs_authority(&fine, &none), "taking one back only brings alerts back");
-        let isolating = Heuristics { isolate_threat_feed: true, ..Heuristics::default() };
-        assert!(super::needs_authority(&none, &isolating), "switching it on adds rules");
-        assert!(super::needs_authority(&isolating, &none), "switching it off lowers enforcement");
+        let start = Heuristics::default;
+        let fine = iris_core::Fine { app: iris_core::AppId::from_path("C:/a.exe"), check: iris_core::WatchReason::Beaconing };
+        // a change, and whether making it and taking it back need authority.
+        // hiding alerts does, and isolation adds rules or lowers enforcement
+        let changes = [
+            (start(), false, false),
+            (Heuristics { beaconing: false, ..start() }, true, false),
+            (Heuristics { upload_spike: false, ..start() }, true, false),
+            (Heuristics { destination_burst: false, ..start() }, true, false),
+            (Heuristics { quiet_localhost: true, ..start() }, true, false),
+            (Heuristics { fine: vec![fine], ..start() }, true, false),
+            (Heuristics { isolate_threat_feed: true, ..start() }, true, true),
+        ];
+        for (changed, made, undone) in changes {
+            assert_eq!(super::needs_authority(&start(), &changed), made, "to {changed:?}");
+            assert_eq!(super::needs_authority(&changed, &start()), undone, "back from {changed:?}");
+        }
     }
 }

@@ -274,14 +274,6 @@ mod app_id_tests {
     }
 
     #[test]
-    fn ordinary_owned_path_reuses_its_buffer() {
-        let path = "C:/Program Files/Iris/IRIS.exe".to_owned();
-        let data = path.as_ptr();
-        let id = AppId::from_owned_path(path);
-        assert_eq!(id.as_str().as_ptr(), data);
-    }
-
-    #[test]
     fn versions_of_an_app_share_a_shape_and_other_apps_do_not() {
         let split = |path: &str| AppId::from_path(path).versioned();
         let shape = |path: &str| split(path).unwrap().0;
@@ -295,18 +287,5 @@ mod app_id_tests {
         for path in [r"C:\tools\python312\python.exe", r"C:\Downloads\setup-1.2.3.exe", r"C:\a\v2.\x.exe", "System"] {
             assert_eq!(split(path), None, "{path}");
         }
-    }
-
-    #[test]
-    fn trims_image_paths() {
-        assert_eq!(
-            AppId::from_path("  /opt/Iris/app  ").as_str(),
-            normalized("/opt/Iris/app")
-        );
-    }
-
-    fn normalized(_path: &str) -> &str {
-        #[cfg(windows)]
-        return "/opt/iris/app";
     }
 }

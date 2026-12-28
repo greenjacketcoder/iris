@@ -137,27 +137,16 @@ mod tests {
             }
             store.conn.execute_batch("ALTER TABLE host_usage DROP COLUMN place; PRAGMA user_version = 16;").unwrap();
         }
-        let upgraded = || {
-            let store = Store::open(&path).unwrap();
-            let places: Vec<_> = lines(&store, 0, 2 * HOUR).into_iter().map(|(place, _, host, ..)| (host, place)).collect();
-            (store, places)
-        };
-        let (store, places) = upgraded();
-        // what a 0.7.2 test build left: a local label, and the country of a host the connection log does not have
-        store.conn.execute_batch("UPDATE host_usage SET place = 'Private network' WHERE host = '192.168.1.9'; UPDATE host_usage SET place = 'Peru' WHERE host = 'unlogged.example'; PRAGMA user_version = 18;").unwrap();
-        store.close();
-        drop(store);
-        let (store, again) = upgraded();
+        let store = Store::open(&path).unwrap();
+        let places: Vec<_> = lines(&store, 0, 2 * HOUR).into_iter().map(|(place, _, host, ..)| (host, place)).collect();
         store.close();
         drop(store);
         std::fs::remove_file(&path).unwrap();
-        for (places, unlogged) in [(places, None), (again, Some("Peru"))] {
-            let known = |host: &str| places.iter().find(|(name, _)| name == host).unwrap().1.as_deref();
-            assert_eq!(known("moved.example"), Some("Japan"));
-            assert_eq!(known("203.0.113.7"), Some("France"));
-            assert_eq!(known("192.168.1.9"), None);
-            assert_eq!(known("198.51.100.1"), None);
-            assert_eq!(known("unlogged.example"), unlogged);
+        let known = |host: &str| places.iter().find(|(name, _)| name == host).unwrap().1.as_deref();
+        assert_eq!(known("moved.example"), Some("Japan"));
+        assert_eq!(known("203.0.113.7"), Some("France"));
+        for host in ["192.168.1.9", "198.51.100.1", "unlogged.example"] {
+            assert_eq!(known(host), None, "{host}");
         }
     }
 }

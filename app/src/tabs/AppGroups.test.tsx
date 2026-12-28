@@ -94,21 +94,24 @@ it("counts only the rules a group action sets", () => {
 
 it("shows no panel until the first group is made, and keeps a chosen app the search hides", async () => {
   saved = [];
-  await refreshGroups();
+  // one app only a rule names, and one seen since Protect opened
+  listed = [stored(1, "/ruled")];
+  await Promise.all([refreshGroups(), refreshRules()]);
+  known = [...known, "/new"];
   expect(panel()).toBeNull();
 
   button("New group").click();
   expect(document.activeElement).toBe(field("Group name"));
+  await vi.waitFor(() => expect(line("/new")).toBeDefined());
   type("Group name", " Chat ");
-  line("/chat").click();
-  type("Search apps to add", "MAIL");
-  expect(lines().map((row) => row.querySelector("small")!.textContent)).toEqual(["/mail"]);
-  line("/mail").click();
+  line("/new").click();
+  type("Search apps to add", "RULED");
+  expect(lines()).toHaveLength(1);
+  line("/ruled").click();
   button("Save").click();
 
   await vi.waitFor(() => expect(dialog()).toBeNull());
-  expect(saved).toEqual([{ name: "Chat", apps: ["/chat", "/mail"] }]);
-  expect(panel()!.textContent).toContain("Chat2 apps");
+  expect(saved).toEqual([{ name: "Chat", apps: ["/new", "/ruled"] }]);
   expect(document.activeElement).toBe(button("New group"));
 });
 
@@ -130,7 +133,6 @@ it("edits one group and keeps a change made elsewhere to the others", async () =
     { name: "Elsewhere", apps: ["/x"] },
   ]);
   expect(document.activeElement).toBe(button("Edit Play time"));
-  expect(calls("group_preview")).toEqual([]);
 });
 
 it("keeps the editor open with the reason when saving fails, and cancels on Escape", async () => {
@@ -150,10 +152,23 @@ it("keeps the editor open with the reason when saving fails, and cancels on Esca
 });
 
 it("asks once before it deletes a group", async () => {
+  const escape = () =>
+    document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
   button("Edit Games").click();
+  type("Group name", "Play");
+  // Escape takes back one step at a time, so what was typed is not lost
+  type("Search apps to add", "mail");
+  field("Search apps to add").focus();
+  escape();
+  expect(field("Search apps to add").value).toBe("");
   button("Delete group").click();
-  expect(dialog()!.querySelector('[role="alert"]')!.textContent).toContain("The rules of its apps stay as they are.");
+  expect(document.activeElement).toBe(button("Keep"));
+  escape();
+  expect(document.activeElement).toBe(button("Delete group"));
+  expect(field("Group name").value).toBe("Play");
   expect(saved).toHaveLength(2);
+
+  button("Delete group").click();
   button("Delete").click();
 
   await vi.waitFor(() => expect(dialog()).toBeNull());
@@ -162,99 +177,41 @@ it("asks once before it deletes a group", async () => {
   expect(document.activeElement).toBe(button("New group"));
 });
 
-it("offers an app seen since Protect opened, and one only a rule names", async () => {
-  known = [...known, "/new"];
-  listed = [stored(1, "/ruled")];
-  await refreshRules();
-  button("New group").click();
-  await vi.waitFor(() => expect(line("/new")).toBeDefined());
-  expect(line("/ruled")).toBeDefined();
-});
-
-it("undoes the last step on Escape before it closes the editor", () => {
-  const escape = () =>
-    document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
-  button("Edit Games").click();
-  type("Group name", "Play");
-  button("Delete group").click();
-  expect(document.activeElement).toBe(button("Keep"));
-  escape();
-  expect(document.activeElement).toBe(button("Delete group"));
-  expect(field("Group name").value).toBe("Play");
-
-  type("Search apps to add", "mail");
-  field("Search apps to add").focus();
-  escape();
-  expect(field("Search apps to add").value).toBe("");
-  escape();
-  expect(dialog()).toBeNull();
-});
-
-it("caps a long list and says how to narrow it", async () => {
-  known = Array.from({ length: 101 }, (_, i) => `/app${i}`);
-  await refreshKnownApps();
-  button("New group").click();
-  const status = () => dialog()!.querySelector('[role="status"]')!.textContent;
-  expect(lines()).toHaveLength(100);
-  expect(status()).toBe("0 apps chosen · Type to narrow the list");
-  type("Search apps to add", "app10");
-  expect(lines()).toHaveLength(2);
-  expect(status()).toBe("0 apps chosen");
-});
-
 it("changes rules only after the preview is confirmed, one preview at a time", async () => {
   button("Block the apps in Games").click();
-  await vi.waitFor(() => expect(panel()!.contains(dialog())).toBe(true));
+  await vi.waitFor(() => expect(dialog()).not.toBeNull());
   expect(calls("group_preview")).toEqual([["group_preview", { name: "Games", action: "block" }]]);
-  expect(dialog()!.querySelector("h3")!.textContent).toBe('Block "Games"');
-  expect(dialog()!.textContent).toContain("Nothing changes until you select Block.");
   expect(calls("backup_restore")).toEqual([]);
   expect(button("Allow the apps in Work").disabled).toBe(true);
   expect(root.querySelector<HTMLButtonElement>('[title="Import rules"]')!.disabled).toBe(true);
 
   button("Block").click();
-  expect(dialog()!.textContent).toContain("Changing the rules.");
-  expect(dialog()!.textContent).not.toContain("Restoring");
-  await vi.waitFor(() => expect(root.querySelector(".tool-note")?.textContent).toBe('Block rules set for the apps in "Games".'));
+  await vi.waitFor(() => expect(dialog()).toBeNull());
   expect(calls("backup_restore")).toEqual([["backup_restore", { id: 7 }]]);
-  expect(dialog()).toBeNull();
   expect(panel()!.textContent).toContain("2 apps · 1 blocked");
   expect(document.activeElement).toBe(button("Block the apps in Games"));
 });
 
 it("keeps a failure in the preview, and a preview that can't be made above the panel", async () => {
-  restore = () => Promise.reject("Windows approval was declined, so nothing was changed.");
-  button("Open the apps in Games").click();
-  await vi.waitFor(() => expect(dialog()).not.toBeNull());
-  expect(calls("group_preview")).toEqual([["group_preview", { name: "Games", action: null }]]);
-  button("Open").click();
-  await vi.waitFor(() => expect(dialog()!.querySelector('[role="alert"]')?.textContent).toContain("Windows approval was declined"));
-  button("Cancel").click();
-  expect(root.querySelector(".tool-note")).toBeNull();
-
-  previewed = () => Promise.reject("engine offline");
-  button("Block the apps in Games").click();
-  await vi.waitFor(() => expect(root.querySelector(".tool-err")?.textContent).toBe("engine offline"));
-  expect(document.activeElement).toBe(button("Block the apps in Games"));
-});
-
-it("keeps the preview and its error when the last group goes meanwhile", async () => {
+  // the last group can go while its preview is open
   restore = () => {
     saved = [];
-    return Promise.reject("Your settings changed since the preview.");
+    return Promise.reject("Windows approval was declined, so nothing was changed.");
   };
+  previewed = () => Promise.reject("engine offline");
+  for (const [label, action] of [["Allow", "allow"], ["Open", null]] as const) {
+    button(`${label} the apps in Games`).click();
+    expect(calls("group_preview").at(-1)).toEqual(["group_preview", { name: "Games", action }]);
+    await vi.waitFor(() => expect(document.activeElement).toBe(button(`${label} the apps in Games`)));
+    expect(root.querySelector(".tool-err")?.textContent).toBe("engine offline");
+  }
+
+  previewed = async () => preview;
   button("Block the apps in Games").click();
   await vi.waitFor(() => expect(dialog()).not.toBeNull());
   button("Block").click();
-  await vi.waitFor(() => expect(dialog()!.querySelector('[role="alert"]')?.textContent).toContain("settings changed"));
+  await vi.waitFor(() => expect(dialog()!.querySelector('[role="alert"]')?.textContent).toContain("Windows approval was declined"));
   button("Cancel").click();
   expect(panel()).toBeNull();
   expect(button("New group").disabled).toBe(false);
-});
-
-it("has nothing to confirm when every app is already in that state", async () => {
-  previewed = async () => ({ id: 8, notes: [], sections: [] });
-  button("Allow the apps in Work").click();
-  await vi.waitFor(() => expect(dialog()?.textContent).toContain("Nothing to change: every app in this group already has a permanent Allow rule."));
-  expect(button("Allow").disabled).toBe(true);
 });

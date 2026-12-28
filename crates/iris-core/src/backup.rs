@@ -552,7 +552,7 @@ mod tests {
             json.as_object_mut().unwrap().remove(section);
             assert!(parse_backup_file(&json.to_string()).unwrap_err().contains(section), "{section}");
         }
-        for junk in ["", "{}", "hello", r#"{"mode":"ask"}"#, "[]"] {
+        for junk in ["", "{}", "hello", r#"{"mode":"ask"}"#, "[]", r#"[{"app":"  ","direction":"outbound","action":"block"}]"#] {
             assert!(parse_backup_file(junk).is_err(), "{junk}");
         }
     }
@@ -565,7 +565,8 @@ mod tests {
         let json = r#"[
             {"app":"C:\\Apps\\A.exe","direction":"outbound","action":"block"},
             {"app":"c:\\apps\\c.exe","direction":"outbound","action":"allow","enabled":true},
-            {"app":"c:\\apps\\d.exe","direction":"inbound","action":"allow"}
+            {"app":"c:\\apps\\d.exe","direction":"inbound","action":"block","profile":"Home"},
+            {"app":"c:\\apps\\d.exe","direction":"inbound","action":"allow","profile":"Home","label":"why"}
         ]"#;
         let (next, notes) = restored(&current, &parse_backup_file(json).unwrap(), NOW);
         assert_eq!(notes, Vec::<String>::new());
@@ -580,7 +581,7 @@ mod tests {
         assert_eq!(lines, [
             ("a.exe outgoing", Some("Allow, note: mine"), Some("Block, note: mine")),
             ("c.exe outgoing", Some("Block, ends in 1 min, note: Isolated by Iris"), Some("Allow")),
-            ("d.exe incoming", None, Some("Allow")),
+            ("d.exe incoming, in profile Home", None, Some("Allow, note: why")),
         ]);
     }
 
@@ -645,13 +646,6 @@ mod tests {
     }
 
     #[test]
-    fn a_later_entry_for_the_same_traffic_wins() {
-        let twice = vec![rule(r"c:\apps\a.exe", RuleAction::Allow), rule(r"c:\apps\a.exe", RuleAction::Block)];
-        let (next, _) = restored(&settings(Vec::new()), &file(settings(twice)), NOW);
-        assert_eq!(next.rules, [rule(r"c:\apps\a.exe", RuleAction::Block)]);
-    }
-
-    #[test]
     fn a_feed_this_version_lacks_is_left_out_and_a_new_one_keeps_its_switch() {
         let current = settings(Vec::new());
         let mut saved = settings(Vec::new());
@@ -663,22 +657,16 @@ mod tests {
     }
 
     #[test]
-    fn a_change_the_text_cannot_show_is_still_listed() {
-        let home = |key: &str| Profile { name: "Home".into(), networks: vec![NetworkIdentity { key: key.into(), label: "Router".into() }], mode: None };
-        let current = SettingsBackup { profiles: vec![home("k1")], ..settings(Vec::new()) };
-        let next = SettingsBackup { profiles: vec![home("k2")], ..settings(Vec::new()) };
-        let sections = changes(&current, &next, NOW);
-        assert_eq!(sections[0].title, "Network profiles");
-        assert_eq!(sections[0].changes[0].after.as_deref(), Some("Router, with different details"));
-    }
-
-    #[test]
     fn every_section_shows_what_a_restore_would_change() {
         let app = AppId::from_path(r"c:\apps\game.exe");
-        let current = settings(Vec::new());
+        let home = |key: &str| {
+            vec![Profile { name: "Home".into(), networks: vec![NetworkIdentity { key: key.into(), label: "Router".into() }], mode: None }]
+        };
+        let current = SettingsBackup { profiles: home("k1"), ..settings(Vec::new()) };
         let limit = QuotaLimit { period: QuotaPeriod::Month, bytes: 10_000_000_000, reset_day: 1, action: QuotaAction::Block };
         let next = SettingsBackup {
             mode: FirewallMode::Lockdown,
+            profiles: home("k2"),
             speed_limits: vec![RateCap { app: app.clone(), up_bytes_per_sec: Some(102_400), down_bytes_per_sec: Some(204_800) }],
             quotas: vec![BackupQuota { app: None, limit }, BackupQuota { app: Some(app.clone()), limit }],
             feeds: FeedChoices {
@@ -698,6 +686,7 @@ mod tests {
             .collect();
         assert_eq!(shown, [
             "Firewall mode / Mode: Allow and notify > Lockdown",
+            "Network profiles / Home: Router > Router, with different details",
             "Speed limits / game.exe: - > 200 KB/s down, 100 KB/s up",
             "Data plan and quotas / Whole PC: - > 10.0 GB a month from day 1, then warn",
             "Data plan and quotas / game.exe: - > 10.0 GB a month from day 1, then block",
