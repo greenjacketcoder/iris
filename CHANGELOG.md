@@ -13,6 +13,8 @@ All notable changes to this project are documented here. The format follows
 - An app that already uses 10 or more sites, such as a browser, no longer raises a new destination alert for each new one. Apps that use only a few sites still do.
 
 ### Fixed
+- A download limit can be set without an upload limit. Iris used to say "could not set the cap:" and leave the app unlimited.
+- Iris raises an alert when it cannot set a saved speed limit at start, or the lower speed of a spent quota, for example because security software blocks the driver for download limits. The upload half now still holds. Before, only the engine log said so.
 - A connection shows the site its own app looked up. When two apps used different sites on the same address, Iris gave both the name looked up last, so History, Usage and new destination alerts could name a site the app never asked for.
 - A block now stays on an app that moves to a new folder when it updates, such as `app-1.2` to `app-1.3`. The new version used to start with no rules, so it could connect again. Iris copies the block rules of the version before it when it first connects, adds it to the same app groups and tells you. Allow rules, paused blocks, quotas and speed limits are not copied. An app that already got out from under its block this way needs blocking once more.
 - An app in Program Files that moves to a new version folder when it updates is no longer announced as a new app, unless a block stayed with another version. Ask mode still asks about it.

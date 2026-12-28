@@ -351,9 +351,8 @@ IP or CIDR per line (with `#` comments) in `%ProgramData%\Iris\watchlist.txt`.
   lookups are missing from the DNS log and the domain warnings, and the
   connections may show only an address. Iris still sees them and can block them.
 - **Download limits.** They need the WinDivert driver, which Windows or security
-  software can refuse to load. In 0.7.2, setting only a download limit fails. The
-  fix is planned for 0.8.0
-  ([#84](https://github.com/greenjacketcoder/iris/pull/84)).
+  software can refuse to load. Iris tells you when that happens. Upload limits do
+  not need it.
 - **Plugins.** The app has a Plugins tab, but plugins are not ready for everyday
   use: in tests, the sandbox stopped ordinary ones from starting
   ([#6](https://github.com/greenjacketcoder/iris/issues/6)). None is installed by

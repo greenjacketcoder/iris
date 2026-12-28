@@ -22,6 +22,8 @@ pub struct CapStore {
     /// quota throttles in force, by app
     throttles: HashMap<AppId, u64>,
     backend: platform::Backend,
+    /// alerts about limits that could not be set, for `follow_flows` to return
+    notices: Vec<AlertKind>,
     /// where the list is saved; a store without one stays in memory and leaves
     /// the os shaper alone, for tests
     path: Option<PathBuf>,
@@ -39,25 +41,32 @@ impl CapStore {
         if let Err(error) = backend.clear() {
             tracing::warn!("could not clear stale upload caps: {error}");
         }
-        for cap in &caps {
-            if let Err(error) = backend.apply(cap) {
-                tracing::warn!(app = cap.app.as_str(), "could not apply upload cap: {error}");
-            }
-        }
-        CapStore {
-            caps,
+        let mut store = CapStore {
+            caps: caps.clone(),
             throttles: HashMap::new(),
             backend,
+            notices: Vec::new(),
             path: Some(path),
             #[cfg(test)]
             refuse: None,
+        };
+        for cap in caps {
+            store.keep(&cap.app.clone(), Some(cap));
         }
+        store
     }
 
     /// no caps and an idle backend, for tests that must not touch the os shaper
     #[cfg(test)]
     pub fn empty() -> CapStore {
-        CapStore { caps: Vec::new(), throttles: HashMap::new(), backend: platform::Backend::default(), path: None, refuse: None }
+        CapStore {
+            caps: Vec::new(),
+            throttles: HashMap::new(),
+            backend: platform::Backend::default(),
+            notices: Vec::new(),
+            path: None,
+            refuse: None,
+        }
     }
 
     /// follow the default route when it moves to another interface
@@ -77,7 +86,7 @@ impl CapStore {
 
     /// keep download caps on the capped apps' live connections
     pub fn follow_flows(&mut self, apps: &[AppSample]) -> Option<AlertKind> {
-        self.backend.follow_flows(apps)
+        self.notices.pop().or_else(|| self.backend.follow_flows(apps))
     }
 
     #[cfg(windows)]
@@ -145,10 +154,20 @@ impl CapStore {
         for app in changed {
             let saved = self.caps.iter().find(|cap| cap.app == app);
             let limits = effective(&app, saved, self.throttles.get(&app).copied());
-            if let Err(error) = self.enforce(&app, limits) {
-                tracing::warn!(app = app.as_str(), "could not change a quota throttle: {error}");
-            }
+            self.keep(&app, limits);
         }
+    }
+
+    /// put an app's limits in force when nobody waits for the answer, at start
+    /// and for a quota. where the driver is refused the upload half still holds,
+    /// and an alert says that the download half does not
+    fn keep(&mut self, app: &AppId, limits: Option<RateCap>) {
+        let Err(error) = self.enforce(app, limits.clone()) else { return };
+        tracing::warn!(app = app.as_str(), "could not set a speed limit: {error}");
+        let both = limits.filter(|cap| cap.up_bytes_per_sec.is_some() && cap.down_bytes_per_sec.is_some());
+        let upload_holds = both.is_some_and(|cap| self.enforce(app, Some(RateCap { down_bytes_per_sec: None, ..cap })).is_ok());
+        let limit = if upload_holds { "download limit" } else { "speed limit" };
+        self.notices.push(platform::caps_notice(format!("The {limit} of {} could not be set: {error}", app.file_name())));
     }
 
     fn enforce(&mut self, app: &AppId, limits: Option<RateCap>) -> anyhow::Result<()> {
@@ -235,7 +254,7 @@ mod platform {
         divert::running_image_names().into_iter().find(|name| is_anticheat(name))
     }
 
-    fn caps_notice(message: String) -> AlertKind {
+    pub(super) fn caps_notice(message: String) -> AlertKind {
         AlertKind::Watch { detail: None, reason: WatchReason::CapsPaused, app: None, message }
     }
 
@@ -430,8 +449,9 @@ mod platform {
     }
 
     fn remove_upload(app: &AppId) -> anyhow::Result<()> {
+        // removing a policy by a name that is not there fails, even with the error hidden
         run(
-            "Remove-NetQosPolicy -Name $env:IRIS_NAME -PolicyStore ActiveStore -Confirm:$false -ErrorAction SilentlyContinue",
+            "Get-NetQosPolicy -PolicyStore ActiveStore | Where-Object Name -eq $env:IRIS_NAME | Remove-NetQosPolicy -Confirm:$false",
             &[("IRIS_NAME", policy_name(app))],
         )
     }
@@ -444,12 +464,23 @@ mod platform {
             .unwrap_err();
         assert_eq!(error.to_string(), "qos said no");
     }
+
+    /// ci runs as an administrator, so it takes this all the way
+    #[cfg(test)]
+    #[test]
+    fn lifting_an_upload_limit_that_is_not_there_succeeds() {
+        match remove_upload(&AppId::from_path(r"C:\iris-test\never-limited.exe")) {
+            Err(error) if error.to_string().contains("Access is denied") => {}
+            lifted => lifted.unwrap(),
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{effective, policy_name};
-    use iris_core::{AppId, RateCap};
+    use super::{effective, policy_name, CapStore};
+    use iris_core::{AlertKind, AppId, RateCap, WatchReason};
+    use std::collections::HashMap;
 
     #[test]
     fn a_throttle_lowers_each_way_and_lifting_it_restores_the_saved_cap() {
@@ -462,6 +493,19 @@ mod tests {
         assert_eq!((unsaved.up_bytes_per_sec, unsaved.down_bytes_per_sec), (Some(8192), Some(8192)));
         assert_eq!(effective(&app, Some(&saved), None), Some(saved));
         assert_eq!(effective(&app, None, None), None);
+    }
+
+    #[test]
+    fn a_refused_quota_slowdown_is_reported_once_and_keeps_its_upload_half() {
+        let app = AppId::from_path(r"C:\Games\game.exe");
+        let mut caps = CapStore::empty();
+        caps.refuse = Some(app.clone());
+        caps.throttle(HashMap::from([(app, 8192)]));
+        let Some(AlertKind::Watch { reason: WatchReason::CapsPaused, message, .. }) = caps.follow_flows(&[]) else {
+            panic!("no alert");
+        };
+        assert_eq!(message, "The download limit of game.exe could not be set: cap refused");
+        assert!(caps.follow_flows(&[]).is_none());
     }
 
     #[test]
