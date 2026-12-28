@@ -3,6 +3,7 @@ import { Key } from "@solid-primitives/keyed";
 import { bytes } from "../lib/format";
 import { invoke } from "../lib/host";
 import { persisted } from "../lib/persist";
+import { localNetwork, localScopes, thisPc } from "../lib/places";
 import codes from "./countries.json";
 import world from "./world.json";
 
@@ -22,14 +23,6 @@ const shapes = Object.entries(world);
 const places = Object.keys(world).sort((a, b) => a.localeCompare(b));
 const noLines = "none";
 const unknown = "Unknown location";
-const thisPc = "This PC";
-const localNetwork = "Local network";
-const localScopes: Record<string, string> = {
-  Loopback: thisPc,
-  "Private network": localNetwork,
-  "Link-local": localNetwork,
-  Multicast: localNetwork,
-};
 // places with no country, in the order the list shows them
 const offMap: Record<string, string> = {
   [thisPc]: "Programs on this PC talking to each other",

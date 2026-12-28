@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createResource, createSignal, For, lazy, onMount, Show, Suspense } from "solid-js";
+import { createEffect, createMemo, createResource, createSignal, For, lazy, onCleanup, onMount, Show, Suspense } from "solid-js";
 import { appName, refreshKnownApps } from "../lib/apps";
 import { invoke, revealItemInDir } from "../lib/host";
 import { Icon } from "../components/Icon";
@@ -14,6 +14,8 @@ import { blockHosts, blocksHosts, refreshRules } from "../lib/rules";
 import { isAddress } from "../lib/feeds";
 import { csvCell } from "../lib/csv";
 import { visibleClock } from "../lib/visibleClock";
+import type { PlaceUsage } from "../lib/places";
+import { loadSummary, UsageSummary, type Summary } from "./UsageSummary";
 
 const NetworkMap = lazy(() => import("../components/NetworkMap"));
 
@@ -37,12 +39,6 @@ interface AdapterUsageRow {
   kind: AdapterKind;
   bytes: { sent: number; recv: number };
 }
-interface PlaceUsage {
-  place: string | null;
-  app: string;
-  host: string;
-  bytes: { sent: number; recv: number };
-}
 
 function since(span: Span, now = Date.now()): number {
   if (span === "day") {
@@ -50,7 +46,9 @@ function since(span: Span, now = Date.now()): number {
     d.setHours(0, 0, 0, 0);
     return d.getTime();
   }
-  return now - (span === "week" ? 7 : 30) * 86_400_000;
+  // from a whole hour, as hosts and countries are saved by the hour
+  const start = now - (span === "week" ? 7 : 30) * 86_400_000;
+  return start - (start % BUCKET_MS.hour);
 }
 
 /// the day `days` after `day`; not in steps of 24 hours, which miss when the clocks change
@@ -81,8 +79,8 @@ function Comparison(props: Period & { sent: number; recv: number }) {
     // Only 45 days are retained, so compare the two halves of the 30-day view.
     const before = day ? range({ span, day: dayAfter(day, -1), now })
       : span === "day" ? { fromMs: since("day", +yesterday), toMs: +yesterday }
-      : span === "week" ? { fromMs: since("week", start), toMs: start }
-      : { fromMs: start, toMs: start + 15 * 86_400_000 };
+      : span === "week" ? { fromMs: 2 * start - now, toMs: start }
+      : { fromMs: start, toMs: Math.floor((start + now) / 2) };
     try {
       const rows = await invoke<AppTotal[]>("get_usage_totals", before);
       if (!rows.length) return null;
@@ -117,7 +115,7 @@ export function Usage() {
   onMount(() => void refreshKnownApps());
   const [span, setSpan] = persisted<Span>("usage.span", "day");
   const [day, setDay] = createSignal("");
-  const [view, setView] = persisted<"apps" | "countries">("usage.view", "apps");
+  const [view, setView] = persisted<"apps" | "countries" | "summary">("usage.view", "apps");
   const [compare, setCompare] = createSignal(false);
   const [retries, setRetries] = createSignal(0);
   // the window can stay open past midnight
@@ -184,6 +182,19 @@ export function Usage() {
     host,
     bytes,
   })));
+
+  const [summary] = createResource(
+    () => view() === "summary" && period(),
+    async (shown): Promise<Summary | null> => {
+      let replaced = false;
+      onCleanup(() => (replaced = true));
+      try {
+        return await loadSummary(range(shown), hourlyRange(shown), shown.now, !!shown.day || shown.span === "day", () => replaced);
+      } catch {
+        return null;
+      }
+    },
+  );
 
   const [opened, setOpened] = createSignal<string>();
   const [hosts, { refetch: retryHosts }] = createResource(
@@ -396,9 +407,25 @@ export function Usage() {
       </Show>
 
       <div class="seg usage-view" role="group" aria-label="Show traffic by">
-        <button classList={{ on: view() !== "countries" }} aria-pressed={view() !== "countries"} onClick={() => setView("apps")}>Apps</button>
+        <button classList={{ on: view() === "apps" }} aria-pressed={view() === "apps"} onClick={() => setView("apps")}>Apps</button>
         <button classList={{ on: view() === "countries" }} aria-pressed={view() === "countries"} onClick={() => setView("countries")}>Countries</button>
+        <button classList={{ on: view() === "summary" }} aria-pressed={view() === "summary"} onClick={() => setView("summary")}>Summary</button>
       </div>
+      <Show when={view() === "summary"}>
+        <Show when={summary.latest} fallback={
+          <Show when={!summary.loading} fallback={<div role="status">Loading summary…</div>}>
+            <div class="tool-err" role="alert">
+              Couldn't load the summary. <button class="btn" onClick={() => setRetries((n) => n + 1)}>Retry</button>
+            </div>
+          </Show>
+        }>
+          {(shown) => (
+            <div classList={{ "usage-stale": summary.loading }} aria-busy={summary.loading}>
+              <UsageSummary data={shown()} />
+            </div>
+          )}
+        </Show>
+      </Show>
       <Show when={view() === "countries"}>
         <Show when={destinations()} fallback={
           <Show when={!places.loading} fallback={<div role="status">Loading countries…</div>}>
@@ -414,7 +441,7 @@ export function Usage() {
           )}
         </Show>
       </Show>
-      <Show when={view() !== "countries"}>
+      <Show when={view() === "apps"}>
       <Show
         when={list().length > 0}
         fallback={

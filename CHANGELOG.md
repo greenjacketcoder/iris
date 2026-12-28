@@ -6,6 +6,9 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Usage has a Summary view for the chosen day, week or month: a chart by hour or day, the busiest hour or day, the top site and country, new apps, and how many alerts Iris raised.
+
 ### Changed
 - The IP-to-country data is from December 2026. It was from July. Traffic already saved keeps the country it had.
 - A regular check-ins alert names the site the app contacts, when Iris knows it, and gives longer intervals in minutes.

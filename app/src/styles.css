@@ -3136,6 +3136,57 @@ button.row.usage[aria-expanded="true"] {
 .usage-stale {
   opacity: 0.5;
 }
+.usage-chart {
+  margin-bottom: var(--s4);
+  padding: var(--s3) var(--s4);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--plate);
+}
+.usage-chart .legend .key {
+  height: 8px;
+  margin-left: 0;
+  border: 0;
+}
+.usage-bar .recv,
+.usage-chart .legend .recv {
+  background: var(--steel);
+}
+.usage-bar .sent,
+.usage-chart .legend .sent {
+  background: var(--steel-deep);
+}
+.usage-bars {
+  display: flex;
+  gap: 2px;
+  height: 120px;
+  margin-top: var(--s3);
+  border-bottom: 1px solid var(--line2);
+}
+.usage-bar {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+.usage-bar:hover {
+  background: var(--surf3);
+}
+.usage-axis {
+  display: flex;
+  justify-content: space-between;
+  margin-top: var(--s1);
+  font-size: var(--fz-cap);
+  color: var(--muted);
+}
+.usage-summary .tile .v {
+  font-family: var(--ui);
+  font-size: var(--fz-h);
+}
+.usage-summary .tile .v,
+.usage-summary .tile .sub {
+  overflow-wrap: anywhere;
+}
 .usage-hosts {
   display: flex;
   flex-direction: column;
