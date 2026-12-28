@@ -22,6 +22,7 @@ All notable changes to this project are documented here. The format follows
 - A block now stays on an app that moves to a new folder when it updates, such as `app-1.2` to `app-1.3`. The new version used to start with no rules, so it could connect again. Iris copies the block rules of the version before it when it first connects, adds it to the same app groups and tells you. Allow rules, paused blocks, quotas and speed limits are not copied. An app that already got out from under its block this way needs blocking once more.
 - An app in Program Files that moves to a new version folder when it updates is no longer announced as a new app, unless a block stayed with another version. Ask mode still asks about it.
 - Activity keeps up with blocks Iris adds or ends by itself, for an updated app or an automatic isolation. It used to show the change only after you opened Protect or the app's details.
+- A rule you accept from a plugin works like one you make yourself, even when the plugin writes the app's path with capitals. Activity did not show such a block, and your own rule for the app was added next to it instead of replacing it.
 - Iris no longer repeats a regular check-ins alert each time the PC restarts or Iris updates, or for each address of the same site. An app gets one alert per site, or per address when Iris does not know its name, while that alert is in your history.
 - A traffic spike alert no longer counts traffic that programs on this PC send each other over localhost. Traffic to your local network and the internet still counts.
 

@@ -244,6 +244,7 @@ pub enum RuleAction {
 /// without re-enumerating.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Rule {
+    #[serde(deserialize_with = "normalized_app")]
     pub app: AppId,
     pub direction: Direction,
     pub action: RuleAction,
@@ -258,6 +259,11 @@ pub struct Rule {
     /// profile is active. none applies everywhere
     #[serde(default)]
     pub profile: Option<String>,
+}
+
+/// rules are matched by path, and a plugin can write one with capitals
+fn normalized_app<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<AppId, D::Error> {
+    AppId::deserialize(deserializer).map(|app| AppId::from_owned_path(app.0))
 }
 
 impl Rule {
@@ -600,6 +606,14 @@ mod tests {
         let bad = Cidr { addr: "1.2.3.4".parse().unwrap(), prefix: 200 };
         assert!(!bad.is_valid() && !bad.contains("8.8.8.8".parse().unwrap()));
         assert_eq!(v4_mask(200), u32::MAX);
+    }
+
+    #[test]
+    fn a_rule_from_outside_names_its_app_the_way_iris_does() {
+        // a plugin or an older rules file can hold the capitals Windows shows
+        let path = r"C:\Apps\Sync.exe";
+        let sent = serde_json::to_string(&Rule::block_outbound(AppId(path.into()))).unwrap();
+        assert_eq!(serde_json::from_str::<Rule>(&sent).unwrap().app, AppId::from_path(path));
     }
 
     #[test]
