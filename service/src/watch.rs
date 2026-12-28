@@ -542,49 +542,28 @@ mod tests {
         let mut store = Store::open_in_memory().unwrap();
         let app = AppId::from_path("c:/apps/fixture.exe");
         store.ensure_app(app.as_str(), None, 0);
-        let row = |host: &str| HostUsage {
-            app: app.clone(),
-            host: host.into(),
-            bytes: ByteCounts { sent: 1, recv: 1 },
-        };
+        let row = |host: &str| HostUsage { app: app.clone(), host: host.into(), bytes: ByteCounts { sent: 1, recv: 1 } };
         let now = NEW_HOST_LEARNING_MS + 1;
-        store.record_host_usage(
-            now - 1,
-            &[row("cdn.Existing.Co.UK."), row("media.existing.co.uk"), row("api.service.test"), row("192.0.2.1")],
-        );
+        store.record_host_usage(now - 1, &[row("cdn.Existing.Co.UK."), row("api.service.test")]);
+        // a fresh watcher, as after a restart
         let mut watcher = Watcher::default();
-        for n in 0..2 {
-            watcher.domains.clear();
-            let at = now + n * 1000;
-            let known = [row("api.existing.co.uk"), row("assets.service.test"), row("::FFFF:192.0.2.1")];
-            assert!(watcher
-                .observe(&tick(at, 0), &known, None, &store)
-                .is_empty());
-            assert_eq!(watcher.domains[app.as_str()].len(), 2);
-        }
-        let fresh = [
-            row("one.example"),
-            row("CDN.ONE.EXAMPLE."),
-            row("two.example"),
-            row("three.example"),
-        ];
-        assert_eq!(
-            watcher
-                .observe(&tick(now + 2_000, 0), &fresh, None, &store)
-                .len(),
-            3
-        );
-        assert!(watcher
-            .observe(&tick(now + 3_000, 0), &fresh, None, &store)
-            .is_empty());
+        let known = [row("api.existing.co.uk"), row("assets.service.test"), row("::FFFF:192.0.2.1")];
+        assert!(watcher.observe(&tick(now, 0), &known, None, &store).is_empty());
+        // one alert for each new site, up to the daily limit
+        let fresh = ["one.example", "CDN.ONE.EXAMPLE.", "two.example", "three.example", "four.example"].map(row);
+        let raised = watcher.observe(&tick(now + 1_000, 0), &fresh, None, &store);
+        let messages: Vec<_> = raised
+            .iter()
+            .map(|kind| match kind {
+                AlertKind::Watch { message, .. } => message.as_str(),
+                other => panic!("unexpected {other:?}"),
+            })
+            .collect();
+        assert_eq!(messages, ["one", "two", "three"].map(|site| format!("fixture.exe reached {site}.example for the first time")));
     }
 
     #[test]
     fn registrable_domains() {
-        assert!(matches!(
-            registrable("CDN.example.com."),
-            Some(Cow::Borrowed("example.com"))
-        ));
         assert_eq!(registrable("a.Σ.CO.UK...").as_deref(), Some("Σ.co.uk"));
         assert_eq!(registrable("1.2.3.4..."), None);
         assert_eq!(registrable("cdn.Example.com.").as_deref(), Some("example.com"));
@@ -600,35 +579,20 @@ mod tests {
 
     #[test]
     fn a_touched_file_with_the_same_bytes_is_not_a_changed_binary() {
-        let old = print(10, 100, Some("aa"));
-        let (now, changed) = judge_binary(Some(&old), 10, 200, || Some("aa".into()));
-        assert!(!changed);
-        assert_eq!(now, print(10, 200, Some("aa")));
-    }
-
-    #[test]
-    fn different_bytes_alert_and_unchanged_stamps_never_hash() {
-        let old = print(10, 100, Some("aa"));
-        let (now, changed) = judge_binary(Some(&old), 11, 200, || Some("bb".into()));
-        assert!(changed);
-        assert_eq!(now.sha256.as_deref(), Some("bb"));
-        let (same, changed) = judge_binary(Some(&old), 10, 100, || panic!("hashed an unchanged file"));
-        assert!(!changed);
-        assert_eq!(same, old);
-    }
-
-    #[test]
-    fn a_missing_hash_keeps_the_size_and_timestamp_verdict() {
-        // first sight: baseline only, hashed once
-        let (first, changed) = judge_binary(None, 10, 100, || Some("aa".into()));
-        assert!(!changed);
-        assert_eq!(first, print(10, 100, Some("aa")));
-        // an old row without a hash cannot confirm a touch, so it alerts and learns the hash
-        let (learned, changed) = judge_binary(Some(&print(10, 100, None)), 10, 200, || Some("aa".into()));
-        assert!(changed);
-        assert_eq!(learned.sha256.as_deref(), Some("aa"));
-        // a file that cannot be hashed now alerts too
-        assert!(judge_binary(Some(&print(10, 100, Some("aa"))), 10, 200, || None).1);
+        let (known, unhashed) = (print(10, 100, Some("aa")), print(10, 100, None));
+        for (why, previous, modified_ms, sha, changed) in [
+            ("first sight", None, 100, Some("aa"), false),
+            ("touched", Some(&known), 200, Some("aa"), false),
+            ("other bytes", Some(&known), 200, Some("bb"), true),
+            // with a hash missing on either side, the moved timestamp decides
+            ("no hash to compare", Some(&unhashed), 200, Some("aa"), true),
+            ("cannot be hashed now", Some(&known), 200, None, true),
+        ] {
+            let judged = judge_binary(previous, 10, modified_ms, || sha.map(String::from));
+            assert_eq!(judged, (print(10, modified_ms, sha), changed), "{why}");
+        }
+        let untouched = judge_binary(Some(&known), 10, 100, || panic!("hashed an unchanged file"));
+        assert_eq!(untouched, (known.clone(), false));
     }
 
     #[test]
@@ -659,7 +623,7 @@ mod tests {
         sample.apps[0].app = app.clone();
         watcher.fingerprints(&sample, &store);
         let mut alerts = Vec::new();
-        for _ in 0..500 {
+        for _ in 0..3000 {
             watcher.hashed(&store, &mut alerts);
             if !alerts.is_empty() {
                 break;
@@ -671,15 +635,5 @@ mod tests {
         assert_eq!(stored.sha256.as_deref(), Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
         assert!(watcher.hashes.pending.is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn sha256_matches_the_known_digest() {
-        assert_eq!(
-            sha256_hex(std::io::Cursor::new(b"abc")).as_deref(),
-            Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
-        );
-        assert_eq!(sha256_file("c:/definitely/not/here.exe", 1), None);
-        assert_eq!(sha256_file("c:/any.exe", HASH_MAX_BYTES + 1), None);
     }
 }

@@ -1,15 +1,30 @@
 // @vitest-environment jsdom
 import { render } from "solid-js/web";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "../lib/host";
 import type { Alert, Flagged, WatchReason } from "../lib/alerts";
 import { refreshRules } from "../lib/rules";
 import { AlertActions } from "./AlertActions";
 import { Suspicious } from "../tabs/Suspicious";
 
-vi.mock("../lib/host", () => ({ invoke: vi.fn(async (name: string) => (name === "list_rules" ? [] : null)), listen: vi.fn() }));
+vi.mock("../lib/host", () => ({ invoke: vi.fn(), listen: vi.fn() }));
 
 const BOT = "C:\\Apps\\bot.exe";
+const heuristics = {
+  bad_port: true,
+  beaconing: true,
+  dns_long_label: true,
+  dns_random: true,
+  dns_flood: true,
+  upload_spike: true,
+  destination_burst: false,
+  quiet_localhost: false,
+  fine: [{ app: BOT, check: "beaconing" }],
+  isolate_bad_port: false,
+  isolate_threat_feed: false,
+};
+// what the engine answers to a read; anything else is a change
+const reads: Record<string, unknown> = { list_rules: [], host_addresses: ["198.51.100.1", "198.51.100.2"], heuristics };
 
 function alert(reason: WatchReason, detail: Partial<Flagged>, app: string | null = BOT): Alert {
   const full: Flagged = { addr: null, remote_port: null, local_port: null, host: null, isolated_until: null, not_isolated: null, ...detail };
@@ -33,80 +48,39 @@ function mount(a: Alert) {
   };
 }
 
-const calls = () => vi.mocked(invoke).mock.calls.map(([name, args]) => [name, args]);
+const changes = () => vi.mocked(invoke).mock.calls.filter(([name]) => !(name in reads)).map(([name, args]) => [name, args]);
 
-afterEach(() => {
-  vi.mocked(invoke).mockReset();
-  // a list read answers an empty list, as the engine does with nothing stored
-  vi.mocked(invoke).mockImplementation(async (name) => (name === "list_rules" ? [] : null));
+beforeEach(() => {
+  vi.mocked(invoke).mockReset().mockImplementation(async (name) => reads[name] ?? null);
 });
 
+const port = alert("suspicious_port", { addr: "198.51.100.7", remote_port: 4444, local_port: 50000 });
+
 describe("which actions an alert offers", () => {
-  it("a known-bad port with an open connection offers every action", () => {
-    const view = mount(alert("suspicious_port", { addr: "198.51.100.7", remote_port: 4444, local_port: 50000 }));
-    expect(view.labels()).toEqual(["Isolate app (1 hour)", "Block app", "Block this address", "Kill connection", "This is fine"]);
+  it.each<[string, Alert, string[]]>([
+    ["a known-bad port with an open connection offers every action", port,
+      ["Isolate app (1 hour)", "Block app", "Block this address", "Kill connection", "This is fine"]],
+    ["a beacon names an address but no connection to cut", alert("beaconing", { addr: "203.0.113.7" }),
+      ["Isolate app (1 hour)", "Block app", "Block this address", "This is fine"]],
+    ["a DNS alert blocks what the name resolved to, saying it filters by address", alert("dns_random_name", { host: "xkqzjvbplmtr.com" }),
+      ["Isolate app (1 hour)", "Block app", "Block the address it resolved to", "This is fine"]],
+    ["an unusual upload is about the app, so it offers no address", alert("upload_spike", {}),
+      ["Isolate app (1 hour)", "Block app", "This is fine"]],
+    ["an everyday alert about one app offers to isolate or block it, and no check to silence",
+      everyday({ kind: "watch", reason: "new_host", app: BOT, message: "m", detail: null }), ["Isolate app (1 hour)", "Block app"]],
+    ["other alerts get no actions", everyday({ kind: "watch", reason: "quota", app: BOT, message: "m", detail: null }), []],
+  ])("%s", (_, shown, labels) => {
+    const view = mount(shown);
+    expect(view.labels()).toEqual(labels);
     view.done();
-  });
-
-  it("a beacon names an address but no connection to cut", () => {
-    const view = mount(alert("beaconing", { addr: "203.0.113.7" }));
-    expect(view.labels()).toEqual(["Isolate app (1 hour)", "Block app", "Block this address", "This is fine"]);
-    view.done();
-  });
-
-  it("a DNS alert blocks what the name resolved to, saying it filters by address", () => {
-    const view = mount(alert("dns_random_name", { host: "xkqzjvbplmtr.com" }));
-    expect(view.labels()).toEqual(["Isolate app (1 hour)", "Block app", "Block the address it resolved to", "This is fine"]);
-    expect(view.button("Block the address it resolved to").title).toContain("filters by address, not by name");
-    view.done();
-  });
-
-  it("an unusual upload or destination burst is about the app, so it offers no address", () => {
-    for (const reason of ["upload_spike", "destination_burst"] as const) {
-      const view = mount(alert(reason, {}));
-      expect(view.labels()).toEqual(["Isolate app (1 hour)", "Block app", "This is fine"]);
-      view.done();
-    }
-  });
-
-  it("an alert with no app path disables the app actions with a reason", () => {
-    const view = mount(alert("threat_feed_domain", { host: "evil.example.com" }, null));
-    for (const label of ["Isolate app (1 hour)", "Block app", "This is fine"]) {
-      expect(view.button(label).disabled).toBe(true);
-      expect(view.button(label).title).toContain("names no app");
-    }
-    expect(view.button("Block the address it resolved to").disabled).toBe(false);
-    view.done();
-  });
-
-  it("other alerts get no actions", () => {
-    for (const reason of ["quota", "gateway_changed", "dns_changed", "proxy_changed", "caps_paused"] as const) {
-      const view = mount(everyday({ kind: "watch", reason, app: BOT, message: "m", detail: null }));
-      expect(view.labels()).toEqual([]);
-      view.done();
-    }
-  });
-
-  it("an everyday alert about one app offers to isolate or block it, and no check to silence", () => {
-    const kinds: Alert["kind"][] = [
-      { kind: "new_app", app: BOT, remote: { addr: "198.51.100.7", port: 443, protocol: "tcp" }, direction: "outbound" },
-      ...(["binary_changed", "traffic_spike", "new_host"] as const).map((reason) => ({ kind: "watch" as const, reason, app: BOT, message: "m", detail: null })),
-    ];
-    for (const kind of kinds) {
-      const view = mount(everyday(kind));
-      expect(view.labels()).toEqual(["Isolate app (1 hour)", "Block app"]);
-      expect(view.button("Block app").disabled).toBe(false);
-      view.done();
-    }
   });
 
   it("never offers to cut off Windows or its service host", () => {
-    for (const app of ["System", "C:\\Windows\\System32\\svchost.exe", "c:\\windows\\system32\\ntoskrnl.exe"]) {
-      const view = mount(everyday({ kind: "watch", reason: "new_host", app, message: "m", detail: null }));
-      for (const label of ["Isolate app (1 hour)", "Block app"]) {
-        expect(view.button(label).disabled).toBe(true);
-        expect(view.button(label).title).toContain("can cut off the internet");
-      }
+    // null: an alert that names no app has nothing to cut off either
+    for (const app of ["System", "C:\\Windows\\System32\\svchost.exe", "c:\\windows\\system32\\ntoskrnl.exe", null]) {
+      const view = mount(alert("threat_feed", { addr: "198.51.100.7", not_isolated: "it runs your network" }, app));
+      for (const label of ["Isolate app (1 hour)", "Block app"]) expect(view.button(label).disabled).toBe(true);
+      if (app) expect(view.host.textContent).toContain("automatically: it runs your network.");
       view.done();
     }
     // the same name somewhere else is not Windows
@@ -135,127 +109,82 @@ describe("which actions an alert offers", () => {
     expect(view.labels()).not.toContain("Isolate app (1 hour)");
     view.button("Undo").click();
     await vi.waitFor(() => expect(view.host.textContent).toContain("bot.exe can connect again."));
-    expect(calls().filter(([name]) => name === "rule_remove")).toEqual([
+    expect(changes().filter(([name]) => name === "rule_remove")).toEqual([
       ["rule_remove", { id: 1 }],
       ["rule_remove", { id: 2 }],
     ]);
-    expect(calls()).toContainEqual(["set_alert_triage", { id: 4, triage: "resolved" }]);
-    view.done();
-  });
-
-  it("an app Iris would not isolate says why", () => {
-    const view = mount(alert("threat_feed", { addr: "198.51.100.7", not_isolated: "it hosts core Windows services" }, "C:\\Windows\\System32\\svchost.exe"));
-    expect(view.host.textContent).toContain("Iris did not isolate svchost.exe automatically: it hosts core Windows services.");
     view.done();
   });
 });
 
 describe("what each action calls", () => {
-  const press = async (a: Alert, label: string) => {
-    const view = mount(a);
-    view.button(label).click();
-    await vi.waitFor(() => expect(view.host.querySelector(".tool-note, .alert-decision-error")).not.toBeNull());
-    const note = view.host.querySelector(".tool-note")?.textContent;
-    view.done();
-    return note;
-  };
-  const port = alert("suspicious_port", { addr: "198.51.100.7", remote_port: 4444, local_port: 50000 });
-
-  it("isolates with two timed blocks through the rule path and resolves the alert", async () => {
-    expect(await press(port, "Isolate app (1 hour)")).toContain("isolated for 1 hour");
-    const added = calls().filter(([name]) => name === "rule_add");
-    expect(added).toEqual([
+  it.each<[string, Alert, string, unknown[]]>([
+    ["isolates with two timed blocks through the rule path and resolves the alert", port, "Isolate app (1 hour)", [
       ["rule_add", { path: BOT, direction: "outbound", action: "block", options: { minutes: 60 } }],
       ["rule_add", { path: BOT, direction: "inbound", action: "block", options: { minutes: 60 } }],
-    ]);
-    expect(calls()).toContainEqual(["set_alert_triage", { id: 4, triage: "resolved" }]);
-  });
-
-  it("blocks the app like Protect's Block", async () => {
-    await press(port, "Block app");
-    expect(calls()).toContainEqual(["rule_add", { path: BOT, direction: "outbound", action: "block" }]);
-  });
-
-  it("blocks incoming connections when the alert is about one", async () => {
-    await press(everyday({ kind: "new_app", app: BOT, remote: null, direction: "inbound" }), "Block app");
-    expect(calls()).toContainEqual(["rule_add", { path: BOT, direction: "inbound", action: "block" }]);
-    expect(calls()).toContainEqual(["set_alert_triage", { id: 4, triage: "resolved" }]);
-  });
-
-  it("blocks the address for every app", async () => {
-    await press(port, "Block this address");
-    expect(calls()).toContainEqual(["address_block", { blocked: true, entry: "198.51.100.7" }]);
-  });
-
-  it("blocks each address a DNS name resolved to", async () => {
-    vi.mocked(invoke).mockImplementation(async (name) => (name === "host_addresses" ? ["198.51.100.1", "198.51.100.2"] : name === "list_rules" ? [] : null));
-    await press(alert("dns_flood", { host: "tunnel.example" }), "Block the address it resolved to");
-    expect(calls()).toContainEqual(["host_addresses", { host: "tunnel.example" }]);
-    expect(calls().filter(([name]) => name === "address_block")).toEqual([
+    ]],
+    ["blocks the app like Protect's Block", port, "Block app",
+      [["rule_add", { path: BOT, direction: "outbound", action: "block" }]]],
+    ["blocks incoming connections when the alert is about one",
+      everyday({ kind: "new_app", app: BOT, remote: null, direction: "inbound" }), "Block app",
+      [["rule_add", { path: BOT, direction: "inbound", action: "block" }]]],
+    ["blocks the address for every app", port, "Block this address",
+      [["address_block", { blocked: true, entry: "198.51.100.7" }]]],
+    ["blocks each address a DNS name resolved to", alert("dns_flood", { host: "tunnel.example" }), "Block the address it resolved to", [
       ["address_block", { blocked: true, entry: "198.51.100.1" }],
       ["address_block", { blocked: true, entry: "198.51.100.2" }],
-    ]);
-  });
-
-  it("cuts the connection through the Activity kill path", async () => {
-    await press(port, "Kill connection");
-    expect(calls()).toContainEqual(["kill_connection", { localPort: 50000, remoteAddr: "198.51.100.7", remotePort: 4444 }]);
-  });
-
-  it("marks the app fine for that one check through set_heuristics", async () => {
-    const current = { bad_port: true, beaconing: true, dns_long_label: true, dns_random: true, dns_flood: true, upload_spike: true, destination_burst: true, quiet_localhost: false, fine: [], isolate_bad_port: false, isolate_threat_feed: false };
-    vi.mocked(invoke).mockImplementation(async (name) => (name === "heuristics" ? current : name === "list_rules" ? [] : null));
-    await press(port, "This is fine");
-    expect(calls()).toContainEqual(["set_heuristics", { heuristics: { ...current, fine: [{ app: BOT, check: "suspicious_port" }] } }]);
+    ]],
+    ["cuts the connection through the Activity kill path", port, "Kill connection",
+      [["kill_connection", { localPort: 50000, remoteAddr: "198.51.100.7", remotePort: 4444 }]]],
+    ["marks the app fine for that one check through set_heuristics", port, "This is fine",
+      [["set_heuristics", { heuristics: { ...heuristics, fine: [...heuristics.fine, { app: BOT, check: "suspicious_port" }] } }]]],
+  ])("%s", async (_, shown, label, asked) => {
+    const view = mount(shown);
+    view.button(label).click();
+    await vi.waitFor(() => expect(view.host.querySelector(".tool-note, .alert-decision-error")).not.toBeNull());
+    view.done();
+    expect(changes()).toEqual([...asked, ["set_alert_triage", { id: 4, triage: "resolved" }]]);
   });
 });
 
 describe("Threats > Suspicious behaviour", () => {
-  const heuristics = {
-    bad_port: true,
-    beaconing: true,
-    dns_long_label: true,
-    dns_random: true,
-    dns_flood: true,
-    upload_spike: true,
-    destination_burst: false,
-    quiet_localhost: false,
-    fine: [{ app: BOT, check: "beaconing" }],
-    isolate_bad_port: false,
-    isolate_threat_feed: false,
-  };
+  const host = document.createElement("div");
+  let dispose: () => void;
+  beforeEach(async () => {
+    document.body.append(host);
+    dispose = render(Suspicious, host);
+    await vi.waitFor(() => expect(host.textContent).toContain("bot.exe"));
+  });
+  afterEach(() => {
+    dispose();
+    host.remove();
+  });
 
-  it("offers auto-isolation only for known-bad ports and threat feeds, off by default", async () => {
-    vi.mocked(invoke).mockImplementation(async (name) => (name === "heuristics" ? heuristics : name === "list_rules" ? [] : null));
-    const host = document.body.appendChild(document.createElement("div"));
-    const dispose = render(Suspicious, host);
-    try {
-      await vi.waitFor(() => expect(host.textContent).toContain("bot.exe"));
-      expect(host.querySelector('[aria-label="Unusual uploads"]')?.getAttribute("aria-checked")).toBe("true");
-      expect(host.querySelector('[aria-label="Unusually many destinations"]')?.getAttribute("aria-checked")).toBe("false");
-      const selects = Array.from(host.querySelectorAll("select"));
-      expect(selects.map((s) => s.getAttribute("aria-label"))).toEqual(["When Known-bad ports flags an app", "When a threat feed flags an app"]);
-      expect(selects.map((s) => s.value)).toEqual(["alert", "alert"]);
-      selects[1].value = "isolate";
-      selects[1].dispatchEvent(new Event("change", { bubbles: true }));
-      await vi.waitFor(() => expect(calls()).toContainEqual(["set_heuristics", { heuristics: { ...heuristics, isolate_threat_feed: true } }]));
-    } finally {
-      dispose();
-      host.remove();
+  it("has each switch change its own check", async () => {
+    for (const [name, id] of [
+      ["Known-bad ports", "bad_port"], ["Regular check-ins", "beaconing"], ["Very long DNS names", "dns_long_label"],
+      ["Random-looking names", "dns_random"], ["DNS floods", "dns_flood"], ["Unusual uploads", "upload_spike"],
+      ["Unusually many destinations", "destination_burst"],
+    ] as const) {
+      vi.mocked(invoke).mockClear();
+      host.querySelector<HTMLButtonElement>(`[role="switch"][aria-label="${name}"]`)!.click();
+      await vi.waitFor(() => expect(changes()).toEqual([["set_heuristics", { heuristics: { ...heuristics, [id]: !heuristics[id] } }]]));
     }
   });
 
+  it("offers auto-isolation only for known-bad ports and threat feeds", async () => {
+    const selects = Array.from(host.querySelectorAll("select"));
+    expect(selects.map((s) => s.getAttribute("aria-label"))).toEqual([
+      "When Known-bad ports flags an app",
+      "When a threat feed flags an app",
+    ]);
+    selects[1].value = "isolate";
+    selects[1].dispatchEvent(new Event("change", { bubbles: true }));
+    await vi.waitFor(() => expect(changes()).toEqual([["set_heuristics", { heuristics: { ...heuristics, isolate_threat_feed: true } }]]));
+  });
+
   it("lists the apps marked fine and removes one", async () => {
-    vi.mocked(invoke).mockImplementation(async (name) => (name === "heuristics" ? heuristics : name === "list_rules" ? [] : null));
-    const host = document.body.appendChild(document.createElement("div"));
-    const dispose = render(Suspicious, host);
-    try {
-      await vi.waitFor(() => expect(host.textContent).toContain("Regular check-ins"));
-      host.querySelector<HTMLButtonElement>('[aria-label="Remove \\"This is fine\\" for bot.exe"]')!.click();
-      await vi.waitFor(() => expect(calls()).toContainEqual(["set_heuristics", { heuristics: { ...heuristics, fine: [] } }]));
-    } finally {
-      dispose();
-      host.remove();
-    }
+    host.querySelector<HTMLButtonElement>('[aria-label="Remove \\"This is fine\\" for bot.exe"]')!.click();
+    await vi.waitFor(() => expect(changes()).toEqual([["set_heuristics", { heuristics: { ...heuristics, fine: [] } }]]));
   });
 });

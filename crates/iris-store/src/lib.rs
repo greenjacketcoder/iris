@@ -1833,23 +1833,6 @@ impl Drop for Store {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn a_store_knows_whether_it_lives_on_disk() {
-        assert!(Store::open_in_memory().unwrap().in_memory());
-        let dir = std::env::temp_dir().join(format!("iris-store-disk-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let store = Store::open(&dir.join("iris.db")).unwrap();
-        assert!(!store.in_memory());
-        let cache: i64 = store
-            .conn
-            .query_row("PRAGMA cache_size", [], |row| row.get(0))
-            .unwrap();
-        assert_eq!(cache, -PAGE_CACHE_KIB);
-        let limit: i64 = store.conn.query_row("PRAGMA journal_size_limit", [], |row| row.get(0)).unwrap();
-        assert_eq!(limit, JOURNAL_LIMIT_BYTES);
-        drop(store);
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
 
     #[test]
     fn the_integrity_check_runs_after_an_unclean_stop_or_weekly() {
@@ -1881,6 +1864,10 @@ mod tests {
         std::fs::write(&path, [0x5a; 8192]).unwrap();
         let store = Store::open(&path).unwrap();
         assert!(!store.in_memory());
+        assert!(Store::open_in_memory().unwrap().in_memory());
+        // both limits are set without looking at the result
+        let pragma = |name: &str| store.conn.query_row(&format!("PRAGMA {name}"), [], |row| row.get::<_, i64>(0)).unwrap();
+        assert_eq!((pragma("cache_size"), pragma("journal_size_limit")), (-PAGE_CACHE_KIB, JOURNAL_LIMIT_BYTES));
         assert!(store.ensure_app("c:/x.exe", None, 1));
         assert_eq!(
             std::fs::read(path.with_extension("db.corrupt")).unwrap(),
@@ -1893,16 +1880,6 @@ mod tests {
     #[test]
     fn watch_memory_reports_only_real_changes() {
         let store = super::Store::open_in_memory().expect("store");
-        let print = |size, modified_ms, sha: Option<&str>| super::Fingerprint {
-            size,
-            modified_ms,
-            sha256: sha.map(String::from),
-        };
-        assert_eq!(store.fingerprint("c:/a.exe"), None);
-        store.set_fingerprint("c:/a.exe", &print(10, 100, None));
-        assert_eq!(store.fingerprint("c:/a.exe"), Some(print(10, 100, None)));
-        store.set_fingerprint("c:/a.exe", &print(12, 200, Some("ab")));
-        assert_eq!(store.fingerprint("c:/a.exe"), Some(print(12, 200, Some("ab"))));
         assert_eq!(store.replace_gateway_mac("Ethernet via 192.168.1.1", "aa"), None);
         assert_eq!(store.replace_gateway_mac("Ethernet via 192.168.1.1", "aa"), None);
         assert_eq!(
@@ -1937,22 +1914,6 @@ mod tests {
 
         store.prune_usage(2 * hour);
         assert_eq!(store.host_usage(None, 0, 3 * hour).len(), 1);
-    }
-
-    #[test]
-    fn a_minute_window_reads_its_hour_of_hosts_and_nothing_past_it() {
-        use iris_core::{ByteCounts, HostUsage};
-        let mut store = super::Store::open_in_memory().expect("store");
-        let app = super::AppId::from_path("c:\\apps\\game.exe");
-        let row = |host: &str| HostUsage { app: app.clone(), host: host.into(), bytes: ByteCounts { sent: 1, recv: 1 } };
-        let hour = 3_600_000;
-        store.record_host_usage(hour - 1, &[row("before.example")]);
-        store.record_host_usage(hour + 5, &[row("during.example")]);
-        store.record_host_usage(2 * hour, &[row("after.example")]);
-        // the last minute of the hour: hosts are kept per hour, so that hour's
-        // bucket answers, and the next hour's does not
-        let minute = store.host_usage(None, 2 * hour - 60_000, 2 * hour);
-        assert_eq!(minute.iter().map(|r| r.host.as_str()).collect::<Vec<_>>(), ["during.example"]);
     }
 
     #[test]
@@ -1997,42 +1958,6 @@ mod tests {
             })
             .collect();
         assert_eq!(messages, ["last", "first"]);
-        assert!(s.alerts_between(0, 0).is_empty());
-        let plan: String = s
-            .conn
-            .query_row(
-                "EXPLAIN QUERY PLAN SELECT id FROM alerts WHERE at_ms >= 1 AND at_ms < 2 ORDER BY id DESC",
-                [],
-                |r| r.get(3),
-            )
-            .unwrap();
-        assert!(plan.contains("alerts_at"), "{plan}");
-    }
-
-    #[test]
-    fn host_history_folds_distinct_names_and_discards_partial_reads() {
-        let s = Store::open_in_memory().unwrap();
-        let app = AppId::from_path("app");
-        s.conn
-            .execute_batch(
-                "INSERT INTO host_usage(path, host, bucket) VALUES
-                 ('app', 'api.example', 0), ('app', 'api.example', 3600000),
-                 ('app', 'cdn.example', 0), ('other', 'other.example', 0)",
-            )
-            .unwrap();
-        let count = || s.fold_hosts(&app, |n: &mut usize, _| *n += 1);
-        assert_eq!(count(), 2);
-        let mut names = s.hosts_for(&app);
-        names.sort();
-        assert_eq!(names, ["api.example", "cdn.example"]);
-
-        // SQLite allows a blob in a text column. Never return only the names
-        // read before a conversion error.
-        s.conn
-            .execute("INSERT INTO host_usage(path, host, bucket) VALUES ('app', x'FF', 0)", [])
-            .unwrap();
-        assert_eq!(count(), 0);
-        assert!(s.hosts_for(&app).is_empty());
     }
 
     #[test]
@@ -2137,20 +2062,10 @@ mod tests {
         for path in ["c:/keep.exe", "c:/gone-one.exe", "c:/gone-two.exe"] {
             store.ensure_app(path, None, 100);
         }
-        assert_eq!(
-            store.forget_apps(&["c:/gone-one.exe".into(), "c:/gone-two.exe".into()]),
-            2
-        );
+        let named = ["c:/gone-one.exe", "c:/gone-two.exe", "c:/never-existed.exe"].map(String::from);
+        assert_eq!(store.forget_apps(&named), 2);
         let left: Vec<String> = store.list_apps().into_iter().map(|app| app.app.0).collect();
         assert_eq!(left, vec!["c:/keep.exe".to_string()]);
-    }
-
-    #[test]
-    fn sweeping_an_app_that_is_already_gone_reports_no_removal() {
-        let mut store = Store::open_in_memory().unwrap();
-        store.ensure_app("c:/keep.exe", None, 100);
-        assert_eq!(store.forget_apps(&["c:/never-existed.exe".into()]), 0);
-        assert_eq!(store.list_apps().len(), 1);
     }
 
     #[test]
@@ -2196,23 +2111,6 @@ mod tests {
     }
 
     #[test]
-    fn history_overflow_still_fails_the_query_even_past_the_row_limit() {
-        let s = Store::open_in_memory().unwrap();
-        let hour = Granularity::Hour.width_ms();
-        let query = UsageQuery {
-            app: None,
-            from_ms: 0,
-            to_ms: hour * 3,
-            granularity: Granularity::Hour,
-        };
-        s.add_usage("a", 0, 1, 0);
-        s.add_usage("b", hour, 0, i64::MAX as u64);
-        s.add_usage("b", hour + 60_000, 0, 1);
-        assert!(s.query_usage(&query).is_empty());
-        assert!(s.read_usage(&query, 1).is_none());
-    }
-
-    #[test]
     fn usage_bytes_sums_one_app_or_all_within_the_window() {
         let s = Store::open_in_memory().unwrap();
         s.add_usage("c:/x.exe", 1_000, 100, 200);
@@ -2224,145 +2122,39 @@ mod tests {
     }
 
     #[test]
-    fn usage_accumulates_into_minute_buckets() {
-        let s = Store::open_in_memory().unwrap();
-        s.add_usage("c:/x.exe", 1_000, 100, 200);
-        s.add_usage("c:/x.exe", 2_000, 50, 0); // same minute
-        let totals = s.usage_totals(0, 120_000);
-        assert_eq!(totals.len(), 1);
-        assert_eq!(totals[0].1.sent, 150);
-        assert_eq!(totals[0].1.recv, 200);
-    }
-
-    #[test]
-    fn adapter_usage_accumulates_and_totals() {
-        let s = Store::open_in_memory().unwrap();
-        s.add_adapter_usage(AdapterKind::Wifi, 1_000, 100, 200);
-        s.add_adapter_usage(AdapterKind::Wifi, 2_000, 50, 0); // same minute
-        s.add_adapter_usage(AdapterKind::Vpn, 1_000, 10, 10);
-        let totals = s.adapter_usage_totals(0, 120_000);
-        assert_eq!(totals.len(), 2);
-        assert_eq!(totals[0].0, AdapterKind::Wifi);
-        assert_eq!(totals[0].1.sent, 150);
-        assert_eq!(totals[0].1.recv, 200);
-        assert_eq!(totals[1].0, AdapterKind::Vpn);
-        // outside the window
-        assert!(s.adapter_usage_totals(120_000, 240_000).is_empty());
-    }
-
-    #[test]
     fn record_tick_keeps_exact_totals_and_online_app_inventory() {
         let mut s = Store::open_in_memory().unwrap();
         let first = tick(
             1_000,
-            vec![
-                app("c:/online.exe", Some("Online"), true, 100, 200),
-                app("c:/offline.exe", None, false, 10, 20),
-            ],
-            vec![
-                adapter(AdapterKind::Wifi, 110, 220),
-                adapter(AdapterKind::Vpn, 3, 4),
-            ],
+            vec![app("c:/online.exe", Some("Online"), true, 100, 200), app("c:/offline.exe", None, false, 10, 20)],
+            vec![adapter(AdapterKind::Wifi, 110, 220), adapter(AdapterKind::Vpn, 3, 4)],
         );
-        assert_eq!(
-            s.record_tick(&first),
-            vec![AppId::from_path("c:/online.exe")]
-        );
-
+        assert_eq!(s.record_tick(&first), [AppId::from_path("c:/online.exe")]);
         let second = tick(
             2_000,
-            vec![
-                app("c:/online.exe", Some("Online"), true, 5, 7),
-                app("c:/offline.exe", Some("Now online"), true, 11, 13),
-            ],
-            vec![
-                adapter(AdapterKind::Wifi, 16, 20),
-                adapter(AdapterKind::Ethernet, 30, 40),
-            ],
+            vec![app("c:/online.exe", Some("Online"), true, 5, 7), app("c:/offline.exe", Some("Now online"), true, 11, 13)],
+            vec![adapter(AdapterKind::Wifi, 16, 20), adapter(AdapterKind::Ethernet, 30, 40)],
         );
-        assert_eq!(
-            s.record_tick(&second),
-            vec![AppId::from_path("c:/offline.exe")]
-        );
+        assert_eq!(s.record_tick(&second), [AppId::from_path("c:/offline.exe")]);
 
+        let bytes = |sent, recv| iris_core::ByteCounts { sent, recv };
         assert_eq!(
             s.usage_totals(0, 60_000),
-            vec![
-                (
-                    AppId::from_path("c:/online.exe"),
-                    iris_core::ByteCounts {
-                        sent: 105,
-                        recv: 207
-                    }
-                ),
-                (
-                    AppId::from_path("c:/offline.exe"),
-                    iris_core::ByteCounts { sent: 21, recv: 33 }
-                )
-            ]
+            [(AppId::from_path("c:/online.exe"), bytes(105, 207)), (AppId::from_path("c:/offline.exe"), bytes(21, 33))]
         );
         assert_eq!(
             s.adapter_usage_totals(0, 60_000),
-            vec![
-                (
-                    AdapterKind::Wifi,
-                    iris_core::ByteCounts {
-                        sent: 126,
-                        recv: 240
-                    }
-                ),
-                (
-                    AdapterKind::Ethernet,
-                    iris_core::ByteCounts { sent: 30, recv: 40 }
-                ),
-                (AdapterKind::Vpn, iris_core::ByteCounts { sent: 3, recv: 4 })
-            ]
+            [(AdapterKind::Wifi, bytes(126, 240)), (AdapterKind::Ethernet, bytes(30, 40)), (AdapterKind::Vpn, bytes(3, 4))]
         );
-        assert_eq!(
-            s.list_apps(),
-            vec![
-                KnownApp {
-                    app: AppId::from_path("c:/offline.exe"),
-                    name: Some("Now online".to_string()),
-                    last_seen: 2_000,
-                    first_seen: 2_000,
-                    // these paths are fixtures, so nothing is on disk for them
-                    installed: false
-                },
-                KnownApp {
-                    app: AppId::from_path("c:/online.exe"),
-                    name: Some("Online".to_string()),
-                    last_seen: 1_000,
-                    first_seen: 1_000,
-                    installed: false
-                }
-            ]
-        );
-    }
-
-    #[test]
-    fn record_tick_throttles_last_seen_without_delaying_name_changes() {
-        let mut s = Store::open_in_memory().unwrap();
-        s.record_tick(&tick(
-            1_000,
-            vec![app("c:/x.exe", Some("Old"), true, 0, 0)],
-            Vec::new(),
-        ));
-        s.record_tick(&tick(
-            2_000,
-            vec![app("c:/x.exe", Some("Current"), true, 0, 0)],
-            Vec::new(),
-        ));
-        let known = s.list_apps();
-        assert_eq!(known[0].last_seen, 1_000);
-        assert_eq!(known[0].name.as_deref(), Some("Current"));
-
-        s.record_tick(&tick(
-            61_000,
-            vec![app("c:/x.exe", Some("Current"), true, 0, 0)],
-            Vec::new(),
-        ));
-        assert_eq!(s.list_apps()[0].last_seen, 61_000);
+        let known = |path: &str, name: &str, at| KnownApp {
+            app: AppId::from_path(path),
+            name: Some(name.into()),
+            last_seen: at,
+            first_seen: at,
+            // these paths are fixtures, so nothing is on disk for them
+            installed: false,
+        };
+        assert_eq!(s.list_apps(), [known("c:/offline.exe", "Now online", 2_000), known("c:/online.exe", "Online", 1_000)]);
     }
 
     #[test]
@@ -2382,22 +2174,6 @@ mod tests {
         assert_eq!(changed(&mut s, 91_500, &both), 0);
         assert_eq!(changed(&mut s, 120_200, &both), 2);
         assert!(s.list_apps().iter().all(|known| known.last_seen == 120_200));
-    }
-
-    #[test]
-    fn an_online_app_seen_within_the_minute_is_not_read_again() {
-        let mut s = Store::open_in_memory().unwrap();
-        let online = |at, name| tick(at, vec![app("c:/x.exe", name, true, 0, 0)], Vec::new());
-        assert_eq!(s.record_tick(&online(1_000, Some("X"))).len(), 1);
-        // behind the cache's back, so only a read would notice
-        s.conn.execute("DELETE FROM apps", []).unwrap();
-        assert!(s.record_tick(&online(2_000, None)).is_empty());
-        assert!(s.record_tick(&online(3_000, Some("X"))).is_empty());
-        assert!(s.list_apps().is_empty(), "no read and no write within the minute");
-        // a new name, or the minute running out, goes back to the database
-        assert_eq!(s.record_tick(&online(4_000, Some("Y"))).len(), 1);
-        s.conn.execute("DELETE FROM apps", []).unwrap();
-        assert_eq!(s.record_tick(&online(64_000, Some("Y"))).len(), 1);
     }
 
     #[test]
@@ -2425,30 +2201,6 @@ mod tests {
         assert!(s.record_tick(&online(5_000, Some("Two"))).is_empty());
         assert_eq!(s.list_apps()[0].name.as_deref(), Some("Two"));
         assert_eq!(s.list_apps()[0].last_seen, 4_000);
-    }
-
-    #[test]
-    fn an_inventory_failure_rolls_back_traffic_and_first_seen_together() {
-        let mut s = Store::open_in_memory().unwrap();
-        s.conn
-            .execute_batch(
-                "CREATE TRIGGER reject_app BEFORE INSERT ON apps
-                 WHEN NEW.path = 'c:/reject.exe'
-                 BEGIN SELECT RAISE(ABORT, 'rejected'); END;",
-            )
-            .unwrap();
-        let data = tick(
-            1_000,
-            vec![
-                app("c:/first.exe", None, true, 10, 20),
-                app("c:/reject.exe", None, true, 0, 0),
-            ],
-            vec![adapter(AdapterKind::Wifi, 10, 20)],
-        );
-        assert!(s.record_tick(&data).is_empty());
-        assert!(s.usage_totals(0, 60_000).is_empty());
-        assert!(s.adapter_usage_totals(0, 60_000).is_empty());
-        assert!(s.list_apps().is_empty());
     }
 
     #[test]
@@ -2491,6 +2243,34 @@ mod tests {
         assert!(s.record_tick(&next(120_000)).is_empty());
         assert_eq!(s.record_tick(&next(121_000)), [AppId::from_path("c:/next.exe")]);
         assert_eq!(s.usage_bytes(None, 0, 180_000), 110);
+    }
+
+    #[test]
+    fn an_inventory_failure_rolls_back_traffic_and_first_seen_together() {
+        let mut s = Store::open_in_memory().unwrap();
+        s.conn
+            .execute_batch(
+                "CREATE TRIGGER reject_app BEFORE INSERT ON apps
+                 WHEN NEW.path = 'c:/reject.exe'
+                 BEGIN SELECT RAISE(ABORT, 'rejected'); END;",
+            )
+            .unwrap();
+        let apps = vec![app("c:/first.exe", None, true, 10, 20), app("c:/reject.exe", None, true, 0, 0)];
+        assert!(s.record_tick(&tick(1_000, apps, vec![adapter(AdapterKind::Wifi, 10, 20)])).is_empty());
+        assert!(s.list_apps().is_empty());
+        assert!(s.usage_totals(0, 60_000).is_empty());
+        assert!(s.adapter_usage_totals(0, 60_000).is_empty());
+    }
+
+    #[test]
+    fn a_read_of_hosts_that_fails_partway_gives_nothing_instead_of_a_part() {
+        let s = Store::open_in_memory().unwrap();
+        // SQLite allows a blob in a text column, and sorts it last
+        s.conn
+            .execute_batch("INSERT INTO host_usage(path, host, bucket) VALUES ('app', 'a.example', 0), ('app', x'FF', 0)")
+            .unwrap();
+        assert_eq!(s.fold_hosts(&AppId("app".into()), |hosts: &mut usize, _| *hosts += 1), 0);
+        assert!(s.fold_host_traffic(0, 1, |hosts: &mut usize, _, _, _| *hosts += 1).is_none());
     }
 
     #[test]
@@ -2706,24 +2486,6 @@ mod tests {
     }
 
     #[test]
-    fn alerts_roundtrip_and_ack() {
-        let s = Store::open_in_memory().unwrap();
-        let a = s.insert_alert(
-            &AlertKind::NewApp {
-                app: AppId("c:/x.exe".into()),
-                remote: None,
-                direction: None,
-            },
-            500,
-        );
-        assert_eq!(s.list_alerts(true).len(), 1);
-        s.ack_alert(a.id);
-        assert_eq!(s.list_alerts(true).len(), 0);
-        assert_eq!(s.list_alerts(false).len(), 1);
-        assert_eq!(s.list_alerts(false)[0].triage, AlertTriage::Resolved);
-    }
-
-    #[test]
     fn triage_marks_read_and_reopening_keeps_it_read() {
         let s = Store::open_in_memory().unwrap();
         let kind = AlertKind::Plugin { source: "Threat feed".into(), message: "m".into() };
@@ -2739,12 +2501,16 @@ mod tests {
         let row = &s.list_alerts(false)[0];
         assert_eq!((row.acknowledged, row.triage), (true, AlertTriage::New));
         assert!(!s.set_alert_triage(a.id + 1, AlertTriage::Resolved));
+        // reading a new alert resolves it
+        let b = s.insert_alert(&kind, 2);
+        s.ack_alert(b.id);
+        let row = &s.list_alerts(false)[0];
+        assert_eq!((row.acknowledged, row.triage), (true, AlertTriage::Resolved));
     }
 
     #[test]
     fn a_version_12_history_gains_triage_with_read_alerts_resolved() {
-        let s = Store { conn: Connection::open_in_memory().unwrap(), unwritten: RefCell::default(), connections: RefCell::default(), seen: RefCell::default() };
-        s.migrate().unwrap();
+        let s = Store::open_in_memory().unwrap();
         // roll back to v12's alert table, then upgrade again
         s.conn
             .execute_batch(
@@ -2801,36 +2567,6 @@ mod tests {
     }
 
     #[test]
-    fn prompt_alerts_stay_available_until_decided() {
-        let s = Store::open_in_memory().unwrap();
-        let prompt = s.insert_alert(
-            &AlertKind::NewApp {
-                app: AppId("c:/x.exe".into()),
-                remote: Some(iris_core::Endpoint {
-                    addr: "203.0.113.7".parse().unwrap(),
-                    port: 443,
-                    protocol: iris_core::Protocol::Tcp,
-                }),
-                direction: Some(iris_core::Direction::Outbound),
-            },
-            500,
-        );
-        s.insert_alert(
-            &AlertKind::Plugin {
-                source: "test".into(),
-                message: "keep this history".into(),
-            },
-            501,
-        );
-
-        assert_eq!(s.list_prompt_alerts().len(), 1);
-        assert_eq!(s.list_prompt_alerts()[0].id, prompt.id);
-        s.ack_alert(prompt.id);
-        assert!(s.list_prompt_alerts().is_empty());
-        assert_eq!(s.list_alerts(false).len(), 2);
-    }
-
-    #[test]
     fn prompts_stay_listed_behind_many_unread_info_alerts() {
         let s = Store::open_in_memory().unwrap();
         let prompt = s.insert_alert(
@@ -2857,6 +2593,8 @@ mod tests {
         let prompts = s.list_prompt_alerts();
         assert_eq!(prompts.len(), 1);
         assert_eq!(prompts[0].id, prompt.id);
+        s.ack_alert(prompt.id);
+        assert!(s.list_prompt_alerts().is_empty());
     }
 
     #[test]

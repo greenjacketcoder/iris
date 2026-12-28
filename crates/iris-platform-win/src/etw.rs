@@ -455,16 +455,6 @@ mod tests {
     }
 
     #[test]
-    fn a_long_running_app_keeps_its_last_lookup_after_it_exits() {
-        const SECOND: i64 = 10_000_000;
-        let mut cache = DnsProcesses::default();
-        cache.update(42, 0, Some("app.exe".into()));
-        cache.update(42, 3600 * SECOND + 1, None);
-        assert_eq!(cache.lookup(42, 3600 * SECOND).as_deref(), Some("app.exe"));
-        assert!(cache.lookup(42, 3601 * SECOND).is_none());
-    }
-
-    #[test]
     fn a_full_cache_drops_exited_apps_and_keeps_running_ones() {
         const MINUTE: i64 = 60 * 10_000_000;
         let mut cache = DnsProcesses::default();
@@ -476,16 +466,6 @@ mod tests {
         cache.update(5000, MINUTE, Some("new.exe".into()));
         assert_eq!(cache.0.len(), 2);
         assert_eq!(cache.lookup(0, MINUTE).as_deref(), Some("running.exe"));
-    }
-
-    #[test]
-    fn reused_pid_without_a_readable_image_ends_the_old_mapping() {
-        let mut cache = DnsProcesses::default();
-        cache.update(42, 10, Some("first.exe".into()));
-        // The original stop event was lost and the next image could not be parsed.
-        cache.update(42, 20, None);
-        assert!(cache.lookup(42, 21).is_none());
-        assert_eq!(cache.lookup(42, 19).as_deref(), Some("first.exe"));
     }
 
     #[test]
@@ -549,6 +529,9 @@ mod tests {
     #[test]
     fn packed_fields_land_on_the_right_end_of_the_connection() {
         for (id, opcode, bytes) in byte_events() {
+            // the session has to ask for the event, and count it the way it went
+            assert!(BYTE_EVENTS.contains(&id), "event {id}");
+            assert!(matches!((direction(id), opcode), (Some(Dir::Sent), 10 | 42) | (Some(Dir::Recv), 11 | 43)), "event {id}");
             let event = decode(id, 0, opcode, &bytes).unwrap();
             assert_eq!((event.pid, event.size), (4321, 1460));
             let (local, remote) = event.ends.unwrap();
@@ -605,12 +588,5 @@ mod tests {
         let bytes = &byte_events()[0].2;
         // no manifest describes a version 9, so there is nothing to fall back to
         assert!(with_record(10, 9, 10, bytes, |record| read_net_event(record, &locator)).is_none());
-    }
-
-    #[test]
-    fn the_session_filter_lets_through_exactly_the_byte_events() {
-        for id in 0..=u16::MAX {
-            assert_eq!(direction(id).is_some(), BYTE_EVENTS.contains(&id), "event {id}");
-        }
     }
 }

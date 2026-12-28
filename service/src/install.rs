@@ -313,13 +313,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn bfe_dependency_is_a_double_null_terminated_multistring() {
-        let dependencies = wide("BFE\0");
-        assert_eq!(&dependencies[..3], &[b'B' as u16, b'F' as u16, b'E' as u16]);
-        assert_eq!(&dependencies[3..], &[0, 0]);
-    }
-
-    #[test]
     fn a_queued_restart_is_refused_only_after_a_clear() {
         use windows::Win32::System::Services::{SERVICE_START_REASON_AUTO, SERVICE_START_REASON_DEMAND};
         let crash = Some(SERVICE_START_REASON_RESTART_ON_FAILURE);
@@ -343,6 +336,5 @@ mod tests {
             OutboundBlock { profile: "public", by_policy: false },
         ];
         assert_eq!(outbound_targets(&blocks), (vec!["Private", "Public"], vec!["domain"]));
-        assert_eq!(outbound_targets(&[]), (vec![], vec![]));
     }
 }

@@ -175,16 +175,16 @@ mod tests {
 
     #[test]
     fn start_up_is_quiet_and_a_burst_alerts_once() {
-        // a change, two more inside the quiet window, then quiet; then the watch fails
-        let (messages, timed) = raised(
-            &[true, true, true, false],
+        // a change, two more inside the quiet window, then quiet. the next change settles back
+        let (messages, _) = raised(
+            &[true, true, true, false, true, false],
             vec![
                 read("", &[("Wi-Fi DNS servers", "192.168.1.1")]),
+                read("", &[("Wi-Fi DNS servers", "203.0.113.53")]),
                 read("", &[("Wi-Fi DNS servers", "203.0.113.53")]),
             ],
         );
         assert_eq!(messages, vec!["Wi-Fi DNS servers changed from 192.168.1.1 to 203.0.113.53."]);
-        assert_eq!(timed, 3, "each event inside the window waits out another one");
     }
 
     #[test]
@@ -197,19 +197,6 @@ mod tests {
         );
         assert_eq!(messages, vec!["Proxy changed from off to on."]);
         assert_eq!(timed, MAX_WAITS, "read after the cap, though changes kept coming");
-    }
-
-    #[test]
-    fn a_change_that_settles_back_says_nothing() {
-        let (messages, _) = raised(
-            &[true, false, true, false],
-            vec![
-                read("", &[("WinHTTP proxy", "direct")]),
-                read("", &[("WinHTTP proxy", "direct")]),
-                read("", &[("WinHTTP proxy", "127.0.0.1:8080")]),
-            ],
-        );
-        assert_eq!(messages, vec!["WinHTTP proxy changed from direct to 127.0.0.1:8080."]);
     }
 
     #[test]

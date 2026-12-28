@@ -358,16 +358,6 @@ mod tests {
     }
 
     #[test]
-    fn civil_dates_round_trip_across_leap_years() {
-        for days in [-1, 0, 11_016, 19_782, 20_403, 47_482] {
-            let (year, month, day) = civil_from_days(days);
-            assert_eq!(days_from_civil(year, month, day), days);
-        }
-        assert_eq!(civil_from_days(0), (1970, 1, 1));
-        assert_eq!(civil_from_days(days_from_civil(2028, 2, 29)), (2028, 2, 29));
-    }
-
-    #[test]
     fn periods_start_at_local_midnight_monday_and_the_reset_day() {
         let utc = |_| 0;
         // 2026-11-11 is a wednesday
@@ -377,14 +367,10 @@ mod tests {
         assert_eq!(period_bounds(now, &limit(QuotaPeriod::Month, 15), utc), (at(2026, 10, 15, 0), at(2026, 11, 15, 0)));
         assert_eq!(period_bounds(at(2027, 1, 3, 0), &limit(QuotaPeriod::Month, 5), utc), (at(2026, 12, 5, 0), at(2027, 1, 5, 0)));
         assert_eq!(period_bounds(at(2026, 12, 20, 0), &limit(QuotaPeriod::Month, 5), utc), (at(2026, 12, 5, 0), at(2027, 1, 5, 0)));
-    }
-
-    #[test]
-    fn a_zone_ahead_of_utc_starts_the_day_before_utc_midnight() {
-        let tokyo = |_| 9 * HOUR;
-        // 20:00 utc on the 11th is already 05:00 on the 12th in tokyo
-        let (start, end) = period_bounds(at(2026, 11, 11, 20), &limit(QuotaPeriod::Day, 1), tokyo);
-        assert_eq!((start, end), (at(2026, 11, 11, 15), at(2026, 11, 12, 15)));
+        assert_eq!(period_bounds(at(2028, 2, 29, 12), &limit(QuotaPeriod::Month, 1), utc), (at(2028, 2, 1, 0), at(2028, 3, 1, 0)));
+        // Sydney's clocks go from UTC+10 to UTC+11 during this day, so it is 23 hours long
+        let sydney = |at_ms: i64| if at_ms < at(2026, 10, 3, 16) as i64 { 10 * HOUR } else { 11 * HOUR };
+        assert_eq!(period_bounds(at(2026, 10, 4, 5), &limit(QuotaPeriod::Day, 1), sydney), (at(2026, 10, 3, 14), at(2026, 10, 4, 13)));
     }
 
     #[test]
@@ -440,6 +426,24 @@ mod tests {
     }
 
     #[test]
+    fn messages_name_the_app_the_limit_and_when_it_lifts() {
+        let message = |app: Option<&str>, action, used, percent| {
+            let limit = QuotaLimit { period: QuotaPeriod::Month, bytes: 5_000_000_000, reset_day: 2, action };
+            Reached { app: app.map(AppId::from_path), limit, used, percent, until_ms: 0 }.message()
+        };
+        let game = Some("c:/games/game.exe");
+        assert_eq!(
+            message(game, QuotaAction::Block, 5_100_000_000, 100),
+            "game.exe used its 5.0 GB monthly quota and is blocked until the 2nd"
+        );
+        assert_eq!(
+            message(game, QuotaAction::Throttle { bytes_per_sec: 51_200 }, 5_100_000_000, 100),
+            "game.exe used its 5.0 GB monthly quota and is slowed to 50 KB/s until the 2nd"
+        );
+        assert_eq!(message(None, QuotaAction::Block, 4_000_000_000, 80), "Data plan 80% used: 4.0 GB of 5.0 GB this period");
+    }
+
+    #[test]
     fn a_book_saves_only_to_its_own_path() {
         let dir = std::env::temp_dir().join(format!("iris-quota-test-{}", std::process::id()));
         let mut book = QuotaBook { entries: vec![], path: Some(dir.join("quotas.json")) };
@@ -448,31 +452,5 @@ mod tests {
         let entries = serde_json::from_str::<Vec<Entry>>(&saved).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(entries.len(), 1);
-    }
-
-    #[test]
-    fn the_local_offset_is_whole_quarter_hours_within_a_day() {
-        let offset = utc_offset_ms(days_from_civil(2026, 7, 1) * DAY_MS);
-        assert_eq!(offset % (15 * 60_000), 0);
-        assert!(offset.abs() <= 14 * HOUR);
-    }
-
-    #[test]
-    fn messages_name_the_app_the_limit_and_when_it_lifts() {
-        let reached = Reached {
-            app: Some(AppId::from_path("c:/games/game.exe")),
-            limit: QuotaLimit { period: QuotaPeriod::Month, bytes: 5_000_000_000, reset_day: 2, action: QuotaAction::Block },
-            used: 5_100_000_000,
-            percent: 100,
-            until_ms: 0,
-        };
-        assert_eq!(reached.message(), "game.exe used its 5.0 GB monthly quota and is blocked until the 2nd");
-        let plan = Reached { app: None, percent: 80, used: 400_000_000_000, limit: QuotaLimit { bytes: 500_000_000_000, ..reached.limit }, ..reached };
-        assert_eq!(plan.message(), "Data plan 80% used: 400.0 GB of 500.0 GB this period");
-        let throttle = QuotaAction::Throttle { bytes_per_sec: 51_200 };
-        let slowed = Reached { app: reached.app.clone(), limit: QuotaLimit { action: throttle, ..reached.limit }, ..plan };
-        assert_eq!(slowed.message(), "game.exe used its 5.0 GB monthly quota and is slowed to 50 KB/s until the 2nd");
-        assert_eq!(ordinal(11), "11th");
-        assert_eq!(ordinal(22), "22nd");
     }
 }

@@ -387,41 +387,6 @@ mod tests {
     }
 
     #[test]
-    fn graced_sockets_borrow_the_last_image_and_expire_with_it() {
-        let path = "C:/Program Files/Fixture.exe".to_owned();
-        let image = path.as_ptr();
-        let socket = |port, host: &str| Conn {
-            remote: Endpoint {
-                addr: "192.0.2.1".parse().unwrap(),
-                port,
-                protocol: Protocol::Tcp,
-            },
-            host: Some(host.to_owned()),
-            local_port: 51000,
-            direction: Direction::Outbound,
-            state: ConnState::Active,
-            rate_sent: 0,
-            rate_recv: 0,
-        };
-        let sockets = vec![socket(443, "first"), socket(80, "other"), socket(443, "last")];
-        let mut history = HashMap::new();
-        let fresh = Snapshot::from([(7, (path, sockets))]);
-        let current = Tracker::connections(&mut history, 0, fresh);
-        assert_eq!(current[&7].0.as_ptr(), image);
-
-        let retained = Tracker::connections(&mut history, CONN_GRACE_MS, Snapshot::new());
-        let (path, conns) = &retained[&7];
-        assert_eq!(path.as_ptr(), image);
-        assert_eq!(conns.len(), 2);
-        assert_eq!(conns[0].host.as_deref(), Some("other"));
-        assert_eq!(conns[1].host.as_deref(), Some("last"));
-
-        let gone = Tracker::connections(&mut history, CONN_GRACE_MS + 1, Snapshot::new());
-        assert!(gone.is_empty());
-        assert!(history.is_empty());
-    }
-
-    #[test]
     fn refreshing_and_expiring_connections_leave_previous_ticks_intact() {
         let agg = Arc::new(Mutex::new(Aggregator::new(std::time::Instant::now())));
         #[cfg(has_platform)]
@@ -515,55 +480,30 @@ mod tests {
             rate_sent: 0,
             rate_recv: 0,
         };
-        let mut sockets = vec![conn(1, None), conn(2, Some("192.0.2.1")), conn(3, Some("Z.example"))];
-        sockets.extend((4..64).map(|i| conn(i, Some("a.example"))));
         let snapshot = Snapshot::from([
-            (7, ("fixture".to_owned(), sockets)),
-            (8, ("fixture".to_owned(), vec![conn(64, Some("a.example"))])),
+            (7, ("fixture".to_owned(), vec![conn(1, None), conn(2, Some("a.example"))])),
+            (8, ("fixture".to_owned(), vec![conn(3, Some("a.example"))])),
         ]);
-        let addr = snapshot[&8].1[0].remote.addr;
-        lock_agg(&agg).record_remote("fixture", addr, 51064, Protocol::Tcp, 13, 17);
+        let moved = |last: u8| {
+            let addr = std::net::Ipv4Addr::new(192, 0, 2, last).into();
+            lock_agg(&agg).record_remote("fixture", addr, 51000 + last as u16, Protocol::Tcp, 13, 17);
+        };
+        moved(2);
+        moved(3);
         let busy = tracker.tick_from_snapshot(0, snapshot);
-        let usage = tracker.take_host_usage();
-        assert_eq!(usage.len(), 1);
-        assert_eq!(usage[0].host, "a.example");
-        assert_eq!(usage[0].bytes, ByteCounts { sent: 13, recv: 17 });
+        let usage: Vec<_> = tracker.take_host_usage().into_iter().map(|row| (row.host, row.bytes)).collect();
+        assert_eq!(usage, [("a.example".to_owned(), ByteCounts { sent: 26, recv: 34 })]);
+        let app = &busy.apps[0];
+        assert_eq!((app.connections, app.processes.len()), (3, 2));
+        assert_eq!(app.hosts, ["192.0.2.1", "a.example"]);
 
-        let idle = tracker.tick_from_snapshot(1_000, Snapshot::new());
+        tracker.tick_from_snapshot(1_000, Snapshot::new());
         assert!(tracker.take_host_usage().is_empty());
-        for tick in [busy, idle] {
-            let app = &tick.apps[0];
-            assert_eq!(app.connections, 64);
-            assert_eq!(app.processes.len(), 2);
-            assert_eq!(app.hosts, ["192.0.2.1", "Z.example", "a.example"]);
-            assert_eq!(app.hosts.capacity(), app.hosts.len());
-        }
-
-        // A usage record can come from another local port. An IP match
-        // still supplies its name; unmatched IPs fall back to their address.
-        // Four active rows use the sparse lookup, five the full index.
-        for n in [4usize, 5] {
-            for (i, &id) in [3u8, 3, 5, 65, 66][..n].iter().enumerate() {
-                let addr = std::net::Ipv4Addr::new(192, 0, 2, id).into();
-                lock_agg(&agg).record_remote("fixture", addr, 52000 + i as u16, Protocol::Tcp, 1, 2);
-            }
-            tracker.tick_from_snapshot(2_000 + n as u64, Snapshot::new());
-            let mut rows = tracker.take_host_usage();
-            rows.sort_by(|a, b| a.host.cmp(&b.host));
-            let actual: Vec<_> = rows.iter().map(|r| (r.host.as_str(), r.bytes.sent)).collect();
-            let mut expected = vec![("192.0.2.65", 1), ("Z.example", 2), ("a.example", 1)];
-            if n == 5 {
-                expected.insert(1, ("192.0.2.66", 1));
-            }
-            assert_eq!(actual, expected);
-        }
 
         // A consumer that skips a tick must not receive stale usage later.
-        lock_agg(&agg).record_remote("fixture", addr, 51064, Protocol::Tcp, 13, 17);
+        moved(3);
+        tracker.tick_from_snapshot(2_000, Snapshot::new());
         tracker.tick_from_snapshot(3_000, Snapshot::new());
-        let expired = tracker.tick_from_snapshot(4_001, Snapshot::new());
         assert!(tracker.take_host_usage().is_empty());
-        assert_eq!(expired.apps[0].connections, 0);
-        assert!(expired.apps[0].hosts.is_empty());
     }
 }

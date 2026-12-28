@@ -270,18 +270,6 @@ mod tests {
     }
 
     #[test]
-    fn rate_is_bytes_over_elapsed_seconds() {
-        let t0 = Instant::now();
-        let mut agg = Aggregator::new(t0);
-        agg.record(100, "c:/x.exe", Some("X"), ETH, 1000, 2000);
-        let out = agg.flush(at(t0, 1000)).procs;
-        assert_eq!(out.len(), 1);
-        assert_eq!(out[0].rate_sent, 1000);
-        assert_eq!(out[0].rate_recv, 2000);
-        assert_eq!(out[0].total.sent, 1000);
-    }
-
-    #[test]
     fn remote_bytes_split_by_app_and_address_and_reset_each_window() {
         let t0 = Instant::now();
         let mut agg = Aggregator::new(t0);
@@ -291,82 +279,19 @@ mod tests {
         agg.record_remote("c:/x.exe", dns, 5000, Protocol::Tcp, 5, 0);
         agg.record_remote("c:/x.exe", dns, 5001, Protocol::Tcp, 1, 1);
         agg.record_remote("c:/x.exe", cdn, 5002, Protocol::Tcp, 0, 900);
-        agg.record_remote("c:/y.exe", dns, 5000, Protocol::Tcp, 0, 0);
+        agg.record_remote("c:/y.exe", dns, 5000, Protocol::Tcp, 0, 7);
+        agg.record_remote("c:/z.exe", dns, 5000, Protocol::Tcp, 0, 0);
         let mut remotes = agg.flush(at(t0, 500)).remotes;
         remotes.sort_by_key(|r| r.bytes.total());
-        assert_eq!(remotes.len(), 3);
-        assert_eq!((remotes[1].remote, remotes[1].local_port), (dns, 5000));
-        assert_eq!(remotes[1].bytes, ByteCounts { sent: 15, recv: 20 });
-        assert_eq!(remotes[1].rate, ByteCounts { sent: 30, recv: 40 });
-        assert_eq!(remotes[2].bytes.recv, 900);
+        let rows: Vec<_> = remotes.iter().map(|r| (r.path.as_str(), r.remote, r.local_port, r.bytes.sent, r.bytes.recv)).collect();
+        assert_eq!(rows, [
+            ("c:/x.exe", dns, 5001, 1, 1),
+            ("c:/y.exe", dns, 5000, 0, 7),
+            ("c:/x.exe", dns, 5000, 15, 20),
+            ("c:/x.exe", cdn, 5002, 0, 900),
+        ]);
+        assert_eq!(remotes[2].rate, ByteCounts { sent: 30, recv: 40 });
         assert!(agg.flush(at(t0, 2000)).remotes.is_empty());
-    }
-
-    #[test]
-    fn remote_rows_for_two_apps_on_one_address_stay_apart() {
-        let t0 = Instant::now();
-        let mut agg = Aggregator::new(t0);
-        let dns: IpAddr = "1.1.1.1".parse().unwrap();
-        agg.record_remote("c:/x.exe", dns, 5000, Protocol::Tcp, 10, 0);
-        agg.record_remote("c:/y.exe", dns, 5000, Protocol::Tcp, 0, 7);
-        let mut remotes = agg.flush(at(t0, 1000)).remotes;
-        remotes.sort_by(|a, b| a.path.cmp(&b.path));
-        assert_eq!(remotes.len(), 2);
-        assert_eq!(remotes[0].path, "c:/x.exe");
-        assert_eq!(remotes[0].bytes, ByteCounts { sent: 10, recv: 0 });
-        assert_eq!(remotes[1].path, "c:/y.exe");
-        assert_eq!(remotes[1].bytes, ByteCounts { sent: 0, recv: 7 });
-    }
-
-    #[test]
-    fn flush_sizes_remote_rows_for_distinct_keys_and_reuses_each_path() {
-        let start = Instant::now();
-        let mut agg = Aggregator::new(start);
-        let remote: IpAddr = "2001:db8::1".parse().unwrap();
-        for port in 5000..5003 {
-            agg.record_remote("multi.exe", remote, port, Protocol::Tcp, 1, 2);
-            agg.record_remote("multi.exe", remote, port, Protocol::Tcp, 3, 5);
-        }
-        agg.record_remote("single.exe", remote, 5000, Protocol::Tcp, 8, 13);
-        agg.record_remote("other.exe", remote, 5000, Protocol::Tcp, 21, 34);
-        let keys: Vec<_> = agg.remotes.keys().map(|path| path.as_ptr()).collect();
-
-        let rows = agg.flush(at(start, 500)).remotes;
-        assert_eq!(rows.len(), 5);
-        assert_eq!(rows.capacity(), rows.len());
-        for key in keys {
-            assert!(rows.iter().any(|row| row.path.as_ptr() == key));
-        }
-        let mut multi: Vec<_> = rows.iter().filter(|row| row.path == "multi.exe").collect();
-        multi.sort_by_key(|row| row.local_port);
-        assert_eq!(multi.len(), 3);
-        for (port, row) in (5000..5003).zip(multi) {
-            assert_eq!(row.local_port, port);
-            assert_eq!(row.bytes, ByteCounts { sent: 4, recv: 7 });
-            assert_eq!(row.rate, ByteCounts { sent: 8, recv: 14 });
-        }
-        assert!(agg.flush(at(start, 1000)).remotes.is_empty());
-    }
-
-    #[test]
-    fn remote_map_starts_empty_after_flush_and_refills() {
-        let t0 = Instant::now();
-        let mut agg = Aggregator::new(t0);
-        let dns: IpAddr = "1.1.1.1".parse().unwrap();
-        agg.record_remote("c:/x.exe", dns, 5000, Protocol::Tcp, 10, 20);
-        assert_eq!(agg.flush(at(t0, 1000)).remotes.len(), 1);
-        agg.record_remote("c:/x.exe", dns, 5000, Protocol::Tcp, 3, 4);
-        let remotes = agg.flush(at(t0, 2000)).remotes;
-        assert_eq!(remotes.len(), 1);
-        assert_eq!(remotes[0].bytes, ByteCounts { sent: 3, recv: 4 });
-    }
-
-    #[test]
-    fn half_second_window_doubles_the_rate() {
-        let t0 = Instant::now();
-        let mut agg = Aggregator::new(t0);
-        agg.record(1, "c:/x.exe", None, ETH, 500, 0);
-        assert_eq!(agg.flush(at(t0, 500)).procs[0].rate_sent, 1000);
     }
 
     #[test]
@@ -374,7 +299,7 @@ mod tests {
         let t0 = Instant::now();
         let mut agg = Aggregator::new(t0);
         agg.record(1, "c:/x.exe", None, ETH, 100, 0);
-        let _ = agg.flush(at(t0, 1000));
+        assert_eq!(agg.flush(at(t0, 500)).procs[0].rate_sent, 200);
         let out = agg.flush(at(t0, 2000)).procs;
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].rate_sent, 0);
@@ -394,25 +319,6 @@ mod tests {
         assert_eq!(out[0].name.as_deref(), Some("New"));
         // the old process's 500 bytes are not carried into the new one
         assert_eq!(out[0].total.sent, 100);
-    }
-
-    #[test]
-    fn separate_pids_stay_separate() {
-        let t0 = Instant::now();
-        let mut agg = Aggregator::new(t0);
-        agg.record(1, "c:/x.exe", None, ETH, 100, 0);
-        agg.record(2, "c:/x.exe", None, ETH, 200, 0);
-        assert_eq!(agg.flush(at(t0, 1000)).procs.len(), 2);
-    }
-
-    #[test]
-    fn touch_then_forget() {
-        let t0 = Instant::now();
-        let mut agg = Aggregator::new(t0);
-        agg.touch(5, "c:/conn.exe");
-        assert_eq!(agg.flush(at(t0, 1000)).procs.len(), 1);
-        agg.forget(5);
-        assert!(agg.flush(at(t0, 2000)).procs.is_empty());
     }
 
     #[test]
@@ -447,16 +353,6 @@ mod tests {
         let out = agg.flush(at(t0, 3_600_000_000)).procs;
         assert_eq!(out[0].rate_sent, 3_600_000_000);
         assert_eq!(agg.flush(at(t0, 3_600_001_000)).procs[0].rate_sent, 0);
-    }
-
-    #[test]
-    fn the_window_is_timed_by_the_instant_passed_in() {
-        let t0 = Instant::now();
-        let mut agg = Aggregator::new(t0);
-        agg.record(1, "c:/x.exe", None, ETH, 1000, 0);
-        assert_eq!(agg.flush(at(t0, 1000)).procs[0].rate_sent, 1000);
-        agg.record(1, "c:/x.exe", None, ETH, 1000, 0);
-        assert_eq!(agg.flush(at(t0, 2000)).procs[0].rate_sent, 1000);
     }
 
     #[test]

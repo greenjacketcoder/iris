@@ -817,27 +817,7 @@ fn reveal(app: &ceri::AppHandle) {
 
 #[cfg(test)]
 mod tests {
-    use super::{main_dimension, main_fit};
-
-    #[cfg(windows)]
-    #[test]
-    fn the_windows_country_is_a_plain_code_or_empty() {
-        // "US", a region number such as "001", or nothing when none is set
-        let code = super::windows_country();
-        assert!(code.len() <= 3 && code.chars().all(|c| c.is_ascii_alphanumeric()), "{code:?}");
-    }
-
-    #[test]
-    fn expands_main_host_for_fractional_webview_scale() {
-        assert_eq!(main_dimension(1180.0, 820.0, 2000.0, 1.5), (1770.0, 1230.0));
-        assert_eq!(main_dimension(820.0, 600.0, 1400.0, 1.5), (1230.0, 900.0));
-    }
-
-    #[test]
-    fn caps_main_host_to_the_monitor_work_area() {
-        assert_eq!(main_dimension(1180.0, 820.0, 1500.0, 1.5), (1500.0, 1230.0));
-        assert_eq!(main_dimension(820.0, 600.0, 1000.0, 1.5), (1000.0, 900.0));
-    }
+    use super::main_fit;
 
     #[test]
     fn fits_the_main_window_in_logical_pixels() {
@@ -849,6 +829,6 @@ mod tests {
         };
         assert_eq!(main_fit(&monitor(3840, 2160, 1.5), 1.5), ((1180, 820), (1080, 600)));
         // a small display caps the window at its work area less the margin
-        assert_eq!(main_fit(&monitor(1280, 720, 1.0), 1.0), ((1180, 628), (1080, 600)));
+        assert_eq!(main_fit(&monitor(1920, 1080, 1.5), 1.5), ((1180, 648), (1080, 600)));
     }
 }

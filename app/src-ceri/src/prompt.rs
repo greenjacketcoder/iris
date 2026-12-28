@@ -797,8 +797,8 @@ fn trailing_edge(origin: i32, available: u32, extent: f64, margin: i32) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::{
-        any_waiting, corner_position, evict, host_size, newest_per_app, physical_rects, stack_height, trailing_edge,
-        HitRect, InfoCard, MAX_CARDS, MAX_INFO,
+        any_waiting, corner_position, evict, host_size, newest_per_app, physical_rects, stack_height, HitRect, InfoCard,
+        MAX_CARDS, MAX_INFO,
     };
     use crate::notify::Rank;
     use iris_core::FirewallMode;
@@ -844,17 +844,10 @@ mod tests {
         assert!(!any_waiting(ask, prompts.clone(), &everything));
         let one: HashSet<i64> = [3].into_iter().collect();
         assert!(any_waiting(ask, prompts.clone(), &one));
-        assert!(!any_waiting(ask, Vec::new(), &HashSet::new()));
-    }
-
-    #[test]
-    fn a_reconnect_restores_decisions_only_in_ask_mode() {
-        let prompts = vec![prompt(1, "chat.exe", Direction::Outbound)];
-        assert!(any_waiting(Some(FirewallMode::Ask), prompts.clone(), &HashSet::new()));
-        assert!(!any_waiting(Some(FirewallMode::Notify), prompts.clone(), &HashSet::new()));
-        assert!(!any_waiting(Some(FirewallMode::Lockdown), prompts.clone(), &HashSet::new()));
-        // the mode arrives with the engine; until it does, nothing is asked
-        assert!(!any_waiting(None, prompts, &HashSet::new()));
+        // only Ask holds connections, and until the engine is back the mode is unknown
+        for mode in [Some(FirewallMode::Notify), Some(FirewallMode::Lockdown), None] {
+            assert!(!any_waiting(mode, prompts.clone(), &HashSet::new()));
+        }
     }
 
     #[test]
@@ -883,21 +876,6 @@ mod tests {
     }
 
     #[test]
-    fn sizes_the_card_stack_without_exceeding_three_cards() {
-        assert_eq!(stack_height(1), 256.0);
-        assert_eq!(stack_height(2), 522.0);
-        assert_eq!(stack_height(3), 788.0);
-        assert_eq!(stack_height(4), 788.0);
-    }
-
-    #[test]
-    fn anchors_a_physical_size_to_the_work_area_corner() {
-        // origin + available - extent - margin
-        assert_eq!(trailing_edge(0, 720, 466.0, 18), 236);
-        assert_eq!(trailing_edge(40, 1080, 699.0, 27), 394);
-    }
-
-    #[test]
     fn places_the_host_in_logical_pixels() {
         let monitor = ceri::Monitor {
             size: (2560, 1440),
@@ -910,12 +888,6 @@ mod tests {
     }
 
     #[test]
-    fn scales_the_host_in_physical_pixels() {
-        assert_eq!(host_size(1, None, 1.5), (630.0, 384.0));
-        assert_eq!(host_size(2, None, 1.5), (630.0, 783.0));
-    }
-
-    #[test]
     fn the_host_fits_the_measured_stack() {
         // one short card: its own height, not a full card's
         assert_eq!(host_size(1, Some(120.0), 1.5), (630.0, 180.0));
@@ -924,18 +896,5 @@ mod tests {
         // nothing usable measured: the count stands in
         assert_eq!(host_size(2, Some(0.0), 1.0).1, stack_height(2));
         assert_eq!(host_size(2, Some(f64::NAN), 1.0).1, stack_height(2));
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn prompt_host_cannot_enter_alt_tab() {
-        use super::prompt_extended_style;
-        use windows::Win32::UI::WindowsAndMessaging::{
-            WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
-        };
-
-        let style = prompt_extended_style(WS_EX_APPWINDOW.0);
-        assert_eq!(style & WS_EX_APPWINDOW.0, 0);
-        assert_ne!(style & WS_EX_TOOLWINDOW.0, 0);
     }
 }

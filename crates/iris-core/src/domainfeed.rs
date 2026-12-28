@@ -138,7 +138,6 @@ impl DomainSet {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::feed::FEED_MAX_BYTES;
 
     #[test]
     fn host_names_are_normalized_and_refused_when_unsafe() {
@@ -165,17 +164,7 @@ mod tests {
             ["endearing-lebkuchen-4bb0b4.netlify.app", "www.customhousebaptist.org.uk", "login.example.com"]
         );
         assert!(parse_domain_feed("# nothing\n\n").unwrap().is_empty());
-    }
-
-    #[test]
-    fn a_mostly_bad_list_is_refused() {
-        assert_eq!(domain_lines("good.example.com\n*.example.com\nother.example.org\n").unwrap().1, 1);
-        for bad in ["good.example.com\n<html><body>\nrate limited</body></html>\n", "*.example.com\n", "com\n", "1.2.3.4 a.example.com extra\n", "https:///nohost\n", "bücher.example\n"] {
-            let error = parse_domain_feed(bad).unwrap_err();
-            assert!(error.starts_with("line "), "{bad}: {error}");
-        }
-        let huge = "#".repeat(FEED_MAX_BYTES + 1);
-        assert!(parse_domain_feed(&huge).unwrap_err().contains("larger than"));
+        assert!(parse_domain_feed("good.example.com\n<html><body>\nrate limited</body></html>\n").is_err());
     }
 
     #[test]

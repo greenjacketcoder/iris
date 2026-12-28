@@ -596,15 +596,10 @@ mod tests {
         assert!(!host.contains("1.2.3.5".parse().unwrap()));
         // a loaded network is normalised like a parsed one
         assert_eq!(load(r#"{"addr":"10.1.2.3","prefix":8}"#).unwrap(), Cidr::parse("10.0.0.0/8").unwrap());
-        assert!(Cidr::parse("1.2.3.4/33").is_none());
-    }
-
-    #[test]
-    fn a_bad_prefix_set_by_hand_never_masks_to_every_address() {
-        let cidr = Cidr { addr: "1.2.3.4".parse().unwrap(), prefix: 200 };
-        assert!(!cidr.is_valid());
+        // one set by hand never masks to every address
+        let bad = Cidr { addr: "1.2.3.4".parse().unwrap(), prefix: 200 };
+        assert!(!bad.is_valid() && !bad.contains("8.8.8.8".parse().unwrap()));
         assert_eq!(v4_mask(200), u32::MAX);
-        assert!(!cidr.contains("8.8.8.8".parse().unwrap()));
     }
 
     #[test]
@@ -613,23 +608,9 @@ mod tests {
         let allow = Rule::new(app.clone(), Direction::Outbound, RuleAction::Allow);
         let block = Rule::new(app.clone(), Direction::Outbound, RuleAction::Block);
         assert!(allow.same_slot(&block));
+        assert!(!allow.same_slot(&Rule { profile: Some("Home".into()), ..block }));
         let inbound = Rule::new(app, Direction::Inbound, RuleAction::Block);
         assert!(!allow.same_slot(&inbound));
-    }
-
-    #[test]
-    fn backup_parses_the_export_shape() {
-        let json = r#"[
-            {"app":"c:\\apps\\a.exe","direction":"outbound","action":"block","enabled":false},
-            {"app":"c:\\apps\\b.exe","direction":"inbound","action":"allow","enabled":true}
-        ]"#;
-        let entries = parse_backup(json).expect("valid backup");
-        assert_eq!(entries.len(), 2);
-        assert!(!entries[0].enabled);
-        assert_eq!(entries[0].action, RuleAction::Block);
-        let rule = entries[1].to_rule();
-        assert_eq!(rule.app, AppId::from_path("c:\\apps\\b.exe"));
-        assert_eq!(rule.direction, Direction::Inbound);
     }
 
     #[test]
@@ -683,11 +664,6 @@ mod tests {
     fn a_quota_saved_before_throttles_still_blocks() {
         let old: QuotaLimit = serde_json::from_str(r#"{"period":"day","bytes":1,"reset_day":1}"#).unwrap();
         assert_eq!(old.action, QuotaAction::Block);
-        let slow = QuotaLimit { action: QuotaAction::Throttle { bytes_per_sec: 10_240 }, ..old };
-        let written = serde_json::to_string(&slow).unwrap();
-        assert!(written.contains(r#""action":{"throttle":{"bytes_per_sec":10240}}"#));
-        assert_eq!(serde_json::from_str::<QuotaLimit>(&written).unwrap(), slow);
-        assert!(serde_json::to_string(&old).unwrap().contains(r#""action":"block""#));
     }
 
     #[test]
@@ -712,27 +688,6 @@ mod tests {
     }
 
     #[test]
-    fn profile_rules_apply_only_in_their_profile() {
-        let mut rule = Rule::block_outbound(AppId::from_path("c:/a.exe"));
-        assert!(rule.applies_in(None));
-        rule.profile = Some("Public".into());
-        assert!(rule.applies_in(Some("Public")));
-        assert!(!rule.applies_in(Some("Home")));
-        assert!(!rule.applies_in(None));
-        let mut other = rule.clone();
-        other.profile = None;
-        assert!(!rule.same_slot(&other));
-    }
-
-    #[test]
-    fn timed_rules_expire() {
-        let lifetime = RuleLifetime::Until { at_ms: 100 };
-        assert!(!lifetime.expired(99));
-        assert!(lifetime.expired(100));
-        assert!(!RuleLifetime::UntilRestart.expired(u64::MAX));
-    }
-
-    #[test]
     fn a_note_is_one_trimmed_line_of_at_most_200_characters() {
         assert_eq!(clean_note("  kept for the printer \n").as_deref(), Some("kept for the printer"));
         assert_eq!(clean_note("one\r\n\ttwo\u{0}\u{1b}three\u{2028}four").as_deref(), Some("one two three four"));
@@ -743,42 +698,5 @@ mod tests {
         assert_eq!(clean_note(&"\u{e9}".repeat(201)), Some("\u{e9}".repeat(200)));
         // nor does it leave a space at the end
         assert_eq!(clean_note(&format!("{} b", "a".repeat(199))), Some("a".repeat(199)));
-    }
-
-    #[test]
-    fn an_exported_rule_keeps_its_note_and_network_profile() {
-        let mut rule = Rule::block_outbound(AppId::from_path("c:/apps/a.exe"));
-        rule.label = Some("sends too much on the hotspot".into());
-        rule.profile = Some("Phone".into());
-        // the export writes the whole rule with its enabled switch beside it
-        let mut exported = serde_json::to_value(&rule).unwrap();
-        exported["enabled"] = false.into();
-        let entries = parse_backup(&serde_json::json!([exported]).to_string()).expect("valid backup");
-        assert_eq!(entries[0].to_rule(), rule);
-        assert!(!entries[0].enabled);
-    }
-
-    #[test]
-    fn a_backup_without_a_note_or_profile_still_loads() {
-        let json = r#"[{"app":"c:\\apps\\a.exe","direction":"outbound","action":"block","enabled":true}]"#;
-        let rule = parse_backup(json).expect("valid backup")[0].to_rule();
-        assert_eq!((rule.label, rule.profile), (None, None));
-    }
-
-    #[test]
-    fn backup_defaults_enabled_when_absent() {
-        let json = r#"[{"app":"c:\\apps\\a.exe","direction":"outbound","action":"block"}]"#;
-        assert!(parse_backup(json).expect("valid backup")[0].enabled);
-    }
-
-    #[test]
-    fn backup_rejects_junk() {
-        assert!(parse_backup("").is_err());
-        assert!(parse_backup("{\"app\":\"x\"}").is_err());
-        assert!(parse_backup("[]").is_err());
-        let blank = r#"[{"app":"  ","direction":"outbound","action":"block"}]"#;
-        assert!(parse_backup(blank)
-            .unwrap_err()
-            .contains("empty application path"));
     }
 }

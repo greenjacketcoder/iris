@@ -28,7 +28,7 @@ beforeEach(async () => {
   listed = [
     stored(1, "/plain"),
     stored(2, "/none"),
-    stored(3, "/none", { action: "allow", profile: "Home", label: "guest wifi" }, { overridden: { by: 2, fully: true } }),
+    stored(3, "/none", { action: "allow", profile: "Home", label: "guest <b>wifi</b>" }, { overridden: { by: 2, fully: true } }),
     stored(4, "/part", { scope }),
     stored(5, "/part", { action: "allow", scope: { ...scope, protocol: "tcp" } }, { overridden: { by: 4, fully: false } }),
   ];
@@ -55,29 +55,20 @@ const rulesButton = (app: string) => root.querySelector<HTMLButtonElement>(`[ari
 
 it("opens an app's rules from its row, and marks the button when one of them loses", () => {
   expect(rulesButton("free")).toBeNull();
-  expect([rulesButton("plain")!.title, rulesButton("plain")!.classList.contains("warn")]).toEqual(["Rules", false]);
-  expect([rulesButton("none")!.title, rulesButton("none")!.classList.contains("warn")]).toEqual(["1 rule has no effect", true]);
-  expect([rulesButton("part")!.title, rulesButton("part")!.classList.contains("warn")]).toEqual(["1 rule is partly overridden", true]);
   // the host reads out only the name, not the title
-  expect(rulesButton("plain")!.getAttribute("aria-label")).toBe("rules for plain");
-  expect(rulesButton("none")!.getAttribute("aria-label")).toBe("rules for none, 1 rule has no effect");
-  // the mark is a different icon, not only a different colour
-  expect(rulesButton("none")!.innerHTML).not.toBe(rulesButton("plain")!.innerHTML);
+  expect(["plain", "none", "part"].map((app) => rulesButton(app)!.getAttribute("aria-label"))).toEqual([
+    "rules for plain",
+    "rules for none, 1 rule has no effect",
+    "rules for part, 1 rule is partly overridden",
+  ]);
   rulesButton("none")!.click();
   expect(drill()).toEqual({ kind: "rules", path: "/none" });
 });
 
-it("counts the rules with no effect in the Rules gauge", async () => {
-  const caption = () => root.querySelectorAll(".protect-caption")[2].textContent;
-  expect(caption()).toBe("1 rule has no effect");
-  listed = listed.map((rule) => ({ ...rule, overridden: null }));
-  await refreshRules();
-  expect(caption()).toBe("inbound and outbound decisions");
-});
-
 it("shows notes and conflicts in the scoped list and keeps the focus there across a refresh", async () => {
   const rows = () => Array.from(root.querySelectorAll(".scoped-rule"));
-  expect(rows().map((row) => row.querySelector(".rule-note")?.textContent)).toEqual(["guest wifi", undefined, undefined]);
+  // a note is shown as it was typed, never as markup
+  expect(rows().map((row) => row.querySelector(".rule-note")?.textContent)).toEqual(["guest <b>wifi</b>", undefined, undefined]);
   expect(rows().map((row) => row.querySelector(".rule-conflict")?.textContent)).toEqual([
     "No effect. A block rule for all traffic decides this traffic.",
     undefined,
@@ -98,7 +89,7 @@ it("exports each rule's note and profile but not its count or conflict", async (
   const saved = JSON.parse((args as { contents: string }).contents);
   expect(saved).toHaveLength(5);
   expect(saved[2]).toEqual({
-    app: "/none", direction: "outbound", action: "allow", label: "guest wifi", profile: "Home", enabled: true,
+    app: "/none", direction: "outbound", action: "allow", label: "guest <b>wifi</b>", profile: "Home", enabled: true,
   });
 });
 

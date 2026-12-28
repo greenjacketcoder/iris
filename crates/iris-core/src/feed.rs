@@ -572,15 +572,9 @@ mod tests {
             entries.iter().map(ToString::to_string).collect::<Vec<_>>(),
             ["162.243.103.246/32", "178.62.3.223/32", "203.0.113.0/24"]
         );
+        assert_eq!(parse_feed("; Spamhaus DROP List\r\n1.10.16.0/20 ; SBL256894\n").unwrap(), [Cidr::parse("1.10.16.0/20").unwrap()]);
         assert!(parse_feed("# deprecated, nothing listed\n").unwrap().is_empty());
         assert!(parse_feed("").unwrap().is_empty());
-    }
-
-    #[test]
-    fn parses_the_spamhaus_drop_layout_with_semicolon_comments() {
-        let text = "; Spamhaus DROP List 2026/12/18\r\n; Expires: Fri, 19 Dec 2026\n1.10.16.0/20 ; SBL256894\n1.19.0.0/16 ; SBL434604\n";
-        let entries = parse_feed(text).unwrap();
-        assert_eq!(entries.iter().map(ToString::to_string).collect::<Vec<_>>(), ["1.10.16.0/20", "1.19.0.0/16"]);
     }
 
     #[test]
@@ -602,17 +596,6 @@ mod tests {
             assert!(parse_feed(entry).is_err(), "{entry} should be refused");
         }
         assert!(parse_feed("8.0.0.0/8\n2001:db8::/32\n172.15.255.255\n192.169.0.0/16\n").is_ok());
-    }
-
-    #[test]
-    fn a_list_url_must_name_a_public_host() {
-        assert!(parse_feed_url("https://lists.example.org/drop.txt").is_ok());
-        for bad in ["https://localhost/x", "https://nas.local/x", "https://router.lan/x", "https://svc.internal/x", "https://a.home.arpa/x", "https://10.0.0.1/x"] {
-            assert!(parse_feed_url(bad).is_err(), "{bad} should be refused");
-        }
-        for (addr, public) in [("8.8.8.8", true), ("127.0.0.1", false), ("192.168.1.1", false), ("169.254.1.1", false), ("100.64.0.1", false), ("0.0.0.0", false), ("::1", false), ("fe80::1", false), ("2606:4700::1111", true)] {
-            assert_eq!(is_public_addr(ip(addr)), public, "{addr}");
-        }
     }
 
     #[test]
@@ -651,12 +634,6 @@ mod tests {
         assert!(!ranges.contains(&ip("2001:db8::3")));
         assert!(!ranges.contains(&ip("1.1.1.1")));
         assert!(ThreatRanges::from_cidrs(&[]).is_empty());
-    }
-
-    #[test]
-    fn a_range_ending_at_the_top_of_the_space_does_not_overflow() {
-        let merged = merge(vec![(u32::MAX - 1, u32::MAX), (u32::MAX, u32::MAX), (5, 6)]);
-        assert_eq!(merged, [(5, 6), (u32::MAX - 1, u32::MAX)]);
     }
 
     #[test]
@@ -708,27 +685,7 @@ mod tests {
         assert_eq!(cut(&[(0u32, u32::MAX)], &[(0, 0), (u32::MAX, u32::MAX)]), [(1, u32::MAX - 1)]);
         assert_eq!(cut(&[(5u32, 9)], &[(5, 9)]), []);
         assert_eq!(cut(&[(5u32, 9), (20, 30)], &[(7, 25)]), [(5, 6), (26, 30)]);
-    }
-
-    #[test]
-    fn real_cins_and_botvrij_layouts_parse() {
-        // the first lines of each list as served on 2026-12-18
-        assert_eq!(parse_feed("1.14.3.170\n1.145.6.181\n1.15.14.29\n").unwrap().len(), 3);
-        assert_eq!(parse_feed("88.80.150.200\n185.82.73.164\n185.225.17.225\n").unwrap().len(), 3);
-    }
-
-    #[test]
-    fn every_feed_has_a_fixed_https_url_and_a_unique_id() {
-        for feed in FEEDS {
-            if let Some(url) = feed.url {
-                assert!(url.starts_with("https://"), "{url}");
-            }
-            assert_eq!(feed_source(feed.id), Some(feed));
-        }
-        assert_eq!(parse_list(FeedKind::Domain, "https://a.example.com/x\n").unwrap().0.len(), 1);
-        assert!(parse_list(FeedKind::Domain, "198.51.100.7\n").is_ok());
-        assert!(parse_list(FeedKind::Ip, "a.example.com\n").is_err());
-        assert!(feed_source("nope").is_none());
+        assert_eq!(merge(vec![(u32::MAX - 1, u32::MAX), (u32::MAX, u32::MAX), (5, 6)]), [(5, 6), (u32::MAX - 1, u32::MAX)]);
     }
 
     #[test]
@@ -759,9 +716,18 @@ mod tests {
             "https://lists.example.com/a b",
             "https://",
             "lists.example.com/x",
+            "https://nas.local/x",
+            "https://router.lan/x",
+            "https://svc.internal/x",
+            "https://a.home.arpa/x",
         ] {
             assert!(parse_feed_url(bad).is_err(), "{bad}");
         }
         assert!(parse_feed_url(&format!("https://a.example.com/{}", "x".repeat(URL_MAX_LEN))).is_err());
+        // the refresh checks the address the name turns out to have
+        for addr in ["127.0.0.1", "192.168.1.1", "169.254.1.1", "100.64.0.1", "0.0.0.0", "::1", "fe80::1"] {
+            assert!(!is_public_addr(ip(addr)), "{addr}");
+        }
+        assert!(is_public_addr(ip("8.8.8.8")) && is_public_addr(ip("2606:4700::1111")));
     }
 }

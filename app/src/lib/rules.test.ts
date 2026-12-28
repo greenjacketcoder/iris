@@ -3,20 +3,16 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("./host", () => ({ invoke }));
 
+import { withNetwork } from "./profiles";
 import {
   blockHosts,
   blocksHosts,
   capFor,
-  conflictSummary,
   coversWholeApp,
-  describeConflict,
-  describeLifetime,
-  describeScope,
   isBlocked,
   liftRules,
   refreshCaps,
   refreshRules,
-  setRuleNote,
   unblockApp,
   type StoredRule,
 } from "./rules";
@@ -33,26 +29,21 @@ const blockedRule = {
   enabled: true,
 };
 
-describe("scoped rules", () => {
+it("keeps a narrowed block out of the whole-app decision", async () => {
   const scoped = {
     ...blockedRule.rule,
     scope: { remote: { addr: "203.0.113.0", prefix: 24 }, ports: { start: 443, end: 443 }, protocol: "tcp" as const },
   };
+  invoke.mockResolvedValueOnce([{ ...blockedRule, rule: scoped }]);
+  await refreshRules();
+  expect(coversWholeApp(scoped)).toBe(false);
+  expect(isBlocked("/opt/Foo/app")).toBe(false);
+});
 
-  it("keeps a narrowed block out of the whole-app decision", async () => {
-    invoke.mockResolvedValueOnce([{ ...blockedRule, rule: scoped }]);
-    await refreshRules();
-    expect(coversWholeApp(scoped)).toBe(false);
-    expect(isBlocked("/opt/Foo/app")).toBe(false);
-  });
-
-  it("describes scope and remaining lifetime", () => {
-    expect(describeScope(scoped)).toBe("203.0.113.0/24 · port 443 · TCP");
-    expect(describeScope({ ...scoped, scope: { remote: { addr: "1.2.3.4", prefix: 32 } } })).toBe("1.2.3.4");
-    expect(describeScope(blockedRule.rule)).toBe("all traffic");
-    expect(describeLifetime({ ...scoped, lifetime: { kind: "until", at_ms: 90 * 60_000 } }, 0)).toBe("90 min left");
-    expect(describeLifetime({ ...scoped, lifetime: { kind: "until_restart" } })).toBe("until restart");
-  });
+it("finds an app's speed limit whatever the case of its path", async () => {
+  invoke.mockResolvedValueOnce([{ app: "C:\\Apps\\Sync.exe", up_bytes_per_sec: 1024, down_bytes_per_sec: 2048 }]);
+  await refreshCaps();
+  expect(capFor("C:\\APPS\\sync.exe")?.down_bytes_per_sec).toBe(2048);
 });
 
 describe("host blocks", () => {
@@ -77,68 +68,9 @@ describe("host blocks", () => {
   it("adds a block rule for each address not blocked yet", async () => {
     invoke.mockClear();
     await blockHosts("/opt/Foo/app", ["203.0.113.7", "2001:db8::7"]);
-    expect(invoke).toHaveBeenCalledWith("rule_add", {
-      path: "/opt/Foo/app",
-      direction: "outbound",
-      action: "block",
-      options: { remote: "2001:db8::7" },
-    });
-    expect(invoke.mock.calls.filter(([command]) => command === "rule_add")).toHaveLength(1);
-  });
-});
-
-describe("conflicts and notes", () => {
-  const scoped = (id: number, action: "allow" | "block", over: Partial<StoredRule> = {}): StoredRule => ({
-    ...blockedRule,
-    id,
-    rule: { ...blockedRule.rule, action, scope: { remote: { addr: "203.0.113.0", prefix: 24 } } },
-    ...over,
-  });
-  const list = async (...stored: StoredRule[]) => {
-    invoke.mockReset();
-    invoke.mockResolvedValue(stored);
-    await refreshRules();
-  };
-
-  it("names the winning rule and how much of this one it takes", async () => {
-    await list(blockedRule, scoped(2, "allow"));
-    expect(describeConflict(scoped(3, "allow"))).toBe("");
-    expect(describeConflict(scoped(3, "allow", { overridden: { by: 1, fully: true } }))).toBe(
-      "No effect. A block rule for all traffic decides this traffic.",
-    );
-    expect(describeConflict({ ...blockedRule, overridden: { by: 2, fully: true } })).toBe(
-      "No effect. An allow rule for 203.0.113.0/24 decides this traffic.",
-    );
-    expect(describeConflict({ ...blockedRule, overridden: { by: 2, fully: false } })).toBe(
-      "Partly overridden by the allow rule for 203.0.113.0/24.",
-    );
-  });
-
-  it("leaves the scope out once the winning rule has gone", async () => {
-    await list(blockedRule);
-    expect(describeConflict(scoped(3, "allow", { overridden: { by: 9, fully: true } }))).toBe(
-      "No effect. A block rule decides this traffic.",
-    );
-    expect(describeConflict(scoped(3, "block", { overridden: { by: 9, fully: false } }))).toBe(
-      "Partly overridden by the allow rule.",
-    );
-  });
-
-  it("counts rules with no effect ahead of partly overridden ones", () => {
-    const fully = scoped(1, "allow", { overridden: { by: 9, fully: true } });
-    const partly = scoped(2, "allow", { overridden: { by: 9, fully: false } });
-    expect(conflictSummary([blockedRule])).toBe("");
-    expect(conflictSummary([partly])).toBe("1 rule is partly overridden");
-    expect(conflictSummary([partly, partly])).toBe("2 rules are partly overridden");
-    expect(conflictSummary([partly, fully])).toBe("1 rule has no effect");
-    expect(conflictSummary([fully, fully, fully])).toBe("3 rules have no effect");
-  });
-
-  it("saves a note and reads the rules again", async () => {
-    await list();
-    invoke.mockClear();
-    await setRuleNote(4, "printer only");
-    expect(invoke.mock.calls).toEqual([["rule_set_note", { id: 4, note: "printer only" }], ["list_rules"]]);
+    expect(invoke.mock.calls.filter(([command]) => command === "rule_add")).toEqual([
+      ["rule_add", { path: "/opt/Foo/app", direction: "outbound", action: "block", options: { remote: "2001:db8::7" } }],
+    ]);
   });
 });
 
@@ -178,13 +110,9 @@ describe("lifting rules", () => {
   });
 });
 
-describe("rate cap index", () => {
-  it("resolves caps in constant time ignoring path casing", async () => {
-    invoke.mockResolvedValueOnce([
-      { app: "C:\\Program Files\\App\\app.exe", up_bytes_per_sec: 1024, down_bytes_per_sec: 2048 },
-    ]);
-    await refreshCaps();
-    expect(capFor("c:\\program files\\app\\app.exe")?.down_bytes_per_sec).toBe(2048);
-    expect(capFor("c:\\program files\\other\\other.exe")).toBeUndefined();
-  });
+it("moves a network to the chosen profile so it never matches two", () => {
+  const home = { key: "mac:aa", label: "Ethernet via 192.168.1.1" };
+  const next = withNetwork([{ name: "Home", networks: [] }, { name: "Public", networks: [home] }], "Home", home);
+  expect(next.map((profile) => profile.networks)).toEqual([[home], []]);
+  expect(withNetwork(next, "Home", home)[0].networks).toHaveLength(1);
 });

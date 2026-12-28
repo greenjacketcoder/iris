@@ -12,13 +12,13 @@ use windows::Win32::System::{
 const PAGE: &str = "<main></main><script>
     let seconds = 0;
     setInterval(() => {
-        const rows = Array.from({ length: 200 }, (_, i) => {
+        const rows = Array.from({ length: 50 }, (_, i) => {
             const row = document.createElement('button');
             row.onclick = () => row.append(i);
             return row;
         });
         document.querySelector('main').replaceChildren(...rows);
-        Array.from({ length: 5000 }, (_, i) => ({ name: 'sample', rate: i, hosts: [i] }));
+        Array.from({ length: 1000 }, (_, i) => ({ name: 'sample', rate: i, hosts: [i] }));
         seconds++;
     }, 1000);
 </script>";
@@ -38,14 +38,14 @@ fn watch() {
     host.navigate(&format!("{APP_ORIGIN}/index.html")).unwrap();
     let start = private_mb();
     let mut most = start;
-    for _ in 0..300 {
+    for _ in 0..120 {
         host.input(InputEvent::AdvanceTime(1000)).unwrap();
         most = most.max(private_mb());
     }
-    assert_eq!(host.evaluate("String(seconds)").unwrap(), "300", "the page did not run");
+    assert_eq!(host.evaluate("String(seconds)").unwrap(), "120", "the page did not run");
     println!("{start} MB at the start, {most} MB at most");
-    // measured: 15 MB when all is well, 84 MB when only the removed rows are kept
-    assert!(most - start < 40, "five minutes of updates grew the page from {start} to {most} MB");
+    // measured: 2 MB when all is well, 17 MB when the removed rows are kept, 38 MB when the objects are
+    assert!(most - start < 8, "two minutes of updates grew the page from {start} to {most} MB");
 }
 
 #[test]

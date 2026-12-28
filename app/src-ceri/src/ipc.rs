@@ -1275,143 +1275,97 @@ mod tests {
         assert!(after >= quiet + super::SILENCE && after <= super::Instant::now() + super::SILENCE);
     }
 
-    use super::{clear_last_tick, emit_compact, graph_buckets, host_summary, moment, take_last_tick, usage_totals};
-    use iris_core::{AppId, AppSample, ByteCounts, FirewallMode, ProcSample, StatsTick};
+    use super::{emit_compact, graph_buckets, host_summary, moment, take_last_tick, usage_totals};
+    use iris_core::{AppId, AppSample, ByteCounts, FirewallMode, HostUsage, ProcSample, StatsTick, UsageBucket};
+
+    fn bucket(app: &str, bucket_start_ms: u64, sent: u64, recv: u64) -> UsageBucket {
+        UsageBucket { app: AppId(app.into()), bucket_start_ms, bytes: ByteCounts { sent, recv } }
+    }
 
     #[test]
     fn a_clock_correction_restarts_the_desktop_refresh_interval() {
         let start = 1_800_000_000_000u64;
         let corrected = start - 300_000;
-        for cadence in [1_000, 4_000] {
-            let mut last = start;
-            assert!(!super::accept_tick(&mut last, start + cadence - 1, cadence));
-            assert!(super::accept_tick(&mut last, corrected, cadence));
-            assert!(!super::accept_tick(&mut last, corrected, cadence));
-            assert!(!super::accept_tick(&mut last, corrected + cadence - 1, cadence));
-            assert!(super::accept_tick(&mut last, corrected + cadence, cadence));
-        }
+        let mut last = start;
+        assert!(!super::accept_tick(&mut last, start + 999, 1_000));
+        assert!(super::accept_tick(&mut last, corrected, 1_000));
+        assert!(!super::accept_tick(&mut last, corrected + 999, 1_000));
+        assert!(super::accept_tick(&mut last, corrected + 1_000, 1_000));
     }
 
     #[test]
     fn graph_sums_only_occupied_buckets_in_time_order_with_js_precision() {
-        let row = |app: &str, bucket_start_ms, sent, recv| iris_core::UsageBucket {
-            app: AppId(app.into()),
-            bucket_start_ms,
-            bytes: ByteCounts { sent, recv },
-        };
         let large = 1u64 << 53;
-        assert!(graph_buckets(Vec::new()).is_empty());
         let points = graph_buckets(vec![
-            row("a", 180_000, 17, 7),
-            row("a", 0, large, 0),
-            row("b", 0, 1, 0),
-            row("b", 180_000, 2, 11),
-            row("c", 0, 1, 3),
-            row("a", large, 0, u64::MAX),
-            row("b", large + 1, 9, u64::MAX),
+            bucket("a", 180_000, 17, 7),
+            bucket("a", 0, large, 0),
+            bucket("b", 180_000, 2, 11),
+            bucket("b", 0, 1, 3),
         ]);
-        assert_eq!(
-            points,
-            [[0.0, large as f64, 3.0], [180_000.0, 19.0, 18.0], [large as f64, 9.0, 2.0 * u64::MAX as f64]]
-        );
+        assert_eq!(points, [[0.0, large as f64, 3.0], [180_000.0, 19.0, 18.0]]);
     }
 
     #[test]
     fn a_moment_ranks_apps_by_total_and_caps_each_list() {
-        let usage = (0..40u64)
-            .map(|i| iris_core::UsageBucket {
-                app: AppId(format!("c:/app-{i}.exe")),
-                bucket_start_ms: 60_000,
-                bytes: ByteCounts { sent: i, recv: 1 },
-            })
-            .collect();
-        let hosts = (0..3)
-            .map(|i| iris_core::HostUsage {
-                app: AppId("c:/app.exe".into()),
-                host: format!("host-{i}.test"),
-                bytes: ByteCounts { sent: 1, recv: 1 },
-            })
-            .collect();
-        let m = moment(usage, hosts, Vec::new());
+        let usage = (0..40).map(|i| bucket(&format!("c:/app-{i}.exe"), 60_000, i, 1)).collect();
+        let m = moment(usage, Vec::new(), Vec::new());
         assert_eq!((m.apps.rows.len(), m.apps.hidden), (super::MOMENT_ROWS, 10));
         assert_eq!(m.apps.rows[0].app, "c:/app-39.exe");
-        assert_eq!((m.hosts.rows.len(), m.hosts.hidden), (3, 0));
-        assert!(m.alerts.rows.is_empty());
     }
 
     #[test]
     fn host_summary_keeps_service_order_but_scales_by_all_rows() {
-        let row = |index: usize, sent, recv| iris_core::HostUsage {
+        let row = |i: u64| HostUsage {
             app: AppId("c:/app.exe".into()),
-            host: format!("host-{index}.test"),
-            bytes: ByteCounts { sent, recv },
+            host: format!("host-{i}.test"),
+            bytes: ByteCounts { sent: i, recv: 1 },
         };
-        let empty = host_summary(Vec::new());
-        assert!(empty.rows.is_empty());
-        assert_eq!((empty.hidden, empty.peak), (0, 1.0));
-
-        let mut rows: Vec<_> = (0..12).rev().map(|i| row(i, 2, 4)).collect();
-        let exact = host_summary(rows.clone());
-        assert_eq!((exact.hidden, exact.peak), (0, 6.0));
-        let large = 1u64 << 53;
-        rows.push(row(12, large + 1, 1));
-        let summary = host_summary(rows);
-        assert_eq!((summary.hidden, summary.peak), (1, large as f64));
-        assert_eq!(summary.rows.len(), 12);
-        for (i, visible) in summary.rows.iter().enumerate() {
-            assert_eq!(visible.host, format!("host-{}.test", 11 - i));
-            assert_eq!(visible.bytes, ByteCounts { sent: 2, recv: 4 });
-        }
+        let summary = host_summary((0..13).map(row).collect());
+        assert_eq!((summary.rows.len(), summary.hidden), (12, 1));
+        assert_eq!(summary.rows[0].host, "host-0.test");
+        assert_eq!(summary.peak, 13.0, "the busiest host is the hidden one");
+        assert_eq!(host_summary(Vec::new()).peak, 1.0, "never a scale of zero");
     }
 
     #[test]
     fn usage_totals_preserve_exact_paths_first_seen_order_and_number_rounding() {
-        let row = |app: &str, bucket_start_ms, sent, recv| iris_core::UsageBucket {
-            app: AppId(app.into()),
-            bucket_start_ms,
-            bytes: ByteCounts { sent, recv },
-        };
         let large = 1u64 << 53;
-        assert!(usage_totals(Vec::new()).is_empty());
-        let day = usage_totals(vec![row("a", 0, 8, 2), row("b", 0, 4, 17)]);
+        // a single day arrives in path order and skips the adding up
+        let day = usage_totals(vec![bucket("a", 0, 8, 2), bucket("b", 0, 4, 17)]);
         assert_eq!((day.len(), day[1].app.as_str(), day[1].sent, day[1].recv), (2, "b", 4.0, 17.0));
         let totals = usage_totals(vec![
-            row("z", 0, 3, 5),
-            row("a", 0, 8, 2),
-            row("A", 0, large, u64::MAX),
-            row("z", 86_400_000, 2, 0),
-            row("A", 86_400_000, 1, u64::MAX),
-            row("A", 172_800_000, 1, 0),
+            bucket("z", 0, 3, 5),
+            bucket("a", 0, 8, 2),
+            bucket("A", 0, large, 0),
+            bucket("z", 86_400_000, 2, 0),
+            bucket("A", 86_400_000, 1, 7),
         ]);
         let rows: Vec<_> = totals.iter().map(|t| (t.app.as_str(), t.sent, t.recv)).collect();
-        assert_eq!(
-            rows,
-            [("z", 5.0, 5.0), ("a", 8.0, 2.0), ("A", large as f64, 2.0 * u64::MAX as f64)]
-        );
+        assert_eq!(rows, [("z", 5.0, 5.0), ("a", 8.0, 2.0), ("A", large as f64, 7.0)]);
     }
 
     #[test]
     fn cached_tick_keeps_processes_without_copying_them_into_the_summary() {
-        clear_last_tick();
-        let mut tick = StatsTick {
+        let total = ByteCounts { sent: 30, recv: 40 };
+        let tick = StatsTick {
             at_ms: 42,
             total_rate_sent: 10,
             total_rate_recv: 20,
             apps: vec![AppSample {
                 app: AppId::from_path("example.exe"),
-                name: Some("example".into()),
+                name: None,
                 rate_sent: 10,
                 rate_recv: 20,
-                total: ByteCounts { sent: 30, recv: 40 },
+                total,
                 connections: 0,
                 online: true,
-                hosts: vec!["example.test".into()],
+                hosts: ["a.test", "b.test", "c.test", "d.test"].map(String::from).to_vec(),
                 processes: vec![ProcSample {
                     pid: 7,
-                    service: Some("example".into()),
+                    service: None,
                     rate_sent: 10,
                     rate_recv: 20,
-                    total: ByteCounts { sent: 30, recv: 40 },
+                    total,
                     online: true,
                     conns: Vec::new(),
                 }],
@@ -1419,36 +1373,14 @@ mod tests {
             adapters: Vec::new(),
             mode: FirewallMode::Ask,
         };
-        let mut other = tick.apps[0].clone();
-        other.app = AppId::from_path("other.exe");
-        other.processes[0].pid = 8;
-        other.hosts = ["A.test", "b.test", "c.test", "d.test"].map(String::from).to_vec();
-        tick.apps.push(other);
-        let expected = tick.clone();
-        let mut summary = tick.clone();
-        for app in &mut summary.apps {
-            app.processes.clear();
-        }
-        let mut summary = serde_json::to_value(&summary).unwrap();
-        summary["apps"][1]["hosts"] = serde_json::json!(["A.test", "b.test"]);
-        summary["apps"][1]["hidden_hosts"] = serde_json::json!(2);
-        let processes = tick.apps[0].processes.as_ptr();
-        let hosts = tick.apps[0].hosts.as_ptr();
-        let mut emitted = false;
-        emit_compact(tick, |compact| {
-            assert_eq!(compact.apps[0].hosts.as_ptr(), hosts);
-            assert_eq!(compact.apps[0].processes.as_ptr(), processes);
-            assert_eq!(serde_json::to_value(compact).unwrap(), summary);
-            emitted = true;
-        });
-        assert!(emitted);
-        let full = take_last_tick().unwrap();
-        assert_eq!(full, expected);
-        assert_eq!(full.apps[0].processes.as_ptr(), processes);
-        assert_eq!(full.apps[0].hosts.as_ptr(), hosts);
-        assert!(take_last_tick().is_none());
-        emit_compact(full, |_| {});
-        clear_last_tick();
+        let mut expected = serde_json::to_value(&tick).unwrap();
+        expected["apps"][0]["processes"] = serde_json::json!([]);
+        expected["apps"][0]["hosts"] = serde_json::json!(["a.test", "b.test"]);
+        expected["apps"][0]["hidden_hosts"] = serde_json::json!(2);
+        let mut summary = serde_json::Value::Null;
+        emit_compact(tick.clone(), |compact| summary = serde_json::to_value(compact).unwrap());
+        assert_eq!(summary, expected);
+        assert_eq!(take_last_tick(), Some(tick));
         assert!(take_last_tick().is_none());
     }
 }

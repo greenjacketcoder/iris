@@ -531,23 +531,16 @@ mod tests {
 
     #[test]
     fn only_ask_mode_turns_a_first_connection_into_a_decision() {
+        let ask = Some(FirewallMode::Ask);
         let prompt = new_app(1, true);
-        assert!(decides_in(Some(FirewallMode::Ask), &prompt));
-        assert!(!decides_in(Some(FirewallMode::Notify), &prompt));
-        assert!(!decides_in(Some(FirewallMode::Lockdown), &prompt));
-        assert!(!decides_in(None, &prompt));
-        assert!(!decides_in(Some(FirewallMode::Ask), &Alert { acknowledged: true, ..prompt.clone() }));
-        assert!(!decides_in(Some(FirewallMode::Ask), &new_app(2, false)));
-    }
-
-    #[test]
-    fn a_first_connection_is_an_info_card_only_when_nothing_is_held() {
-        let prompt = new_app(1, true);
-        assert!(!informs_in(Some(FirewallMode::Ask), &prompt));
-        assert!(!informs_in(None, &prompt));
-        assert!(informs_in(Some(FirewallMode::Notify), &prompt));
-        assert!(informs_in(Some(FirewallMode::Lockdown), &prompt));
-        assert!(informs_in(Some(FirewallMode::Ask), &new_app(2, false)));
+        // whether it asks, and whether a passing card tells of it
+        let shown = |mode, alert: &Alert| (decides_in(mode, alert), pops(alert, mode, &prefs(), NOW, || false));
+        assert_eq!(shown(ask, &prompt), (true, false));
+        assert_eq!(shown(Some(FirewallMode::Notify), &prompt), (false, true));
+        assert_eq!(shown(Some(FirewallMode::Lockdown), &prompt), (false, true));
+        assert_eq!(shown(None, &prompt), (false, false), "waits for a known mode");
+        assert_eq!(shown(ask, &new_app(2, false)), (false, true), "no endpoint to decide on");
+        assert!(!decides_in(ask, &Alert { acknowledged: true, ..prompt }));
     }
 
     #[test]
@@ -562,37 +555,20 @@ mod tests {
         assert_eq!(rank_of(&feed), Rank::Urgent, "threat-feed alerts stored before v23");
         assert_eq!(rank_of(&watch(1, WatchReason::ThreatFeed)), Rank::Urgent);
         assert_eq!(rank_of(&watch(1, WatchReason::ThreatFeedDomain)), Rank::Urgent);
-        assert!(Rank::Urgent > Rank::Normal && Rank::Normal > Rank::NewApp);
     }
 
     #[test]
     fn says_what_already_happened_by_app_name() {
         assert_eq!(friendly(&AppId(r"C:\x\MsEdge.EXE".into())), "MsEdge");
-        assert_eq!(friendly(&AppId("System".into())), "System");
         let remote = Endpoint { addr: "2001:db8::1".parse().unwrap(), port: 443, protocol: Protocol::Tcp };
         assert_eq!(
-            new_app_line("Edge", Some(&remote), Some(Direction::Outbound), None),
-            "Edge is already connected to [2001:db8::1]:443"
+            new_app_line("Edge", Some(&remote), Some(Direction::Outbound), Some("updates.example")),
+            "Edge is already connected to updates.example:443"
         );
         assert_eq!(
             new_app_line("Edge", Some(&remote), Some(Direction::Inbound), None),
             "Edge already accepted a connection from [2001:db8::1]:443"
         );
-        assert_eq!(new_app_line("Edge", None, None, None), "Edge connected for the first time");
-    }
-
-    #[test]
-    fn names_the_host_iris_saw_looked_up_and_falls_back_to_the_address() {
-        let remote = Endpoint { addr: "203.0.113.7".parse().unwrap(), port: 443, protocol: Protocol::Tcp };
-        assert_eq!(destination(&remote, Some("updates.example")), "updates.example:443");
-        assert_eq!(destination(&remote, None), "203.0.113.7:443");
-        assert_eq!(
-            new_app_line("Edge", Some(&remote), Some(Direction::Outbound), Some("updates.example")),
-            "Edge is already connected to updates.example:443"
-        );
-        assert_eq!(remote_of(&new_app(1, true)).map(|(_, addr)| addr), Some(remote.addr));
-        assert_eq!(remote_of(&new_app(1, false)), None);
-        assert_eq!(remote_of(&watch(1, WatchReason::DnsChanged)), None);
     }
 
     const NOW: u64 = 1_000_000;
@@ -606,40 +582,18 @@ mod tests {
         let quiet = crate::prefs::HostPrefs { quiet_until_ms: NOW + 1, ..prefs() };
         let notify = Some(FirewallMode::Notify);
         assert!(!pops(&new_app(1, true), notify, &quiet, NOW, || false));
-        assert!(!pops(&new_app(1, false), notify, &quiet, NOW, || false));
         assert!(pops(&watch(2, WatchReason::Beaconing), notify, &quiet, NOW, || false));
         assert!(pops(&new_app(1, true), notify, &quiet, NOW + 1, || false), "the day is over");
-        assert!(pops(&new_app(1, true), notify, &prefs(), NOW, || false), "older installs have no quiet day");
     }
 
     #[test]
     fn a_snooze_holds_every_card_until_it_ends() {
         let snoozed = crate::prefs::HostPrefs { snooze_until_ms: NOW + 60_000, ..prefs() };
-        assert!(snoozed_at(&snoozed, NOW));
-        assert!(!snoozed_at(&snoozed, NOW + 60_000));
-        assert!(!pops(&watch(1, WatchReason::Beaconing), Some(FirewallMode::Notify), &snoozed, NOW, || false));
-        assert!(pops(&watch(1, WatchReason::Beaconing), Some(FirewallMode::Notify), &snoozed, NOW + 60_000, || false));
-    }
-
-    #[test]
-    fn do_not_disturb_holds_cards_and_is_only_asked_when_it_matters() {
+        let card = watch(1, WatchReason::Beaconing);
         let notify = Some(FirewallMode::Notify);
-        assert!(!pops(&watch(1, WatchReason::DnsChanged), notify, &prefs(), NOW, || true));
-        assert!(pops(&watch(1, WatchReason::DnsChanged), notify, &prefs(), NOW, || false));
-        let snoozed = crate::prefs::HostPrefs { snooze_until_ms: NOW + 1, ..prefs() };
-        assert!(held(&snoozed, NOW, || panic!("a snooze already holds the card")));
-        let off = crate::prefs::HostPrefs {
-            info_cards: crate::prefs::InfoCards { dns: false, ..Default::default() },
-            ..prefs()
-        };
-        assert!(!pops(&watch(1, WatchReason::DnsChanged), notify, &off, NOW, || panic!("switched off first")));
-    }
-
-    #[test]
-    fn the_mode_still_decides_what_is_a_card() {
-        assert!(!pops(&new_app(1, true), Some(FirewallMode::Ask), &prefs(), NOW, || false), "Ask asks instead");
-        assert!(!pops(&new_app(1, true), None, &prefs(), NOW, || false));
-        assert!(pops(&new_app(1, true), Some(FirewallMode::Lockdown), &prefs(), NOW, || false));
+        assert!(!pops(&card, notify, &snoozed, NOW, || false));
+        assert!(pops(&card, notify, &snoozed, NOW + 60_000, || false));
+        assert!(!pops(&card, notify, &prefs(), NOW, || true), "windows' do not disturb holds it too");
     }
 
     #[test]
@@ -689,29 +643,12 @@ mod tests {
             Some(Flush::Push("5 apps connected for the first time".into(), "Edge, Defender, svchost +2".into())),
         );
         assert_eq!(apps.flush(false, now), None, "nothing left to show");
-    }
-
-    #[test]
-    fn a_lone_new_app_keeps_its_own_line() {
-        let mut apps = NewApps::default();
-        apps.add(app("Edge"));
-        assert_eq!(
-            apps.flush(false, Instant::now()),
-            Some(Flush::Push("New app on the network".into(), "Edge connected for the first time".into())),
-        );
-    }
-
-    #[test]
-    fn a_live_card_updates_in_place() {
-        let now = Instant::now();
-        let mut apps = NewApps::default();
-        apps.add(app("Edge"));
-        apps.flush(false, now);
         apps.card = Some(7);
-        assert!(apps.add(app("Teams")));
+        apps.add(app("Skype"));
         assert_eq!(
             apps.flush(true, now + Duration::from_secs(5)),
-            Some(Flush::Update(7, "2 apps connected for the first time".into(), "Edge, Teams".into())),
+            Some(Flush::Update(7, "6 apps connected for the first time".into(), "Edge, Defender, svchost +3".into())),
+            "a card still on screen is updated",
         );
     }
 

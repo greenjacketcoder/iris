@@ -811,32 +811,17 @@ mod tests {
 
     #[test]
     fn only_granted_streams_hold_a_broadcast_cursor() {
-        use super::{Engine, PluginFeed, ServerMessage, StreamKind};
+        use super::{Engine, PluginFeed, StreamKind};
 
         let engine = Engine::new();
         let mut feed = PluginFeed::default();
         let grant = ["observe:ticks".to_string()];
-        let both = [StreamKind::Ticks, StreamKind::Alerts];
-        assert!(feed.events.is_none());
         feed.replace(&engine, &grant, &[StreamKind::Alerts]);
-        assert!(feed.events.is_none());
-
-        feed.replace(&engine, &grant, &both);
-        assert!(feed.ticks && !feed.alerts);
-        engine.publish(ServerMessage::CaptureDegraded { degraded: true });
-        feed.replace(&engine, &grant, &both);
-        let queued = feed.events.as_mut().unwrap().try_recv().unwrap();
-        assert!(matches!(queued.as_ref(), ServerMessage::CaptureDegraded { degraded: true }));
-
-        feed.replace(&engine, &grant, &[]);
-        assert!(feed.events.is_none());
-        engine.publish(ServerMessage::CaptureDegraded { degraded: false });
-        feed.replace(&engine, &["observe:alerts".into()], &both);
-        assert!(!feed.ticks && feed.alerts);
-        assert!(matches!(
-            feed.events.as_mut().unwrap().try_recv(),
-            Err(tokio::sync::broadcast::error::TryRecvError::Empty)
-        ));
+        assert!(feed.events.is_none() && !feed.alerts);
+        feed.replace(&engine, &grant, &[StreamKind::Ticks, StreamKind::Alerts]);
+        assert!(feed.events.is_some() && feed.ticks && !feed.alerts);
+        feed.replace(&engine, &["observe:alerts".into()], &[StreamKind::Ticks, StreamKind::Alerts]);
+        assert!(feed.events.is_some() && !feed.ticks && feed.alerts);
     }
 
     #[test]

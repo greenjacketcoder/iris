@@ -164,6 +164,8 @@ mod tests {
         assert!(respond(&mut rules, flagged(WatchReason::Beaconing, r"C:\Apps\sync.exe"), 0).is_none());
         assert!(respond(&mut rules, flagged(WatchReason::DnsFlood, r"C:\Apps\sync.exe"), 0).is_some(), "another check still flags it");
         assert!(respond(&mut rules, flagged(WatchReason::Beaconing, r"C:\Apps\other.exe"), 0).is_some(), "another app still alerts");
+        let quota = AlertKind::Watch { reason: WatchReason::Quota, app: Some(bot), message: "m".into(), detail: None };
+        assert_eq!(respond(&mut rules, quota.clone(), 0), Some(quota), "an alert no check raised passes through");
         assert!(rules.list().is_empty(), "nothing isolates with auto-isolation off");
     }
 
@@ -193,20 +195,6 @@ mod tests {
     }
 
     #[test]
-    fn an_isolation_has_its_own_note_and_hands_it_to_no_rule_of_the_users() {
-        let mut rules = store("respond-note", Heuristics::default());
-        let app = AppId::from_path(r"C:\Apps\sync.exe");
-        let trusted = Some("needed for backups".to_string());
-        rules.add(Rule { label: trusted, ..Rule::new(app.clone(), Direction::Outbound, RuleAction::Allow) }).unwrap();
-        isolate(&mut rules, &app, 0).unwrap();
-        let made = rules.list();
-        assert!(made.iter().all(|stored| stored.rule.label.as_deref() == Some("Isolated by Iris")), "{made:?}");
-        let block = rules.add(Rule::block_outbound(app)).unwrap();
-        assert_eq!(block.rule.label, None);
-        assert!(made.iter().all(|stored| stored.id != block.id));
-    }
-
-    #[test]
     fn auto_isolation_alerts_only_for_excluded_or_already_blocked_apps_and_says_why() {
         let mut rules = store("respond-exclude", Heuristics { isolate_bad_port: true, ..Heuristics::default() });
         let kind = respond(&mut rules, flagged(WatchReason::SuspiciousPort, r"C:\Windows\System32\svchost.exe"), 0).unwrap();
@@ -217,12 +205,5 @@ mod tests {
         let kind = respond(&mut rules, flagged(WatchReason::SuspiciousPort, r"C:\Apps\held.exe"), 0).unwrap();
         assert_eq!(detail(&kind).not_isolated.as_deref(), Some("it is already blocked"));
         assert!(rules.list().iter().all(|stored| stored.rule.lifetime.is_permanent()), "the user's block is kept");
-    }
-
-    #[test]
-    fn other_alerts_pass_through_untouched() {
-        let mut rules = store("respond-other", Heuristics { isolate_bad_port: true, ..Heuristics::default() });
-        let quota = AlertKind::Watch { reason: WatchReason::Quota, app: Some(AppId::from_path("C:/a.exe")), message: "m".into(), detail: None };
-        assert_eq!(respond(&mut rules, quota.clone(), 0), Some(quota));
     }
 }

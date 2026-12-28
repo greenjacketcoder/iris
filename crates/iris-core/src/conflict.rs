@@ -114,10 +114,7 @@ mod tests {
         let rules = [in_profile("home", whole(1, Block)), whole(2, Allow)];
         assert_eq!(verdicts(&rules, Some("home")), [None, Some((1, true))]);
         assert_eq!(verdicts(&rules, None), [None, None]);
-    }
-
-    #[test]
-    fn a_paused_rule_neither_wins_nor_loses() {
+        // a paused rule neither wins nor loses
         let paused = |stored| StoredRule { enabled: false, ..stored };
         assert_eq!(verdicts(&[paused(whole(1, Block)), in_profile("home", whole(2, Allow))], Some("home")), [None, None]);
         assert_eq!(verdicts(&[whole(1, Block), paused(in_profile("home", whole(2, Allow)))], Some("home")), [None, None]);

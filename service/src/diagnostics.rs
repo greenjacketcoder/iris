@@ -163,34 +163,30 @@ mod tests {
 
     #[test]
     fn redaction_removes_names_profile_paths_hosts_and_sids() {
-        let names = vec!["DESKTOP-42".to_string(), "alex".to_string()];
-        let line = "INFO new app C:\\Users\\Alex\\AppData\\Local\\app.exe on DESKTOP-42 for alex (S-1-5-21-1-2-3-1001) \
-                    reached api.example.com. and cdn.example.org:443 from c:/users/alex/x.exe";
-        let out = redact(line, &names);
-        assert_eq!(
-            out,
-            "INFO new app <profile>\\...\\app.exe on <name> for <name> (<sid>) \
-             reached <host>. and <host>:443 from <profile>\\...\\x.exe"
-        );
-    }
-
-    #[test]
-    fn redaction_keeps_file_names_versions_and_other_paths() {
-        let line = "opened C:\\ProgramData\\Iris\\iris.db and rules.json, engine 0.3.0 at 192.0.2.1 in iris_store::history";
-        assert_eq!(redact(line, &[]), line);
-    }
-
-    #[test]
-    fn non_ascii_words_do_not_panic() {
-        let line = "blocked C:\\Program Files\\日本語.exe at ab日本 and Σ-1-x for 名前";
-        assert_eq!(redact(line, &["名前".to_string()]), line.replace("名前", "<name>"));
-    }
-
-    #[test]
-    fn account_names_with_spaces_are_redacted() {
-        let names = vec!["John Smith".to_string()];
-        let line = "INFO C:\\Users\\John Smith\\AppData\\x.exe started for john smith, not John Smithson";
-        assert_eq!(redact(line, &names), "INFO <profile>\\...\\x.exe started for <name>, not John Smithson");
+        let kept = "opened C:\\ProgramData\\Iris\\iris.db and rules.json, engine 0.3.0 at 192.0.2.1 in iris_store::history";
+        for (names, line, expected) in [
+            (
+                vec!["DESKTOP-42", "alex"],
+                "INFO new app C:\\Users\\Alex\\AppData\\Local\\app.exe on DESKTOP-42 for alex (S-1-5-21-1-2-3-1001) \
+                 reached api.example.com. and cdn.example.org:443 from c:/users/alex/x.exe",
+                "INFO new app <profile>\\...\\app.exe on <name> for <name> (<sid>) \
+                 reached <host>. and <host>:443 from <profile>\\...\\x.exe",
+            ),
+            (
+                vec!["John Smith"],
+                "INFO C:\\Users\\John Smith\\AppData\\x.exe started for john smith, not John Smithson",
+                "INFO <profile>\\...\\x.exe started for <name>, not John Smithson",
+            ),
+            (
+                vec!["名前"],
+                "blocked C:\\Program Files\\日本語.exe at ab日本 and Σ-1-x for 名前",
+                "blocked C:\\Program Files\\日本語.exe at ab日本 and Σ-1-x for <name>",
+            ),
+            (vec![], kept, kept),
+        ] {
+            let names: Vec<String> = names.into_iter().map(String::from).collect();
+            assert_eq!(redact(line, &names), expected);
+        }
     }
 
     #[test]
@@ -198,12 +194,12 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("iris-diag-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("engine.log");
-        let text: String = (0..5000).map(|n| format!("line {n}\n")).collect();
+        // more than is read back, so the read starts inside a line
+        let text: String = (0..100).map(|n| format!("line {n} {}\n", "x".repeat(1000))).collect();
         std::fs::write(&path, text).unwrap();
         let tail = log_tail(&path);
-        let lines: Vec<&str> = tail.lines().collect();
-        assert_eq!(lines.len(), TAIL_LINES);
-        assert_eq!(lines.last(), Some(&"line 4999"));
+        assert!(tail.lines().all(|line| line.starts_with("line ")), "{tail}");
+        assert!(tail.lines().last().unwrap().starts_with("line 99 "));
         assert!(log_tail(&dir.join("missing.log")).starts_with("The engine log could not be read"));
         std::fs::remove_dir_all(&dir).unwrap();
     }

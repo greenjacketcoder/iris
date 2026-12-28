@@ -460,36 +460,17 @@ mod tests {
     }
 
     #[test]
-    fn many_ports_merge_into_few_spans_that_still_cover_them() {
-        let many: BTreeSet<Port> = (0..2000u16)
-            .map(|i| {
-                (
-                    if i % 3 == 0 {
-                        Protocol::Udp
-                    } else {
-                        Protocol::Tcp
-                    },
-                    1024 + i * 7 + i % 5,
-                )
-            })
-            .collect();
-        let spans = spans(&many);
-        assert_eq!(spans.len(), MAX_SPANS);
-        for (protocol, port) in &many {
-            assert!(spans
-                .iter()
-                .any(|(p, start, end)| p == protocol && start <= port && port <= end));
-        }
-    }
-
-    #[test]
     fn the_driver_accepts_the_largest_filter() {
         let dll = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../vendor/windivert/WinDivert.dll");
         let wide: BTreeSet<Port> = (0..1000u16)
             .flat_map(|i| [(Protocol::Tcp, i * 60), (Protocol::Udp, i * 60 + 1)])
             .collect();
-        assert_eq!(spans(&wide).len(), MAX_SPANS);
+        let merged = spans(&wide);
+        assert_eq!(merged.len(), MAX_SPANS);
+        for (protocol, port) in &wide {
+            assert!(merged.iter().any(|(p, start, end)| p == protocol && start <= port && port <= end), "{port} is not covered");
+        }
         crate::platform::divert::check_filter(&dll, &filter_for(&wide)).unwrap();
     }
 

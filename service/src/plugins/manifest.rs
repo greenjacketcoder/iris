@@ -189,39 +189,28 @@ fn validate_egress(entry: &str) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    fn manifest(extra: &str) -> String {
-        format!(r#"{{"id":"com.example.rep","name":"Rep","entry":"rep.exe"{extra}}}"#)
+    fn parse(id: &str, entry: &str, capability: &str, egress: &str) -> Result<Manifest, String> {
+        let json = serde_json::json!({ "id": id, "name": "Rep", "entry": entry, "capabilities": [capability], "egress": [egress] });
+        Manifest::parse(&json.to_string())
     }
 
     #[test]
-    fn parses_a_valid_manifest() {
-        let m = Manifest::parse(&manifest(
-            r#","capabilities":["enrich:endpoint","emit:alerts"],"egress":["api.example.com:443"]"#,
-        ))
-        .expect("valid");
-        assert_eq!(m.id, "com.example.rep");
-        assert!(m.declares("emit:alerts"));
-        assert_eq!(m.egress, vec!["api.example.com:443".to_string()]);
-    }
+    fn a_manifest_declares_only_what_it_lists_and_an_unsafe_one_is_refused() {
+        let valid = parse("com.example.rep", "rep.exe", "enrich:endpoint", "api.example.com:443").unwrap();
+        assert!(valid.declares("enrich:endpoint") && !valid.declares("emit:alerts"));
+        assert_eq!(valid.egress, ["api.example.com:443"]);
 
-    #[test]
-    fn rejects_unknown_capability() {
-        let err =
-            Manifest::parse(&manifest(r#","capabilities":["firewall:enforce"]"#)).unwrap_err();
-        assert!(err.contains("unknown capability"));
-    }
-
-    #[test]
-    fn rejects_path_traversal_in_id_and_entry() {
-        assert!(Manifest::parse(r#"{"id":"../evil","name":"x","entry":"x.exe"}"#).is_err());
-        assert!(Manifest::parse(r#"{"id":"ok","name":"x","entry":"..\\evil.exe"}"#).is_err());
-        assert!(Manifest::parse(r#"{"id":"ok","name":"x","entry":"sub/x.exe"}"#).is_err());
-    }
-
-    #[test]
-    fn rejects_malformed_egress() {
-        assert!(Manifest::parse(&manifest(r#","egress":["api.example.com"]"#)).is_err());
-        assert!(Manifest::parse(&manifest(r#","egress":["api.example.com:notaport"]"#)).is_err());
-        assert!(Manifest::parse(&manifest(r#","egress":[":443"]"#)).is_err());
+        for (id, entry, capability, egress, reason) in [
+            ("../evil", "rep.exe", "ui:panel", "a.example:443", "unsafe characters"),
+            ("rep", r"..\evil.exe", "ui:panel", "a.example:443", "bare file name"),
+            ("rep", "sub/rep.exe", "ui:panel", "a.example:443", "bare file name"),
+            ("rep", "rep.exe", "firewall:enforce", "a.example:443", "unknown capability"),
+            ("rep", "rep.exe", "ui:panel", "a.example", "must be host:port"),
+            ("rep", "rep.exe", "ui:panel", "a.example:notaport", "invalid port"),
+            ("rep", "rep.exe", "ui:panel", ":443", "empty host"),
+        ] {
+            let error = parse(id, entry, capability, egress).unwrap_err();
+            assert!(error.contains(reason), "{error}");
+        }
     }
 }

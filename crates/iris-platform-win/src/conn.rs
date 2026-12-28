@@ -301,10 +301,7 @@ mod tests {
         assert_eq!(direction_of(&["192.0.2.5:3389"], "192.0.2.5:3389", "203.0.113.7:50000"), Direction::Inbound);
         // a listener on another address of this PC is not reached here
         assert_eq!(direction_of(&["127.0.0.1:50000", "[::1]:50000"], "192.0.2.5:50000", "203.0.113.7:443"), Direction::Outbound);
-    }
-
-    #[test]
-    fn a_listener_under_the_ipv6_any_address_takes_ipv4_but_not_the_reverse() {
+        // one on the IPv6 any address takes IPv4 too, but not the reverse
         assert_eq!(direction_of(&["[::]:445"], "192.0.2.5:445", "192.0.2.9:50000"), Direction::Inbound);
         assert_eq!(direction_of(&["[::]:445"], "[2001:db8::5]:445", "[2001:db8::9]:50000"), Direction::Inbound);
         assert_eq!(direction_of(&["0.0.0.0:445"], "[2001:db8::5]:445", "[2001:db8::9]:50000"), Direction::Outbound);

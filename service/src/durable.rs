@@ -189,6 +189,11 @@ mod tests {
         write_with_backup(&path, b"[2]").unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"[2]");
         assert_eq!(std::fs::read(backup_path(&path)).unwrap(), b"[1]");
+        // a damaged file does not replace the good backup
+        std::fs::write(&path, b"garbage").unwrap();
+        write_with_backup(&path, b"[3]").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"[3]");
+        assert_eq!(std::fs::read(backup_path(&path)).unwrap(), b"[1]");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -196,6 +201,9 @@ mod tests {
     fn an_empty_or_damaged_file_loads_its_backup_and_is_set_aside() {
         let dir = scratch("recover");
         let path = dir.join("state.json");
+        assert_eq!(load::<Vec<u32>>(&path, "test"), Loaded::Missing);
+        std::fs::write(&path, b"nope").unwrap();
+        assert_eq!(load::<Vec<u32>>(&path, "test"), Loaded::Corrupt, "no backup yet");
         for bad in [&b""[..], b"{not json"] {
             std::fs::write(backup_path(&path), b"[7]").unwrap();
             std::fs::write(&path, bad).unwrap();
@@ -203,17 +211,6 @@ mod tests {
             assert_eq!(std::fs::read(with_suffix(&path, ".corrupt")).unwrap(), bad);
             assert!(!path.exists());
         }
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn a_damaged_file_with_no_backup_is_corrupt_and_a_missing_one_is_missing() {
-        let dir = scratch("corrupt");
-        let path = dir.join("state.json");
-        assert_eq!(load::<Vec<u32>>(&path, "test"), Loaded::Missing);
-        std::fs::write(&path, b"nope").unwrap();
-        assert_eq!(load::<Vec<u32>>(&path, "test"), Loaded::Corrupt);
-        assert!(with_suffix(&path, ".corrupt").exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -232,17 +229,6 @@ mod tests {
         assert_eq!((std::fs::read(&old).unwrap(), new.exists(), last.exists()), (b"[1]".to_vec(), false, false));
         write_all(&set(&last), || Ok(())).unwrap();
         assert_eq!([&old, &new, &last].map(|path| std::fs::read(path).unwrap()), [b"[2]", b"[2]", b"[2]"]);
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn a_damaged_file_does_not_replace_the_good_backup_on_save() {
-        let dir = scratch("no-clobber");
-        let path = dir.join("state.json");
-        std::fs::write(backup_path(&path), b"[1]").unwrap();
-        std::fs::write(&path, b"garbage").unwrap();
-        write_with_backup(&path, b"[3]").unwrap();
-        assert_eq!(std::fs::read(backup_path(&path)).unwrap(), b"[1]");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

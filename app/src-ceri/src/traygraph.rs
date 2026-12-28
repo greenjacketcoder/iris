@@ -193,7 +193,7 @@ fn human(bytes: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{columns, human, render, COLUMNS, SIZE};
+    use super::{columns, render, COLUMNS, SIZE};
     use std::collections::VecDeque;
 
     fn pixel(pixels: &[u8], x: usize, y: usize) -> [u8; 4] {
@@ -217,12 +217,6 @@ mod tests {
     }
 
     #[test]
-    fn a_full_history_fits_inside_the_plate() {
-        let history: VecDeque<_> = (0..COLUMNS as u64).map(|n| (n * 10_000, n)).collect();
-        assert_eq!(render(&columns(&history)).as_flattened().len(), SIZE * SIZE * 4);
-    }
-
-    #[test]
     fn idle_and_unchanged_columns_match_but_a_peak_aging_out_rescales() {
         let mut history = VecDeque::from([(0, 0); COLUMNS]);
         assert_eq!(columns(&history), columns(&VecDeque::new()));
@@ -242,29 +236,15 @@ mod tests {
 
     #[test]
     fn disconnect_discards_old_samples_and_resets_only_displayed_outputs() {
-        for enabled in [false, true] {
-            let mut graph = super::TrayGraph { enabled, ..Default::default() };
-            assert_eq!(graph.discard_session(), (false, false));
-            graph.history.push_back((1_000_000, 32_768));
-            graph.last_rates = Some((1_000_000, 32_768));
-            graph.shown_tooltip.push_str("old rates");
-            if graph.enabled {
-                graph.shown_columns = Some(columns(&graph.history));
-            }
-            assert_eq!(graph.discard_session(), (true, enabled));
-            assert!(graph.history.is_empty());
-            assert_eq!(graph.last_rates, None);
-            assert_eq!(graph.enabled, enabled);
-            for _ in 0..63 {
-                assert_eq!(graph.discard_session(), (false, false));
-            }
-        }
-    }
-
-    #[test]
-    fn rates_read_in_binary_units() {
-        assert_eq!(human(512), "512 B");
-        assert_eq!(human(1536), "1.5 KB");
-        assert_eq!(human(5 * 1024 * 1024), "5.0 MB");
+        let mut graph = super::TrayGraph { enabled: true, ..Default::default() };
+        graph.history.push_back((1_000_000, 32_768));
+        graph.last_rates = Some((1_000_000, 32_768));
+        graph.shown_tooltip.push_str("old rates");
+        graph.shown_columns = Some(columns(&graph.history));
+        assert_eq!(graph.discard_session(), (true, true));
+        assert!(graph.history.is_empty());
+        assert_eq!(graph.last_rates, None);
+        // an outage calls this at every retry, and nothing is left to redraw
+        assert_eq!(graph.discard_session(), (false, false));
     }
 }

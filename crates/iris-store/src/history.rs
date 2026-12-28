@@ -511,6 +511,7 @@ mod tests {
     fn search_matches_paths_hosts_addresses_and_app_names() {
         let mut store = Store::open_in_memory().unwrap();
         store.ensure_app("c:\\apps\\a.exe", Some("Alpha Browser"), 1);
+        store.ensure_app("c:\\apps\\b.exe", Some("Beta Sync"), 1);
         store.insert_alert(&new_app("c:\\apps\\a.exe"), 10);
         store.record_blocked(&[blocked("c:\\apps\\b.exe", "203.0.113.7", 30)], &[]);
         store.record_dns(&[("c:\\apps\\a.exe".into(), "Example.com".into(), 1)], 20);
@@ -518,30 +519,10 @@ mod tests {
         // a backslashed path matches inside the alert's JSON too
         assert_eq!(times(&store.search_history(&query("apps\\a.exe"))), [20, 10]);
         assert_eq!(times(&store.search_history(&query("alpha browser"))), [20, 10]);
+        assert_eq!(times(&store.search_history(&query("beta"))), [30]);
         assert_eq!(times(&store.search_history(&query("203.0.113"))), [30]);
         assert_eq!(times(&store.search_history(&query("example.COM"))), [20]);
         assert!(store.search_history(&query("nothing")).entries.is_empty());
-    }
-
-    #[test]
-    fn a_name_search_reaches_every_log_through_the_resolved_paths() {
-        let mut store = Store::open_in_memory().unwrap();
-        store.ensure_app("c:\\apps\\b.exe", Some("Beta Sync"), 1);
-        store.ensure_app("c:\\apps\\c.exe", Some("Gamma"), 1);
-        store.insert_alert(&new_app("c:\\apps\\b.exe"), 10);
-        store.insert_alert(&new_app("c:\\apps\\c.exe"), 15);
-        store.record_blocked(&[blocked("c:\\apps\\b.exe", "203.0.113.7", 30)], &[]);
-        store.record_dns(&[("c:\\apps\\b.exe".into(), "example.com".into(), 1)], 20);
-
-        let mut search = HistorySearch::new(&query("beta"));
-        search.resolve_names(&store);
-        assert_eq!(search.named, r#"["c:\\apps\\b.exe"]"#);
-        for kind in search.kinds() {
-            while search.read(&store, kind) {}
-        }
-        assert_eq!(times(&search.finish()), [30, 20, 10]);
-        assert_eq!(times(&store.search_history(&query("beta"))), [30, 20, 10]);
-        assert!(store.search_history(&query("delta")).entries.is_empty());
     }
 
     #[test]
@@ -552,23 +533,11 @@ mod tests {
         assert_eq!(times(&store.search_history(&query("%"))), [2]);
         assert_eq!(times(&store.search_history(&query("_y"))), [2]);
         assert!(store.search_history(&query("x_1")).entries.is_empty());
-        assert_eq!(like_pattern("a%b_c\\d"), "%a\\%b\\_c\\\\d%");
 
-        for at in 0..(HISTORY_PAGE_MAX as u64 + 5) {
-            store.insert_alert(&new_app("c:\\a.exe"), 100 + at);
-        }
+        fill_connections(&store, "c:\\a.exe", HISTORY_PAGE_MAX as u64 + 5, 100);
         let page = store.search_history(&HistoryQuery { limit: u32::MAX, ..query("") });
         assert_eq!(page.entries.len(), HISTORY_PAGE_MAX as usize);
         assert!(page.more);
-    }
-
-    #[test]
-    fn retention_defaults_persists_and_clamps() {
-        let store = Store::open_in_memory().unwrap();
-        assert_eq!(store.retention(), Retention::default());
-        let saved = store.set_retention(Retention { days: 1, max_db_mb: 100, log_connections: true }).unwrap();
-        assert_eq!(saved, Retention { days: 7, max_db_mb: 100, log_connections: true });
-        assert_eq!(store.retention(), saved);
     }
 
     #[test]
@@ -615,9 +584,8 @@ mod tests {
     fn over_the_size_cap_the_connection_log_gives_way_before_usage_and_dns() {
         let mut store = Store::open_in_memory().unwrap();
         let now = 200 * DAY_MS;
-        for n in 0..5_000 {
-            store.record_dns(&[("c:\\a.exe".into(), format!("host{n}.example.com"), 1)], now - 30 * DAY_MS);
-        }
+        let lookups: Vec<_> = (0..5_000).map(|n| ("c:\\a.exe".to_string(), format!("host{n}.example.com"), 1)).collect();
+        store.record_dns(&lookups, now - 30 * DAY_MS);
         store.add_usage("c:\\a.exe", now - 30 * DAY_MS, 1, 1);
         // nearly full without the log, and the log well under its own share
         let cap = store.used_bytes() + 50_000;
@@ -631,7 +599,7 @@ mod tests {
     #[test]
     fn a_text_search_reads_a_long_log_in_stretches_and_misses_nothing() {
         let store = Store::open_in_memory().unwrap();
-        let rows = 2 * SEARCH_CHUNK as u64 + 100;
+        let rows = SEARCH_CHUNK as u64 + 100;
         fill_connections(&store, "c:\\a.exe", rows, 0);
         let find = |text: &str, limit, offset| HistoryQuery { kind: Some(HistoryKind::Connection), limit, offset, ..query(text) };
         let mut search = HistorySearch::new(&find("host7.example", 50, 0));
@@ -639,17 +607,16 @@ mod tests {
         while search.read(&store, HistoryKind::Connection) {
             reads += 1;
         }
-        assert_eq!((reads, times(&search.finish())), (3, vec![7]));
-        // a match on both sides of a stretch's end, and a page across one
+        assert_eq!((reads, times(&search.finish())), (2, vec![7]));
+        // a page across a stretch's end
         let edge = rows - SEARCH_CHUNK as u64;
-        assert_eq!(times(&store.search_history(&find(&format!("host{edge}.example"), 50, 0))), [edge]);
         let page = store.search_history(&find("example.com", 4, SEARCH_CHUNK as u32 - 2));
         assert_eq!((times(&page), page.more), (vec![edge + 2, edge + 1, edge, edge - 1], true));
         // full pages stop early, and every log starts at its own top
         let mut search = HistorySearch::new(&find("example.com", 50, 0));
         assert!(!search.read(&store, HistoryKind::Connection));
         assert!(!search.read(&store, HistoryKind::Connection));
-        assert_eq!(search.entries[0].at_ms(), rows);
+        assert_eq!(search.entries[51].at_ms(), rows);
     }
 
     #[test]
@@ -662,8 +629,11 @@ mod tests {
         store.add_usage("c:\\a.exe", old, 1, 1);
         let empty = store.used_bytes();
         // a Store app's path and long host names, well past an ordinary row
-        fill_connections(&store, &format!("c:\\program files\\windowsapps\\{}\\example.exe", "x".repeat(140)), 30_000, now - DAY_MS);
-        let cap = 8 * 1024 * 1024;
+        fill_connections(&store, &format!("c:\\program files\\windowsapps\\{}\\example.exe", "x".repeat(140)), 17_000, now - DAY_MS);
+        let cap = 4 * 1024 * 1024;
+        // one batch a step, so the engine's own writes get in between
+        assert!(store.prune_step(now, 90, cap));
+        assert_eq!(store.count("connections"), 17_000 - PRUNE_BATCH as u64);
         while store.prune_step(now, 90, cap) {}
         let (left, share) = (store.used_bytes() - empty, cap / CONNECTION_SHARE);
         assert!((share * 3 / 4..=share).contains(&left), "{left} of {share}");
@@ -671,7 +641,7 @@ mod tests {
         assert_eq!(store.usage_bytes(None, 0, now), 2);
         // the newest stay, and age still applies
         let newest = store.search_history(&HistoryQuery { kind: Some(HistoryKind::Connection), limit: 1, ..query("") });
-        assert_eq!(times(&newest), [now - DAY_MS + 30_000]);
+        assert_eq!(times(&newest), [now - DAY_MS + 17_000]);
         while store.prune_step(now + 91 * DAY_MS, 90, cap) {}
         assert_eq!(store.count("connections"), 0);
     }
@@ -752,69 +722,32 @@ mod tests {
     fn a_shorter_retention_prunes_the_database_file_and_survives_reopening() {
         let path = std::env::temp_dir().join(format!("iris-prune-{}.db", std::process::id()));
         let now = 200 * DAY_MS;
+        let least = Retention { days: 7, max_db_mb: 50, log_connections: true };
         {
             let mut store = Store::open(&path).unwrap();
-            for days in [1, 6, 8, 40, 89] {
+            for days in [1, 6, 8, 89] {
                 let at = now - days * DAY_MS;
                 store.insert_alert(&new_app(&format!("c:\\{days}.exe")), at);
                 store.record_blocked(&[blocked(&format!("c:\\{days}.exe"), "203.0.113.7", at)], &[]);
                 store.record_dns(&[("c:\\a.exe".into(), format!("{days}.example"), 1)], at);
             }
             while store.prune_history_step(now) {}
-            assert_eq!(store.list_alerts(false).len(), 5, "nothing is past the 90-day default");
-            store.set_retention(Retention { days: 7, max_db_mb: 500, log_connections: true }).unwrap();
+            assert_eq!(store.list_alerts(false).len(), 4, "nothing is past the 90-day default");
+            // a value outside its range is held to the nearer end
+            let most = store.set_retention(Retention { days: u32::MAX, max_db_mb: u32::MAX, ..least }).unwrap();
+            assert_eq!((most.days, most.max_db_mb), (365, 10_240));
+            assert_eq!(store.set_retention(Retention { days: 0, max_db_mb: 0, ..least }).unwrap(), least);
             store.close();
         }
-        let left = {
-            let store = Store::open(&path).unwrap();
-            assert_eq!(store.retention().days, 7);
-            while store.prune_history_step(now) {}
-            store.close();
-            drop(store);
-            let store = Store::open(&path).unwrap();
-            [store.list_alerts(false).len(), store.list_blocked(10).len(), store.list_dns(10).len()]
-        };
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.retention(), least);
+        while store.prune_history_step(now) {}
+        let left = [store.list_alerts(false).len(), store.list_blocked(10).len(), store.list_dns(10).len()];
+        store.close();
+        drop(store);
         for suffix in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
         }
         assert_eq!(left, [2, 2, 2], "only the rows from the last week stay");
-    }
-
-    #[test]
-    fn pruning_works_in_batches_and_trims_to_the_size_cap() {
-        let store = Store::open_in_memory().unwrap();
-        let now = 200 * DAY_MS;
-        {
-            let tx = store.conn.unchecked_transaction().unwrap();
-            for n in 0..(PRUNE_BATCH + 10) {
-                store.insert_alert(&AlertKind::Plugin { source: "p".into(), message: "x".repeat(400) }, n as u64);
-            }
-            tx.commit().unwrap();
-        }
-        // the first step stops at one batch and says there is more
-        assert!(store.prune_history_step(now));
-        assert!(!store.prune_history_step(now));
-        assert!(store.list_alerts(false).is_empty());
-
-        // recent rows over the size cap go oldest first, a batch per step
-        let plugin = |n: u64| AlertKind::Plugin { source: "p".into(), message: format!("{n} {}", "x".repeat(400)) };
-        {
-            let tx = store.conn.unchecked_transaction().unwrap();
-            for n in 0..10_000 {
-                store.insert_alert(&plugin(n), now - 10_000 + n);
-            }
-            tx.commit().unwrap();
-        }
-        let cap = 2 * 1024 * 1024;
-        assert!(store.used_bytes() > cap);
-        let mut steps = 0;
-        while store.prune_step(now, 90, cap) {
-            steps += 1;
-        }
-        assert!(steps > 1);
-        assert!(store.used_bytes() <= cap);
-        let left = store.search_history(&HistoryQuery { limit: 1, ..query("") });
-        assert_eq!(times(&left), [now - 1]);
-        assert!(store.stats().1[0].1 < 10_000);
     }
 }

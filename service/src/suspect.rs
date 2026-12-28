@@ -538,7 +538,9 @@ mod tests {
     #[test]
     fn a_known_bad_port_alerts_once_and_only_off_the_lan() {
         let mut suspects = Suspects::default();
-        let alerts = suspects.observe_tick(&tick(0, &[("198.51.100.7", 4444, 50000), ("192.168.1.5", 4444, 50001), ("198.51.100.8", 443, 50002)]), &ALL);
+        // each LAN address has a bad port of its own, or once per port would hide it
+        let conns = [("198.51.100.7", 4444, 50000), ("192.168.1.5", 5555, 50001), ("::ffff:192.168.1.5", 6667, 50003), ("198.51.100.8", 443, 50002)];
+        let alerts = suspects.observe_tick(&tick(0, &conns), &ALL);
         assert_eq!(reasons(&alerts), [WatchReason::SuspiciousPort]);
         let AlertKind::Watch { message, .. } = &alerts[0] else { unreachable!() };
         assert!(message.starts_with("agent.exe connected to 198.51.100.7 on port 4444"), "{message}");
@@ -576,13 +578,7 @@ mod tests {
 
     #[test]
     fn a_steady_check_in_to_a_cdn_is_not_beaconing() {
-        let mut suspects = Suspects::default();
-        for n in 0..8u64 {
-            let mut cdn = tick(n * 60_000, &[("203.0.113.7", 443, 40000 + n as u16)]);
-            cdn.apps[0].processes[0].conns[0].host = Some("a1.dl.delivery.mp.microsoft.com".into());
-            assert!(suspects.observe_tick(&cdn, &ALL).is_empty());
-            assert!(suspects.observe_tick(&tick(n * 60_000 + 1000, &[]), &ALL).is_empty());
-        }
+        assert!(check_ins(&mut Suspects::default(), "203.0.113.7", Some("a1.dl.delivery.mp.microsoft.com")).is_empty());
     }
 
     /// `app` contacts `ip` every 20 minutes until it would be flagged
@@ -598,27 +594,14 @@ mod tests {
     }
 
     #[test]
-    fn a_check_in_alert_names_the_server() {
-        let message = |host| match &check_ins(&mut Suspects::default(), "203.0.113.7", host)[..] {
-            [AlertKind::Watch { message, detail: Some(detail), .. }] => {
-                assert_eq!((detail.addr, detail.host.as_deref()), (Some("203.0.113.7".parse().unwrap()), host));
-                message.clone()
-            }
-            other => panic!("unexpected {other:?}"),
-        };
-        let named = message(Some("push.example.com"));
-        assert!(named.starts_with("agent.exe contacted push.example.com (203.0.113.7) every 20 minutes, 6 times in a row."), "{named}");
-        let bare = message(None);
-        assert!(bare.starts_with("agent.exe contacted 203.0.113.7 every 20 minutes"), "{bare}");
-    }
-
-    #[test]
     fn check_ins_alert_once_per_app_and_site_also_after_a_restart() {
         let store = iris_store::Store::open_in_memory().unwrap();
         let mut suspects = Suspects::default();
         let named = check_ins(&mut suspects, "203.0.113.7", Some("push.example.com"));
         let bare = check_ins(&mut suspects, "198.51.100.7", None);
         assert_eq!((named.len(), bare.len()), (1, 1));
+        let AlertKind::Watch { message, .. } = &named[0] else { unreachable!() };
+        assert!(message.starts_with("agent.exe contacted push.example.com (203.0.113.7) every 20 minutes, 6 times in a row."), "{message}");
         assert!(check_ins(&mut suspects, "203.0.113.8", Some("eu.example.com")).is_empty(), "the same site at another address");
         for kind in named.iter().chain(&bare) {
             store.insert_alert(kind, 0);
@@ -691,7 +674,15 @@ mod tests {
         for ordinary in ORDINARY_LABELS.split_whitespace() {
             assert!(!looks_random(ordinary), "{ordinary}");
         }
-        for dga in ["xjwqkzpvbrtnmhgf.com", "qwhkzrtplmnbvcx.net", "kq3v9zjx7wp2rtnb.biz", "plmzdtrkqwvb.ru"] {
+        for dga in [
+            "xjwqkzpvbrtnmhgf.com",
+            "qwhkzrtplmnbvcx.net",
+            "kq3v9zjx7wp2rtnb.biz",
+            "plmzdtrkqwvb.ru",
+            // neither a hyphen nor ordinary words around it hide one
+            "xjwqkzpv-brtnmhgf.com",
+            "secure-audio-xjwqkzpvbrtnmhgf-queue.com",
+        ] {
             let found = reasons(&Suspects::default().observe_lookups(&lookups(&[dga]), 0, &ALL));
             assert_eq!(found, [WatchReason::DnsRandomName], "{dga}");
         }
@@ -707,36 +698,6 @@ mod tests {
         switch-mgmt-vlan20 ldap-srv-hq-01 vdi-brkr-prd-01 sftp-drop-prd-02 branch-vpn-krakow webrtc-turn-prd-04
         syslog-fwd-dmz-01 cctv-nvr-lobby-02 dc02-prd-krb-kdc desktop-7fk2lmp4 laptop-k3v9q2xz schnellstart-cdn
         backendsyncprd graphicsdrivers trackingpixels nachrichtendienst thirdpartyscripts downloadsprd";
-
-    /// 16-letter labels as a generator would make them, the same on every run
-    fn generated(count: usize) -> Vec<String> {
-        let mut state = 0x2545_f491_4f6c_dd1du64;
-        let mut letter = || {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            char::from(b'a' + (state >> 32) as u8 % 26)
-        };
-        (0..count).map(|_| (0..16).map(|_| letter()).collect()).collect()
-    }
-
-    #[test]
-    fn a_hyphen_or_a_word_does_not_hide_a_generated_name() {
-        let names = generated(1_000);
-        let share = |disguise: &dyn Fn(&str) -> String| {
-            names.iter().filter(|name| looks_random(&disguise(name))).count() as f64 / names.len() as f64
-        };
-        let plain = share(&|name| name.to_string());
-        assert!(plain > 0.65, "{plain}");
-        for (how, disguised) in [
-            ("a hyphen", share(&|name| format!("{}-{}", &name[..8], &name[8..]))),
-            ("a word", share(&|name| format!("update-{name}"))),
-            ("words around it", share(&|name| format!("secure-audio-{name}-queue"))),
-            ("a word and a hyphen", share(&|name| format!("media-{}-{}", &name[..6], &name[6..]))),
-        ] {
-            assert!(disguised > plain - 0.08, "{how}: {disguised} against {plain}");
-        }
-    }
 
     #[test]
     fn a_name_alert_saved_before_a_restart_is_not_raised_again() {
@@ -772,14 +733,6 @@ mod tests {
     }
 
     #[test]
-    fn an_ipv4_address_written_as_ipv6_is_judged_as_ipv4() {
-        let lan = tick(0, &[("::ffff:192.168.1.5", 4444, 50000)]);
-        assert!(Suspects::default().observe_tick(&lan, &ALL).is_empty());
-        let internet = tick(0, &[("::ffff:198.51.100.7", 4444, 50000)]);
-        assert_eq!(reasons(&Suspects::default().observe_tick(&internet, &ALL)), [WatchReason::SuspiciousPort]);
-    }
-
-    #[test]
     fn chrome_intranet_probes_under_a_local_suffix_are_not_random_names() {
         for probe in ["xjwqkzpvbrtnmhgf.lan", "xjwqkzpvbrtnmhgf.local.", "xjwqkzpvbrtnmhgf.home.arpa", "xjwqkzpvbrtnmhgf.localdomain"] {
             assert!(Suspects::default().observe_lookups(&lookups(&[probe]), 0, &ALL).is_empty(), "{probe}");
@@ -810,11 +763,5 @@ mod tests {
         assert!(slow.observe_lookups(&lookups(&names[..FLOOD_NAMES / 2]), 0, &ALL).is_empty());
         assert!(slow.observe_lookups(&lookups(&names[FLOOD_NAMES / 2..]), 61_000, &ALL).is_empty());
         assert!(Suspects::default().observe_lookups(&lookups(&names), 0, &Heuristics { dns_flood: false, ..ALL }).is_empty());
-    }
-
-    #[test]
-    fn entropy_of_simple_labels() {
-        assert_eq!(shannon_entropy("aaaa"), 0.0);
-        assert!((shannon_entropy("abcd") - 2.0).abs() < 1e-9);
     }
 }

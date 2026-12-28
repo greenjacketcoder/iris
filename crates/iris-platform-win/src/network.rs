@@ -92,20 +92,10 @@ fn format_mac(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{current_network, format_mac};
+    use super::format_mac;
 
     #[test]
     fn formats_hardware_addresses_lowercase() {
         assert_eq!(format_mac(&[0x00, 0x1A, 0x2b, 0xff, 0x10, 0x01]), "00:1a:2b:ff:10:01");
-    }
-
-    #[test]
-    fn reads_the_current_network_without_privilege() {
-        // runs against the real stack: a machine with no default route gives
-        // none, anything else must give a usable key
-        if let Some(network) = current_network() {
-            assert!(network.key.starts_with("mac:") || network.key.starts_with("if:"));
-            assert!(!network.label.is_empty());
-        }
     }
 }

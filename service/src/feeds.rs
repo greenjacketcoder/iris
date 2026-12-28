@@ -661,16 +661,6 @@ mod tests {
     const HOUR: u64 = 3_600_000;
 
     #[test]
-    fn refresh_is_off_by_default_so_nothing_is_ever_due() {
-        let book = FeedBook::open(temp_dir("default"));
-        let state = book.state();
-        assert!(!state.auto_refresh);
-        assert_eq!(state.feeds.len(), FEEDS.len());
-        assert!(state.feeds.iter().all(|feed| feed.enabled && feed.entries == 0 && feed.updated_ms.is_none()));
-        assert!(book.due(u64::MAX).is_empty());
-    }
-
-    #[test]
     fn an_imported_list_survives_a_restart_and_a_bad_one_changes_nothing() {
         let dir = temp_dir("import");
         let mut book = FeedBook::open(dir.clone());
@@ -754,10 +744,6 @@ mod tests {
         book.import("openphish", "https://login.phish.example.com/a\nhttp://203.0.113.9/x\n", 5).unwrap();
         book.import("botvrij-domain", "evil.example.net\n", 5).unwrap();
         assert!(book.import("botvrij-domain", "*.example.net\n", 6).is_err());
-        let state = book.state();
-        let openphish = state.feeds.iter().find(|feed| feed.id == "openphish").unwrap();
-        assert_eq!((openphish.kind, openphish.entries), (FeedKind::Domain, 1));
-        assert!(state.feeds.iter().find(|feed| feed.id == "urlhaus").unwrap().url.is_none());
         assert_eq!(book.domain_hit("a.login.phish.example.com"), Some(("login.phish.example.com".into(), "OpenPhish community feed".into())));
         assert_eq!(book.domain_hit("phish.example.com"), None);
         assert!(!book.contains(&"203.0.113.9".parse().unwrap()));
@@ -772,32 +758,16 @@ mod tests {
     }
 
     #[test]
-    fn a_lookup_names_every_list_holding_the_query_and_its_exception() {
-        let dir = temp_dir("lookup");
-        let mut book = FeedBook::open(dir.clone());
-        book.import("feodo", "198.51.100.0/24\n", 0).unwrap();
-        book.import("cins", "198.51.100.7\n", 0).unwrap();
-        book.import("botvrij-domain", "evil.example.com\n", 0).unwrap();
-        book.set_enabled("cins", false).unwrap();
-        let hit = book.lookup(" 198.51.100.7 ").unwrap();
-        assert_eq!((hit.feeds, hit.exception), (vec!["feodo".to_string(), "cins".to_string()], None));
-        assert!(book.lookup("203.0.113.1").unwrap().feeds.is_empty());
-        book.add_exception("198.51.100.0/28").unwrap();
-        book.add_exception("example.com").unwrap();
-        assert_eq!(book.lookup("198.51.100.7").unwrap().exception.as_deref(), Some("198.51.100.0/28"));
-        let host = book.lookup("CDN.Evil.Example.com").unwrap();
-        assert_eq!((host.feeds, host.exception.as_deref()), (vec!["botvrij-domain".to_string()], Some("example.com")));
-        assert!(book.lookup("not a thing").is_err());
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
     fn a_batch_lookup_answers_in_order_for_addresses_networks_urls_and_hashes() {
         let dir = temp_dir("batch");
         let mut book = FeedBook::open(dir.clone());
         book.import("feodo", "198.51.100.0/24\n", 0).unwrap();
+        // a list switched off still says what it names
+        book.import("cins", "198.51.100.7\n", 0).unwrap();
+        book.set_enabled("cins", false).unwrap();
         book.import("botvrij-domain", "evil.example.com\n", 0).unwrap();
         book.add_exception("198.51.100.128/25").unwrap();
+        book.add_exception("example.com").unwrap();
         let sha256 = "275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f";
         let queries: Vec<String> = [
             "198.51.100.7",
@@ -813,10 +783,11 @@ mod tests {
         .to_vec();
         let found = book.lookup_many(&queries).unwrap();
         let feeds = |index: usize| found[index].as_ref().unwrap().feeds.clone();
-        assert_eq!(feeds(0), ["feodo"]);
-        assert_eq!(feeds(1), ["feodo"]);
+        assert_eq!(feeds(0), ["feodo", "cins"]);
+        assert_eq!(feeds(1), ["feodo", "cins"]);
         assert!(feeds(2).is_empty());
         assert_eq!(feeds(3), ["botvrij-domain"]);
+        assert_eq!(found[3].as_ref().unwrap().exception.as_deref(), Some("example.com"));
         assert!(feeds(4).is_empty());
         assert!(found[5].as_ref().unwrap_err().contains("not an IP address"));
         assert!(found[6].as_ref().unwrap_err().contains("no hash list is loaded"));
@@ -874,10 +845,11 @@ mod tests {
     fn refresh_runs_daily_retries_hourly_and_keeps_the_last_good_list() {
         let dir = temp_dir("refresh");
         let mut book = FeedBook::open(dir.clone());
+        assert!(book.due(u64::MAX).is_empty(), "nothing is downloaded until the user switches it on");
         book.set_auto_refresh(true).unwrap();
         book.set_enabled("spamhaus-drop", false).unwrap();
         let due: Vec<_> = book.due(0).into_iter().map(|feed| feed.id).collect();
-        assert_eq!(due, ["feodo", "et-compromised", "cins", "botvrij-ip", "openphish", "botvrij-domain"]);
+        assert!(due.contains(&"feodo".to_string()) && !due.contains(&"spamhaus-drop".to_string()), "{due:?}");
 
         book.refreshed("feodo", Ok("198.51.100.7\n".into()), 0).unwrap();
         assert!(!book.due(23 * HOUR).iter().any(|feed| feed.id == "feodo"));

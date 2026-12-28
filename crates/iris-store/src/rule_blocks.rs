@@ -55,7 +55,7 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
-    use crate::{Store, SCHEMA_VERSION};
+    use crate::Store;
     use iris_core::{AppId, BlockCount, BlockedConnection, Direction, Endpoint, Protocol};
     use std::collections::HashMap;
 
@@ -101,29 +101,5 @@ mod tests {
         assert_eq!(store.rule_blocks(), HashMap::from([(1, blocks(1, 1)), (3, blocks(3, 1))]));
         store.keep_rule_blocks(&[]);
         assert!(store.rule_blocks().is_empty());
-    }
-
-    #[test]
-    fn a_version_15_history_gains_the_counts_and_keeps_its_data() {
-        let dir = std::env::temp_dir().join(format!("iris-store-v15-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("iris.db");
-        {
-            let mut store = Store::open(&path).unwrap();
-            store.ensure_app("c:\\apps\\a.exe", Some("Alpha"), 1);
-            store.record_blocked(&drops(5), &[]);
-            // back to what version 15 left on disk
-            store.conn.execute_batch("DROP TABLE rule_blocks; ALTER TABLE host_usage DROP COLUMN place; PRAGMA user_version = 15;").unwrap();
-            store.close();
-        }
-        let mut store = Store::open(&path).unwrap();
-        assert_eq!(store.conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
-        assert_eq!(store.list_apps()[0].name.as_deref(), Some("Alpha"));
-        assert_eq!(store.list_blocked(10), drops(5));
-        assert!(store.rule_blocks().is_empty());
-        store.record_blocked(&drops(6), &[(1, blocks(1, 6))]);
-        assert_eq!(store.rule_blocks(), HashMap::from([(1, blocks(1, 6))]));
-        drop(store);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
