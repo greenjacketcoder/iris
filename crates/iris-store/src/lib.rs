@@ -641,6 +641,22 @@ impl Store {
             .unwrap_or_default()
     }
 
+    /// whether an app was seen before. one online now is answered from memory
+    pub fn knows_app(&self, path: &str) -> bool {
+        self.seen.borrow().contains_key(path) || self.first_seen(path).is_some()
+    }
+
+    /// every app in the inventory, without the disk check in [`Store::list_apps`]
+    pub fn app_ids(&self) -> Vec<AppId> {
+        let ids = self.conn.prepare("SELECT path FROM apps").and_then(|mut statement| {
+            statement.query_map([], |row| Ok(AppId::from_path(&row.get::<_, String>(0)?)))?.collect()
+        });
+        ids.unwrap_or_else(|error| {
+            tracing::warn!("could not list the known apps: {error}");
+            Vec::new()
+        })
+    }
+
     /// drop every app in `paths` from the inventory, returning how many were
     /// removed. one transaction, so clearing a long inactive list is a single
     /// write rather than one round trip per app.
@@ -2109,6 +2125,10 @@ mod tests {
         assert!(s.ensure_app("c:/x.exe", None, 100));
         assert!(!s.ensure_app("c:/x.exe", None, 200));
         assert_eq!(s.first_seen("c:/x.exe"), Some(100));
+        assert!(s.knows_app("c:/x.exe") && !s.knows_app("c:/y.exe"));
+        assert_eq!(s.app_ids(), [AppId::from_path("c:/x.exe")]);
+        s.forget_app("c:/x.exe");
+        assert!(!s.knows_app("c:/x.exe"));
     }
 
     #[test]
