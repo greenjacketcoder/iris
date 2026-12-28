@@ -6,10 +6,11 @@ import { activityExpanded, engine, type AppSample } from "../lib/engine";
 import * as path from "../lib/path";
 import * as format from "../lib/format";
 import { invoke } from "../lib/host";
+import { RULES_REFRESH_MS } from "../lib/rules";
 import { setRateUnits } from "../lib/settings";
 import { Activity } from "./Activity";
 
-vi.mock("../lib/host", () => ({ invoke: vi.fn(async () => null), listen: vi.fn() }));
+vi.mock("../lib/host", () => ({ invoke: vi.fn(async (name) => (name === "list_rules" ? [] : null)), listen: vi.fn() }));
 
 it("skips unchanged compact rows without hiding changes, unit switches or immediate details", () => {
   const sample: AppSample = {
@@ -222,6 +223,29 @@ it("names each app's expand button and says whether it is open", () => {
   } finally {
     dispose();
     host.remove();
+    vi.restoreAllMocks();
+  }
+});
+
+it("shows a block Iris added by itself until that block ends", async () => {
+  vi.useFakeTimers();
+  const stats = { online: true, connections: 1, total: { sent: 0, recv: 0 }, rate_sent: 0, rate_recv: 0, hosts: [], processes: [] };
+  vi.spyOn(engine, "apps").mockReturnValue([{ ...stats, app: "/editor", name: "Editor" }]);
+  vi.spyOn(engine, "online").mockReturnValue(true);
+  const block = { id: 1, rule: { app: "/editor", direction: "outbound", action: "block", label: null }, filter_ids: [1], enabled: true };
+  const rules = [[block], []];
+  vi.mocked(invoke).mockImplementation(async (name) => (name === "list_rules" ? rules.shift() : null));
+  const host = document.createElement("div");
+  const dispose = render(Activity, host);
+  const action = () => host.querySelector(".block-btn")!.getAttribute("aria-label");
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    expect(action()).toBe("Unblock Editor");
+    await vi.advanceTimersByTimeAsync(RULES_REFRESH_MS);
+    expect(action()).toBe("Block Editor");
+  } finally {
+    dispose();
+    vi.useRealTimers();
     vi.restoreAllMocks();
   }
 });

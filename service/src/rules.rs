@@ -886,6 +886,72 @@ impl RuleStore {
         Ok(stored)
     }
 
+    /// carry the user's blocks and app groups over to `app`, seen for the first
+    /// time, when it is a newer version of an app in `known` or with a rule.
+    /// allows stay behind: a folder's name does not prove who made the program
+    /// in it. true when a block was copied, false when no version has one, and
+    /// none when this is no update or a block stayed with another version
+    pub fn follow_update(&mut self, app: &AppId, known: &[AppId]) -> Option<bool> {
+        let (shape, version) = app.versioned()?;
+        let version_of = |other: &AppId| other.versioned().filter(|(other, _)| *other == shape).map(|(_, version)| version);
+        let ruled = || self.rules.iter().map(|stored| &stored.rule.app);
+        // the user ruled on it already. a timed block iris made is no such ruling
+        if self.rules.iter().any(|stored| stored.rule.app == *app && !stored.rule.made_by_iris()) {
+            return None;
+        }
+        let versions = known.iter().chain(ruled()).filter_map(|other| Some((version_of(other)?, other)));
+        let last = versions.filter(|(other, _)| *other < version).max()?.1.clone();
+
+        let blocks = self.rules.iter().filter(|stored| stored.rule.action == RuleAction::Block);
+        let any_blocked = blocks.clone().any(|stored| version_of(&stored.rule.app).is_some());
+        let copies: Vec<Rule> = blocks
+            .filter(|stored| stored.enabled && stored.rule.app == last && !stored.rule.made_by_iris())
+            .map(|stored| Rule { app: app.clone(), ..stored.rule.clone() })
+            .collect();
+        let copied = !copies.is_empty();
+        for rule in copies {
+            let filter_ids = if let Some(timed) = self.rules.iter().position(|stored| stored.rule.same_slot(&rule)) {
+                // iris isolated it before it got here: the same filters now stay for good
+                self.rules.remove(timed).filter_ids
+            } else if rule.applies_in(self.active.as_deref()) {
+                self.apply_rule(&rule).unwrap_or_else(|error| {
+                    // the deferred retry keeps trying it
+                    tracing::warn!(app = %app.0, "a block copied to an updated app is deferred: {error}");
+                    Vec::new()
+                })
+            } else {
+                Vec::new()
+            };
+            self.rules.push(StoredRule { id: self.next_id, rule, filter_ids, enabled: true, blocked: None, overridden: None });
+            self.next_id += 1;
+        }
+        if copied {
+            if let Err(error) = self.save() {
+                crate::durable::note(format!("blocks the new version of {}, but could not save that: {error}", app.file_name()));
+            }
+        }
+        if self.groups.iter().any(|group| group.apps.contains(&last)) {
+            let mut groups = self.groups.clone();
+            groups.iter_mut().filter(|group| group.apps.contains(&last)).for_each(|group| group.apps.push(app.clone()));
+            if let Err(error) = self.set_groups(&groups) {
+                crate::durable::note(format!("could not add the new version of {} to its app groups: {error}", app.file_name()));
+            }
+        }
+        (copied || !any_blocked).then_some(copied)
+    }
+
+    /// whether a block rule in force covers this connection
+    pub fn blocks(&self, app: &AppId, direction: Direction, remote: &iris_core::Endpoint) -> bool {
+        self.rules.iter().any(|stored| {
+            let rule = &stored.rule;
+            !stored.filter_ids.is_empty()
+                && rule.action == RuleAction::Block
+                && rule.app == *app
+                && rule.direction == direction
+                && rule.scope.matches(remote)
+        })
+    }
+
     /// re-enforce the rules a failed replace already took out, so the failure
     /// leaves the rule set as it was
     fn put_back(&mut self, replaced: Vec<StoredRule>) {
@@ -1255,6 +1321,89 @@ pub(crate) mod tests {
 
     fn firewall(store: &mut RuleStore) -> &mut Wfp {
         store.wfp.as_mut().unwrap()
+    }
+
+    #[test]
+    fn the_newest_versions_blocks_and_groups_follow_an_update_but_not_its_allows() {
+        let dir = scratch("follow-update");
+        let mut store = open(&dir);
+        let version = |n: &str| AppId::from_path(&format!(r"C:\Users\me\chat\app-{n}\chat.exe"));
+        let block = |n: &str| Rule { action: RuleAction::Block, label: Some("no chat".into()), app: version(n), ..rule("") };
+        store.add(block("1.9.0")).unwrap();
+        store.add(Rule { direction: Direction::Inbound, action: RuleAction::Allow, ..block("1.9.0") }).unwrap();
+        store.set_groups(&[iris_core::AppGroup { name: "Work".into(), apps: vec![version("1.9.0")] }]).unwrap();
+        let ruled = |store: &RuleStore, n: &str| -> Vec<Rule> {
+            store.list().into_iter().map(|stored| stored.rule).filter(|rule| rule.app == version(n)).collect()
+        };
+
+        // 1.9.0 is known from its rules alone, as a blocked app may never have been online
+        assert_eq!(store.follow_update(&version("1.10.0"), &[]), Some(true));
+        assert_eq!(ruled(&store, "1.10.0"), [block("1.10.0")]);
+        assert_eq!(store.groups()[0].apps.len(), 2);
+        assert_eq!(live(&store).len(), 3, "in force now");
+
+        // the user opens 1.10.0, so 1.11.0 starts open. 1.9.0 is still blocked, so that is not kept quiet
+        let copied = store.list().into_iter().find(|stored| stored.rule.app == version("1.10.0")).unwrap();
+        store.remove(copied.id).unwrap();
+        assert_eq!(store.follow_update(&version("1.11.0"), &[version("1.10.0")]), None);
+        assert!(ruled(&store, "1.11.0").is_empty());
+
+        // the version right before it decides, not a newer one kept beside it
+        assert_eq!(store.follow_update(&version("1.9.1"), &[version("1.10.0")]), Some(true));
+        // an older version, another app and one with rules of its own are no update
+        let other = AppId::from_path(r"C:\Users\me\chat\app-2.0.0\other.exe");
+        for app in [version("1.8.0"), other, version("1.9.0")] {
+            assert_eq!(store.follow_update(&app, &[version("1.10.0")]), None, "{app:?}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn paused_blocks_and_those_iris_made_stay_with_the_old_version() {
+        let dir = scratch("follow-update-paused");
+        let mut store = open(&dir);
+        let [old, new] = ["1.0", "1.1"].map(|n| AppId::from_path(&format!(r"C:\apps\{n}\sync.exe")));
+        let paused = store.add(Rule { action: RuleAction::Block, app: old.clone(), ..rule("") }).unwrap();
+        store.set_enabled(paused.id, false).unwrap();
+        store.block_for_quota(&old, u64::MAX);
+        assert_eq!(store.follow_update(&new, &[]), None);
+        assert!(store.list().iter().all(|stored| stored.rule.app == old));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_followed_block_outlasts_an_isolation_that_came_first() {
+        let dir = scratch("follow-update-isolated");
+        let mut store = open(&dir);
+        let [old, new] = ["1.0", "1.1"].map(|n| AppId::from_path(&format!(r"C:\apps\{n}\sync.exe")));
+        store.add(Rule::block_outbound(old)).unwrap();
+        crate::respond::isolate(&mut store, &new, 1_000).unwrap();
+        assert_eq!(store.follow_update(&new, &[]), Some(true));
+        assert_eq!(live(&store).len(), 3, "the outbound copy took over the isolation's filter");
+        store.expire(u64::MAX).unwrap();
+        let left: Vec<Rule> = store.list().into_iter().map(|stored| stored.rule).filter(|rule| rule.app == new).collect();
+        assert_eq!(left, [Rule::block_outbound(new)]);
+        assert_eq!(live(&store).len(), 2);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_followed_block_that_fails_to_apply_is_kept_and_retried() {
+        let dir = scratch("follow-update-refused");
+        let mut store = open(&dir);
+        let [old, new] = ["1.0", "1.1"].map(|n| AppId::from_path(&format!(r"C:\apps\{n}\sync.exe")));
+        store.add(Rule::block_outbound(old.clone())).unwrap();
+        store.add(Rule::new(old, Direction::Inbound, RuleAction::Block)).unwrap();
+        firewall(&mut store).fail_next_apply = true;
+        assert_eq!(store.follow_update(&new, &[]), Some(true));
+        assert_eq!(live(&store).len(), 3, "one of the two copies was refused");
+        let remote = iris_core::Endpoint { addr: "203.0.113.7".parse().unwrap(), port: 443, protocol: iris_core::Protocol::Tcp };
+        assert!(!store.blocks(&new, Direction::Outbound, &remote));
+        assert_eq!(store.retry_deferred().unwrap(), 1);
+        assert!(store.blocks(&new, Direction::Outbound, &remote));
+        drop(store);
+        assert_eq!(open(&dir).list().iter().filter(|stored| stored.rule.app == new).count(), 2, "both were saved");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

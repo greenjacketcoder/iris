@@ -133,6 +133,13 @@ Select a line to open it.
   names the one that decides. Counting starts with 0.7.1. Turning Internet back
   on, or choosing Open, removes the rule, or pauses it if it has a note, so that
   blocking the app again brings back the note and the count.
+  Some apps move to a new folder with every update, such as `app-1.2` to
+  `app-1.3`. Iris then copies the block rules of the version before it to the new
+  one, adds it to the same app groups and tells you. It does this when the new
+  version first connects, so about a second of traffic can get through in Notify
+  mode. Paused blocks, quotas and speed limits stay with the old version, and so do
+  allow rules: a folder's name does not prove who made the program in it. In Ask
+  mode the new version still asks about whatever no block covers.
 - **App groups**: name a few apps in Protect, then block, allow or open them
   together. It does what the Internet switch does for one app, after a list of
   every rule it will touch, and changes all of them or none. An app added to a
@@ -211,7 +218,9 @@ Select a line to open it.
 <details>
 <summary><b>Alerts, threat lists and suspicious behaviour</b></summary>
 
-- **Alerts**: a new program reaching the network for the first time, a watched
+- **Alerts**: a new program reaching the network for the first time (an app in
+  Program Files that an update moved to a new version folder does not count as new,
+  unless a block stayed with another version), a watched
   address being contacted, a decided app whose file changed on disk, a minute
   of traffic far above an app's usual, an established app reaching a new
   domain (unless it already uses 10 or more, as a browser does), and a gateway
