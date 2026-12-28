@@ -113,6 +113,9 @@ export async function loadSummary(period: Range, hours: Range, now: number, hour
   };
 }
 
+// lets a name too long for its tile break after a dot instead of in mid-word
+const breakable = (name: string) => name.replaceAll(".", ".\u200b");
+
 const Stat = (props: { label: string; value: string; note?: string }) => (
   <div class="tile">
     <div class="k">{props.label}</div>
@@ -134,7 +137,7 @@ export function UsageSummary(props: { data: Summary }) {
   const height = (part: number) => `${(part / total(busiest()!)) * BAR_PX}px`;
   const names = () => {
     const more = props.data.newApps.length - NAMES_SHOWN;
-    return props.data.newApps.slice(0, NAMES_SHOWN).join(", ") + (more > 0 ? ` and ${more} more` : "");
+    return breakable(props.data.newApps.slice(0, NAMES_SHOWN).join(", ")) + (more > 0 ? ` and ${more} more` : "");
   };
   const alerts = () => {
     const { alerts, moreAlerts, alertDays } = props.data;
@@ -173,7 +176,7 @@ export function UsageSummary(props: { data: Summary }) {
           value={busiest() ? label(busiest()!) : "–"}
           note={busiest() && bytes(total(busiest()!))}
         />
-        <Stat label="Top site" value={props.data.site?.name ?? "–"} note={siteNote()} />
+        <Stat label="Top site" value={breakable(props.data.site?.name ?? "–")} note={siteNote()} />
         <Stat label="Top country" value={props.data.country?.name ?? "–"} note={props.data.country && bytes(props.data.country.total)} />
         <Stat label="New apps" value={props.data.newApps.length.toLocaleString()} note={names()} />
         <Stat label="Alerts" value={alerts()} note={props.data.alertDays ? `Kept for ${props.data.alertDays} days` : undefined} />
