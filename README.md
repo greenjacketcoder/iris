@@ -14,7 +14,9 @@ and keeps a history of how much each one uses. Nothing leaves your machine.
 ![No telemetry](https://img.shields.io/badge/telemetry-none-1f6feb)
 ![License: MIT](https://img.shields.io/badge/license-MIT-lightgrey)
 
-[Download](https://github.com/greenjacketcoder/iris/releases/latest) · [Privacy](#privacy) · [Changelog](CHANGELOG.md) · [Roadmap](ROADMAP.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Issues](https://github.com/greenjacketcoder/iris/issues)
+[![Download Iris for Windows](https://img.shields.io/badge/Download-for%20Windows-1f6feb?style=for-the-badge)](https://github.com/greenjacketcoder/iris/releases/latest)
+
+[Privacy](#privacy) · [Changelog](CHANGELOG.md) · [Roadmap](ROADMAP.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Issues](https://github.com/greenjacketcoder/iris/issues)
 
 </div>
 
@@ -327,6 +329,8 @@ IP or CIDR per line (with `#` comments) in `%ProgramData%\Iris\watchlist.txt`.
 
 ## What Iris does not cover
 
+- **Windows 10.** Iris is built for it, but so far it has only been tested on
+  Windows 11.
 - **Other people who use this PC.** Anyone who signs in with their own Windows
   account can open Iris and see its history, including the sites every app
   contacted. They can also answer an Allow or Block card. Other rule changes need
@@ -340,6 +344,10 @@ IP or CIDR per line (with `#` comments) in `%ProgramData%\Iris\watchlist.txt`.
   software can refuse to load. In 0.7.2, setting only a download limit fails. The
   fix is planned for 0.8.0
   ([#84](https://github.com/greenjacketcoder/iris/pull/84)).
+- **Plugins.** The app has a Plugins tab, but plugins are not ready for everyday
+  use: in tests, the sandbox stopped ordinary ones from starting
+  ([#6](https://github.com/greenjacketcoder/iris/issues/6)). None is installed by
+  default, and nothing runs until you approve it.
 - **Smart App Control.** Where this Windows 11 setting is on, Windows may refuse
   to run the setup, because it is not code-signed.
 
@@ -415,17 +423,14 @@ your account once under Settings, Rule changes.
 It works at the PC's own screen and over Remote Desktop: the engine accepts any
 active desktop session (see [SECURITY.md](SECURITY.md)).
 
-## Plugins
+## Help
 
-Plugins are optional programs that can watch traffic, add details to
-connections, raise alerts, suggest rules or show a panel. They live under
-`%ProgramData%\Iris\plugins\<id>\` with a `plugin.json` that lists what they
-want. None is installed by default, and nothing runs until you approve it in the
-Plugins tab. A plugin can reach only the hosts you approved, and it cannot change
-rules.
-
-They are not ready for everyday use: in tests, the sandbox stopped ordinary
-plugins from starting ([#6](https://github.com/greenjacketcoder/iris/issues/6)).
+- **Something is wrong, or you have an idea**:
+  [open an issue](https://github.com/greenjacketcoder/iris/issues). Settings can
+  copy the diagnostics for a bug report, with user names, profile paths and host
+  names taken out.
+- **You found a security problem**: report it privately, as [SECURITY.md](SECURITY.md)
+  describes.
 
 ## Development
 
