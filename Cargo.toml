@@ -11,12 +11,12 @@ members = [
 ]
 
 [workspace.package]
-version = "0.7.2"
+version = "0.8.0"
 edition = "2021"
 license = "MIT"
 # not on crates.io; also keeps these crates out of THIRD_PARTY_NOTICES.md
 publish = false
-repository = "https://github.com/zeo/iris"
+repository = "https://github.com/greenjacketcoder/iris"
 authors = ["rot <96458554+zeo@users.noreply.github.com>"]
 
 [workspace.dependencies]

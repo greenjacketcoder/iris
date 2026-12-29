@@ -454,8 +454,8 @@ active desktop session (see [SECURITY.md](SECURITY.md)).
 
 In development:
 
-- **Iris 0.8.0 for Windows**: the next version. See the
-  [0.8.0 milestone](https://github.com/greenjacketcoder/iris/milestone/5) for what is proposed.
+- **Iris 0.9.0 for Windows**: the next version. See the
+  [0.9.0 milestone](https://github.com/greenjacketcoder/iris/milestone/6) for what is proposed.
 - **macOS version**: a separate app, with no release date yet.
 
 Later plans are in [ROADMAP.md](ROADMAP.md).

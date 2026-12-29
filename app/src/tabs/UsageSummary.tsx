@@ -113,7 +113,8 @@ export async function loadSummary(period: Range, hours: Range, now: number, hour
   };
 }
 
-// lets a name too long for its tile break after a dot instead of in mid-word
+// lets a site name too long for its tile break after a dot instead of in
+// mid-word. not for app names: the mono font draws the mark as a space
 const breakable = (name: string) => name.replaceAll(".", ".\u200b");
 
 const Stat = (props: { label: string; value: string; note?: string }) => (
@@ -137,7 +138,7 @@ export function UsageSummary(props: { data: Summary }) {
   const height = (part: number) => `${(part / total(busiest()!)) * BAR_PX}px`;
   const names = () => {
     const more = props.data.newApps.length - NAMES_SHOWN;
-    return breakable(props.data.newApps.slice(0, NAMES_SHOWN).join(", ")) + (more > 0 ? ` and ${more} more` : "");
+    return props.data.newApps.slice(0, NAMES_SHOWN).join(", ") + (more > 0 ? ` and ${more} more` : "");
   };
   const alerts = () => {
     const { alerts, moreAlerts, alertDays } = props.data;
