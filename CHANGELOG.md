@@ -6,8 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-28
+
 ### Added
-- Usage has a Summary view for the chosen day, week or month: a chart by hour or day, the busiest hour or day, the top site and country, new apps, and how many alerts Iris raised.
+- Usage has a Summary view for the chosen day, week or month: a chart by hour or day, the busiest hour or day, the top site and country, new apps, and how many alerts Iris raised. An app that updates into a new folder counts as a new app there.
 
 ### Changed
 - The IP-to-country data is from December 2026. It was from July. Traffic already saved keeps the country it had.
@@ -18,8 +20,8 @@ All notable changes to this project are documented here. The format follows
 ### Fixed
 - A download limit can be set without an upload limit. Iris used to say "could not set the cap:" and leave the app unlimited.
 - Iris raises an alert when it cannot set a saved speed limit at start, or the lower speed of a spent quota, for example because security software blocks the driver for download limits. The upload half now still holds. Before, only the engine log said so.
-- A connection shows the site its own app looked up. When two apps used different sites on the same address, Iris gave both the name looked up last, so History, Usage and new destination alerts could name a site the app never asked for.
-- A block now stays on an app that moves to a new folder when it updates, such as `app-1.2` to `app-1.3`. The new version used to start with no rules, so it could connect again. Iris copies the block rules of the version before it when it first connects, adds it to the same app groups and tells you. Allow rules, paused blocks, quotas and speed limits are not copied. An app that already got out from under its block this way needs blocking once more.
+- A connection shows the site its own app looked up. When two apps used different sites on the same address, Iris gave both the name looked up last, so History, Usage and new destination alerts could name a site the app never asked for. When an app never asked Windows for a name, Iris still shows the newest one any app looked up.
+- A block now stays on an app that moves to a new folder when it updates, such as `app-1.2` to `app-1.3`. The new version used to start with no rules, so it could connect again. Iris copies the block rules of the version before it when it first connects, adds it to the same app groups and tells you. Allow rules, paused blocks, the timed blocks Iris sets itself, quotas and speed limits are not copied. An app that already got out from under its block this way needs blocking once more.
 - An app in Program Files that moves to a new version folder when it updates is no longer announced as a new app, unless a block stayed with another version. Ask mode still asks about it.
 - Activity keeps up with blocks Iris adds or ends by itself, for an updated app or an automatic isolation. It used to show the change only after you opened Protect or the app's details.
 - A rule you accept from a plugin works like one you make yourself, even when the plugin writes the app's path with capitals. Activity did not show such a block, and your own rule for the app was added next to it instead of replacing it. Where both were saved, Iris now keeps the newer one.
@@ -489,7 +491,8 @@ First public release.
 
 Initial tagged build.
 
-[Unreleased]: https://github.com/greenjacketcoder/iris/compare/v0.7.2...main
+[Unreleased]: https://github.com/greenjacketcoder/iris/compare/v0.8.0...main
+[0.8.0]: https://github.com/greenjacketcoder/iris/releases/tag/v0.8.0
 [0.7.2]: https://github.com/greenjacketcoder/iris/releases/tag/v0.7.2
 [0.7.1]: https://github.com/greenjacketcoder/iris/releases/tag/v0.7.1
 [0.7.0]: https://github.com/greenjacketcoder/iris/releases/tag/v0.7.0
