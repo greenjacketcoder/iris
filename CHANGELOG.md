@@ -6,7 +6,7 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-## [0.8.0] - 2026-12-28
+## [0.8.0] - 2026-12-29
 
 ### Added
 - Usage has a Summary view for the chosen day, week or month: a chart by hour or day, the busiest hour or day, the top site and country, new apps, and how many alerts Iris raised. An app that updates into a new folder counts as a new app there.
