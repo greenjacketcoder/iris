@@ -99,3 +99,6 @@ settings, alerts and history stayed.
 - In the Usage Summary, a long site name broke after a dot. App names had a gap
   after each dot, as in `sample. exe`. The release fixes this. The fix has
   automated tests only.
+- Five runs of a program that closed after 0.3 to 0.7 seconds showed their DNS
+  lookups in history, but not their connections. A new program that closed this
+  fast raised no first connection alert. Earlier versions work the same way.
