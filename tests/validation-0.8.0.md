@@ -17,7 +17,7 @@ Pull requests #75, #76, #78 and #79 are part of #34.
 | #78, site names | Passed in the installed app, below. | One app that uses two sites on one address shows the one it looked up last. An app that looks names up itself can still get another app's name. |
 | #79, blocks after an update | A block followed an app through three updates, below. | App groups after an update have automated tests only. |
 | #84, download limits | A download limit on its own held, below. | A new connection can run at full speed for its first seconds. |
-| #85, Usage Summary | Checked in the installed app, below. | The fix for gaps in app names is newer than the release candidate, below. |
+| #85, Usage Summary | Checked in the installed app, below. | Nothing known. |
 | #91, rules from plugins | Automated tests only: a rule with capitals in its path, and a rules file that names one app in two spellings. | Not tried with a real plugin. |
 
 ## Upgrade
@@ -97,8 +97,18 @@ settings, alerts and history stayed.
   The new version connected once and was stopped within a second. Activity then
   showed it as blocked, and Iris raised one alert.
 - In the Usage Summary, a long site name broke after a dot. App names had a gap
-  after each dot, as in `sample. exe`. The release fixes this. The fix has
-  automated tests only.
+  after each dot, as in `sample. exe`. The release fixes this, below.
 - Five runs of a program that closed after 0.3 to 0.7 seconds showed their DNS
   lookups in history, but not their connections. A new program that closed this
-  fast raised no first connection alert. Earlier versions work the same way.
+  fast raised no first connection alert. Earlier versions work the same way
+  (#93).
+
+## Published build
+
+Built by GitHub from `15b8d8f`, the `v0.8.0` tag. Both downloads matched
+`SHA256SUMS.txt`, and Microsoft Defender found nothing in them.
+
+- The portable app ran with the release candidate's engine. The Usage Summary
+  showed app names without a gap, and a long site name still broke after a dot.
+- The published installer was not run. The release candidate's was, and the same
+  script built both.
