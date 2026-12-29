@@ -164,7 +164,7 @@ describe("Usage summary", () => {
     // names may break after a dot
     expect(stat("Top site")).toEqual(["cdn.\u200bexample.\u200bcom", "900 B"]);
     expect(stat("Top country")).toEqual(["Canada", "900 B"]);
-    expect(stat("New apps")).toEqual(["4", "four.\u200bexe, Three, Two and 1 more"]);
+    expect(stat("New apps")).toEqual(["4", "four.exe, Three, Two and 1 more"]);
     expect(stat("Alerts")).toEqual(["3", undefined]);
   });
 
