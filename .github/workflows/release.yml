@@ -52,7 +52,7 @@ jobs:
         shell: powershell
         # -Version fails the build when the tag and Cargo.toml disagree
         run: ./installer/build.ps1 -Version ($env:GITHUB_REF_NAME -replace '^v','')
-      - uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
+      - uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
           # published by hand once the uploaded files have been scanned
           draft: true
