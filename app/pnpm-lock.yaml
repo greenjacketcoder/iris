@@ -15,8 +15,8 @@ importers:
         specifier: ^5.3.1
         version: 5.3.1
       '@fontsource/hanken-grotesk':
-        specifier: ^5.3.1
-        version: 5.3.1
+        specifier: ^6.0.2
+        version: 6.0.2
       '@solid-primitives/keyed':
         specifier: ^1.5.3
         version: 1.5.3(solid-js@1.9.21)
@@ -191,8 +191,8 @@ packages:
   '@fontsource/geist-mono@5.3.1':
     resolution: {integrity: sha512-Zln23k+Zpo++dJfjTYZ0rJ9fBmWoNBP2b2F60kkeViwTzx1J0EmpEvSMpP4IBrpxJvNTnp3AVCCjgZA4hffS5g==}
 
-  '@fontsource/hanken-grotesk@5.3.1':
-    resolution: {integrity: sha512-y52alRCQgLPrl7ugQZd7COvLfp4oSzgKJtKE/7Gry3gGQa2dsK1yrsHPGQvI3n2aFS83AZSg/kLyhfg/TTZyhQ==}
+  '@fontsource/hanken-grotesk@6.0.2':
+    resolution: {integrity: sha512-dtuRzyNSOfVZjjEEZr2hHd84yEykQFwkyl1crQoqbC0QN7PpAGd8Xdnr305Q9YVqL/b9fio62XdwKO6es2dp3A==}
 
   '@jridgewell/gen-mapping@0.3.13':
     resolution: {integrity: sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA==}
@@ -1163,7 +1163,7 @@ snapshots:
 
   '@fontsource/geist-mono@5.3.1': {}
 
-  '@fontsource/hanken-grotesk@5.3.1': {}
+  '@fontsource/hanken-grotesk@6.0.2': {}
 
   '@jridgewell/gen-mapping@0.3.13':
     dependencies:
