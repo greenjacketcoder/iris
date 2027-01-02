@@ -12,8 +12,8 @@ importers:
         specifier: https://github.com/zeo/ceri/releases/download/v0.1.25/ceri-app-0.1.25.tgz
         version: https://github.com/zeo/ceri/releases/download/v0.1.25/ceri-app-0.1.25.tgz
       '@fontsource/geist-mono':
-        specifier: ^5.3.1
-        version: 5.3.1
+        specifier: ^6.0.2
+        version: 6.0.2
       '@fontsource/hanken-grotesk':
         specifier: ^5.3.1
         version: 5.3.1
@@ -188,8 +188,8 @@ packages:
       '@noble/hashes':
         optional: true
 
-  '@fontsource/geist-mono@5.3.1':
-    resolution: {integrity: sha512-Zln23k+Zpo++dJfjTYZ0rJ9fBmWoNBP2b2F60kkeViwTzx1J0EmpEvSMpP4IBrpxJvNTnp3AVCCjgZA4hffS5g==}
+  '@fontsource/geist-mono@6.0.2':
+    resolution: {integrity: sha512-SRbgnsTvplfbORqJQguWlQmSpMRq5Gobc/sGwUWimwuedLikJ78iJVXFI7D/2AO28TAm422kToaX4bGhTeHgFg==}
 
   '@fontsource/hanken-grotesk@5.3.1':
     resolution: {integrity: sha512-y52alRCQgLPrl7ugQZd7COvLfp4oSzgKJtKE/7Gry3gGQa2dsK1yrsHPGQvI3n2aFS83AZSg/kLyhfg/TTZyhQ==}
@@ -1161,7 +1161,7 @@ snapshots:
   '@exodus/bytes@1.16.0':
     optional: true
 
-  '@fontsource/geist-mono@5.3.1': {}
+  '@fontsource/geist-mono@6.0.2': {}
 
   '@fontsource/hanken-grotesk@5.3.1': {}
 
